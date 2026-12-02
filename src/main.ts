@@ -109,7 +109,7 @@ function resize() {
 const colors: Record<string, string> = {};
 function readColors() {
   const cs = getComputedStyle(document.documentElement);
-  for (const k of ["bg", "text", "muted", "grid", "grid-faint", "axis", "unseen", ...ROLES])
+  for (const k of ["bg", "surface", "text", "muted", "grid", "grid-faint", "axis", "unseen", ...ROLES])
     colors[k] = cs.getPropertyValue(`--c-${k}`).trim();
   requestDraw();
 }
@@ -119,8 +119,11 @@ function readColors() {
 // moves. Each film is a small vertical bundle with one connection point per person on it, so lines pass
 // through a shared film side by side instead of piling onto one point.
 
-const SLOT_GAP = 5; // world units between connection points in a film's bundle
-const NODE_REACH = 80; // films within this distance push apart (world units)
+const SLOT_GAP = 3; // world units between connection points in a film's bundle (physics; drawn at a fixed px gap)
+/** How far apart unrelated films push (world units). Up to the old maximum the slider sets strength; beyond
+ *  that it extends reach instead, so high settings spread things out without kicking films hard. */
+const reach = () => 80 + Math.max(0, settings.repulsion - 40) * 2;
+const MAX_STEP = 12; // the most a film can move per tick (world units), so nothing can explode
 
 /** film -> (person -> vertical offset of their connection point from the film's center) */
 let slots = new Map<FilmNode, Map<Line, number>>();
@@ -181,19 +184,20 @@ const shares = (a: FilmNode, b: FilmNode) => a.lines.some((l) => b.lines.include
  */
 function repelForce() {
   const force = (alpha: number) => {
-    const k = settings.repulsion / 40;
+    const k = Math.min(settings.repulsion, 40) / 40;
     if (!k) return;
+    const R = reach();
     for (let i = 0; i < byX.length; i++) {
       const a = byX[i];
       for (let j = i + 1; j < byX.length; j++) {
         const b = byX[j];
         const dx = b.x! - a.x!;
-        if (dx >= NODE_REACH) break;
+        if (dx >= R) break;
         let dy = b.y - a.y;
         const d = Math.hypot(dx, Math.max(0, Math.abs(dy) - half(a) - half(b)));
-        if (d >= NODE_REACH || shares(a, b)) continue;
+        if (d >= R || shares(a, b)) continue;
         if (Math.abs(dy) < 1e-3) dy = Math.random() - 0.5;
-        const f = 3 * k * alpha * (1 - d / NODE_REACH) * Math.sign(dy);
+        const f = 3 * k * alpha * (1 - d / R) * Math.sign(dy);
         a.vy! -= f;
         b.vy! += f;
       }
@@ -223,7 +227,10 @@ function straightForce() {
   };
 }
 
-/** Keep each connected cluster of people centered by shifting it as a whole, so nothing gets bent. */
+/**
+ * Keeps separate clusters from drifting apart (which made the fit squash everything flat). It shifts each
+ * connected cluster as a whole, gently, so it never bends a line.
+ */
 let components: FilmNode[][] = [];
 function computeComponents() {
   const parent = new Map<FilmNode, FilmNode>();
@@ -243,10 +250,11 @@ function computeComponents() {
 }
 function centerForce() {
   return (alpha: number) => {
+    if (components.length < 2) return; // a single cluster has nothing to drift away from
     for (const c of components) {
       let mean = 0;
       for (const n of c) mean += n.y;
-      const shift = -(mean / c.length) * 0.05 * alpha;
+      const shift = -(mean / c.length) * 0.02 * alpha;
       for (const n of c) n.vy! += shift;
     }
   };
@@ -297,7 +305,11 @@ function startSimulation(prevY: Map<string, number>, alpha?: number) {
     .force("tension", tension as unknown as d3.Force<FilmNode, undefined>)
     .force("repel", repelForce() as unknown as d3.Force<FilmNode, undefined>)
     .force("straight", straightForce() as unknown as d3.Force<FilmNode, undefined>)
-    .force("center", centerForce() as unknown as d3.Force<FilmNode, undefined>);
+    .force("center", centerForce() as unknown as d3.Force<FilmNode, undefined>)
+    // last: cap each film's step so a strong push can't make the layout overshoot and oscillate
+    .force("clamp", (() => {
+      for (const n of graph.nodes) n.vy = Math.max(-MAX_STEP, Math.min(MAX_STEP, n.vy!));
+    }) as unknown as d3.Force<FilmNode, undefined>);
   orderSlots();
   if (!prevY.size)
     for (let i = 0; i < 150; i++) {
@@ -369,25 +381,17 @@ function splinePath(p: CanvasRenderingContext2D | Path2D, xs: number[], ys: numb
   spline.context(p as unknown as CanvasRenderingContext2D)(xs.map((x, i) => [x, ys[i]]));
 }
 
+/** Dot radius at the current zoom. */
+const dotR = () => Math.max(1.4, Math.min(4.5, 1.6 * Math.sqrt(transform.k)));
+/** Screen gap between connection points: fixed in pixels so films stay compact at any zoom or stretch. */
+const slotGap = () => 2 * dotR() + 1.2;
 /** Screen y of where line l passes through film n (its connection point in the film's bundle). */
-const slotY = (n: FilmNode, l: Line) => sy(n) + off(n, l) * transform.k * aspect;
+const slotY = (n: FilmNode, l: Line) => sy(n) + (off(n, l) / SLOT_GAP) * slotGap();
 /** Screen half-height of a film's bundle. */
-const barHalf = (n: FilmNode) => half(n) * transform.k * aspect;
+const barHalf = (n: FilmNode) => ((n.lines.length - 1) / 2) * slotGap();
 
 function traceLine(l: Line, p: CanvasRenderingContext2D | Path2D = ctx) {
   splinePath(p, l.films.map(sx), l.films.map((n) => slotY(n, l)));
-}
-
-/** A film's shape: a dot, or a rounded bar spanning its bundle of connection points. */
-function filmShape(p: CanvasRenderingContext2D | Path2D, n: FilmNode, r: number) {
-  const x = sx(n), y = sy(n), h = barHalf(n);
-  if (h < 0.5) {
-    if (n.m.external) diamond(p, x, y, r * 1.25);
-    else {
-      p.moveTo(x + r, y);
-      p.arc(x, y, r, 0, Math.PI * 2);
-    }
-  } else p.roundRect(x - r, y - h - r, 2 * r, 2 * (h + r), r);
 }
 
 function focusOf(t: Target | null): Set<Line> {
@@ -416,12 +420,46 @@ function diamond(p: Path2D | CanvasRenderingContext2D, x: number, y: number, s: 
   p.closePath();
 }
 
-/** Labels drawn last frame and what they point at, so names and titles can be hovered and clicked. */
-let labelHits: { box: [number, number, number, number]; target: Target }[] = [];
+/** Labels drawn last frame and what they point at, so names and titles can be hovered and clicked.
+ *  Diagonal (film title) boxes are stored in a frame rotated 45°, where they're axis-aligned. */
+let labelHits: { box: [number, number, number, number]; target: Target; diag?: boolean }[] = [];
+const SQ = Math.SQRT1_2;
+/** Screen point -> frame aligned with up-right diagonal text: u along the text, v across it. */
+const toDiag = (x: number, y: number) => [(x - y) * SQ, (x + y) * SQ] as const;
 
 /** Greedy label placement: draws a label only if its box doesn't overlap one already drawn. */
 class Labeler {
   boxes: [number, number, number, number][] = [];
+  diagBoxes: [number, number, number, number][] = [];
+  // drawing is deferred so names (placed in priority order) can be drawn on top of titles: see flush()
+  private titleOps: (() => void)[] = [];
+  private nameOps: (() => void)[] = [];
+  flush() {
+    for (const op of this.titleOps) op();
+    for (const op of this.nameOps) op();
+  }
+  /** A film title running up and to the right at 45° from (x, y). Checked against other diagonal titles. */
+  placeDiag(text: string, x: number, y: number, color: string, font: string, target?: Target) {
+    ctx.font = font;
+    const w = ctx.measureText(text).width;
+    if (x > W || y < AXIS_H || x + w * SQ < 0 || y - w * SQ > H) return false;
+    const [u, v] = toDiag(x, y);
+    const box: [number, number, number, number] = [u - 1, v - 6, u + w + 2, v + 6];
+    if (this.diagBoxes.some((b) => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1])) return false;
+    this.diagBoxes.push(box);
+    if (target) labelHits.push({ box, target, diag: true });
+    this.titleOps.push(() => {
+      ctx.font = font;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(-Math.PI / 4);
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      haloText(text, 0, 0, color);
+      ctx.restore();
+    });
+    return true;
+  }
   constructor() {
     labelHits = [];
   }
@@ -435,8 +473,12 @@ class Labeler {
     if (this.boxes.some((b) => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1])) return false;
     this.boxes.push(box);
     if (target) labelHits.push({ box, target });
-    ctx.textAlign = align;
-    haloText(text, x, y, color);
+    this.nameOps.push(() => {
+      ctx.font = font;
+      ctx.textAlign = align;
+      ctx.textBaseline = "middle";
+      haloText(text, x, y, color);
+    });
     return true;
   }
 }
@@ -449,7 +491,7 @@ function draw() {
 
   const { focus, emph } = focusState();
   const anyFocus = focus.size > 0;
-  const r = Math.max(1.4, Math.min(4.5, 1.6 * Math.sqrt(transform.k)));
+  const r = dotR();
   const visibleX = (x: number) => x > -40 && x < W + 40;
   const lineInView = (l: Line) => sx(l.films[l.films.length - 1]) > -40 && sx(l.films[0]) < W + 40;
   const inView = (n: FilmNode) => {
@@ -470,26 +512,46 @@ function draw() {
   }
   ctx.globalAlpha = 1;
 
-  // nodes: watched = filled, unwatched = hollow, not in the library = hollow diamond
+  // films: one dot per person, on their line, in their color (watched = filled, unwatched = hollow,
+  // not in the library = hollow diamond); a faint backing groups a film's dots
   const dimmed = (n: FilmNode) => (anyFocus && !inFocus(n)) || (settings.dim && !n.m.user.played);
   for (const faded of [true, false]) {
     ctx.globalAlpha = faded ? 0.14 : 1;
-    const seen = new Path2D();
-    const unseen = new Path2D();
-    const ext = new Path2D();
+    const backing = new Path2D();
+    const filled = new Map<Kind, Path2D>();
+    const hollow = new Map<Kind, Path2D>();
+    const path = (m: Map<Kind, Path2D>, k: Kind) => m.get(k) ?? (m.set(k, new Path2D()), m.get(k)!);
     for (const n of graph.nodes) {
       if (dimmed(n) !== faded || !inView(n)) continue;
-      filmShape(n.m.external ? ext : n.m.user.played ? seen : unseen, n, r);
+      const x = sx(n);
+      const h = barHalf(n);
+      if (h > 0) backing.roundRect(x - r - 4, sy(n) - h - r - 4, 2 * (r + 4), 2 * (h + r + 4), r + 4);
+      for (const l of n.lines) {
+        const p = path(n.m.user.played ? filled : hollow, l.kind);
+        const y = slotY(n, l);
+        if (n.m.external) diamond(p, x, y, r * 1.25);
+        else {
+          p.moveTo(x + r, y);
+          p.arc(x, y, r, 0, Math.PI * 2);
+        }
+      }
     }
-    ctx.fillStyle = colors.text;
-    ctx.fill(seen);
-    ctx.fillStyle = colors.bg;
-    ctx.fill(unseen);
-    ctx.fill(ext);
-    ctx.strokeStyle = colors.unseen;
+    ctx.fillStyle = colors.surface;
+    ctx.fill(backing);
+    ctx.strokeStyle = colors.grid;
     ctx.lineWidth = 1;
-    ctx.stroke(unseen);
-    ctx.stroke(ext);
+    ctx.stroke(backing);
+    ctx.lineWidth = 1.2;
+    for (const [k, p] of filled) {
+      ctx.fillStyle = colors[k];
+      ctx.fill(p);
+    }
+    for (const [k, p] of hollow) {
+      ctx.fillStyle = colors.bg;
+      ctx.fill(p);
+      ctx.strokeStyle = colors[k];
+      ctx.stroke(p);
+    }
   }
   ctx.globalAlpha = 1;
 
@@ -505,6 +567,9 @@ function draw() {
     return placed;
   };
   const asFilm = (n: FilmNode): Target => ({ type: "film", n });
+  // film titles run diagonally up and to the right from the top of the film's dots
+  const placeTitle = (n: FilmNode, color: string, font = titleFont) =>
+    labels.placeDiag(n.m.title, sx(n) + 2, sy(n) - barHalf(n) - r - 2, color, font, asFilm(n));
   ctx.textBaseline = "middle";
 
   // the isolation's center: always marked and labeled
@@ -513,7 +578,7 @@ function draw() {
     const n = graph.byFilm.get(iso.id);
     if (n && inView(n)) {
       ring(n, r + 1);
-      labels.place(n.m.title, sx(n) + r + 10, sy(n), "left", colors.text, "650 12.5px Inter, system-ui, sans-serif", asFilm(n));
+      placeTitle(n, colors.text, "650 12.5px Inter, system-ui, sans-serif");
     }
   } else if (iso) {
     const l = graph.byPerson.get(iso.key);
@@ -560,13 +625,13 @@ function draw() {
 
     // labels, most important first: the hovered film, people's names, then titles along a single hovered line
     const anchor = hover?.type === "film" ? hover.n : null;
-    if (anchor) labels.place(anchor.m.title, sx(anchor) + r + 7, sy(anchor), "left", colors.text, "650 12px Inter, system-ui, sans-serif", asFilm(anchor));
+    if (anchor) placeTitle(anchor, colors.text, "650 12px Inter, system-ui, sans-serif");
     const byEmph = [...ordered].reverse();
     for (const l of byEmph) placeName(l, nameFont, colors.text, 6);
     if (focus.size === 1) {
       const films = [...new Set(byEmph.flatMap((l) => l.films))];
       for (const n of films)
-        if (n !== anchor && inView(n)) labels.place(n.m.title, sx(n) + r + 4, sy(n), "left", colors.muted, titleFont, asFilm(n));
+        if (n !== anchor && inView(n)) placeTitle(n, colors.muted);
     }
   } else {
     // in an isolation, label every person's line; film titles too for a film's isolation, while a person's
@@ -574,17 +639,24 @@ function draw() {
     if (iso) {
       const named = graph.lines.filter((l) => l.films.length > 1).sort((a, b) => b.total - a.total);
       for (const l of named) placeName(l, nameFont);
-      const titled = iso.type === "film" ? (graph.nodes.length <= 250 ? graph.nodes : []) : (graph.byPerson.get(iso.key)?.films ?? []);
-      for (const n of titled) if (inView(n)) labels.place(n.m.title, sx(n) + r + 4, sy(n), "left", colors.muted, titleFont, asFilm(n));
+      // film: titles only for films sharing at least two people with it (where the group worked together again)
+      // person: titles for their own films (where their repeat collaborators meet them)
+      const center = iso.type === "film" ? graph.byFilm.get(iso.id) : undefined;
+      const person = iso.type === "line" ? graph.byPerson.get(iso.key) : undefined;
+      const titled = center
+        ? graph.nodes.filter((n) => n !== center && n.lines.filter((l) => center.lines.includes(l)).length >= 2)
+        : (person?.films ?? []);
+      for (const n of titled) if (inView(n)) placeTitle(n, colors.muted);
     }
     // ambient labels when zoomed in
     if (transform.k >= 1.6)
       for (const l of [...graph.lines].sort((a, b) => b.total - a.total))
         if (lineInView(l)) placeName(l, titleFont);
     if (transform.k >= 4)
-      for (const n of graph.nodes) if (inView(n)) labels.place(n.m.title, sx(n) + r + 4, sy(n), "left", colors.muted, titleFont, asFilm(n));
+      for (const n of graph.nodes) if (inView(n)) placeTitle(n, colors.muted);
   }
 
+  labels.flush();
   drawAxis();
 }
 
@@ -632,7 +704,11 @@ function haloText(s: string, x: number, y: number, color: string) {
 function hitTest(mx: number, my: number): Target | null {
   if (my < AXIS_H) return null;
   // names and titles are clickable too
-  const label = labelHits.find(({ box }) => mx >= box[0] && mx <= box[2] && my >= box[1] && my <= box[3]);
+  const [mu, mv] = toDiag(mx, my);
+  const label = labelHits.find(({ box, diag }) => {
+    const [px, py] = diag ? [mu, mv] : [mx, my];
+    return px >= box[0] && px <= box[2] && py >= box[1] && py <= box[3];
+  });
   if (label) return label.target;
   // With a selection, only the isolated lines and their films respond, so you can explore them freely.
   const locked = selected ? focusOf(selected) : null;
@@ -1138,6 +1214,12 @@ function restore() {
     for (const k of ROLES) Object.assign(roles[k], s.roles?.[k]);
     Object.assign(settings, s, { roles });
   } catch {}
+  // debug: ?set=repulsion:100,minDist:20 overrides numeric settings for this page load
+  for (const pair of (new URLSearchParams(location.search).get("set") ?? "").split(",")) {
+    const [k, v] = pair.split(":");
+    if (k in settings && typeof (settings as Record<string, unknown>)[k] === "number" && !Number.isNaN(+v))
+      (settings as Record<string, unknown>)[k] = +v;
+  }
 }
 
 function rebuild() {

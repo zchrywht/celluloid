@@ -150,7 +150,14 @@ export function buildGraph(movies: Movie[], p: GraphParams): Graph {
   const lines: Line[] = [];
   const byPerson = new Map<string, Line>();
   for (const c of included) {
-    const kind = ROLE_PRIORITY.reduce((best, k) => (c.credits[k] > c.credits[best] ? k : best), ROLE_PRIORITY[0]);
+    // main role for styling: a film they directed counts only as directing, whatever else they did on it
+    const styleCount = Object.fromEntries(ROLES.map((k) => [k, 0])) as Record<Kind, number>;
+    for (const f of c.films.values()) {
+      if (f.m.external) continue;
+      if (f.roles.includes("director")) styleCount.director++;
+      else for (const r of f.roles) styleCount[r]++;
+    }
+    const kind = ROLE_PRIORITY.reduce((best, k) => (styleCount[k] > styleCount[best] ? k : best), ROLE_PRIORITY[0]);
     const films = [...c.films.values()].map((f) => byFilm.get(f.m.id)!).sort((a, b) => a.t - b.t);
     const roles = new Map([...c.films].map(([id, f]) => [id, f.roles]));
     const weights = new Map(

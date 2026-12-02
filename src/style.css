@@ -20,6 +20,7 @@
 
   /* canvas palette (read by main.ts) */
   --c-bg: #f6f4ef;
+  --c-surface: #ffffff;
   --c-text: #26221d;
   --c-muted: #6b655b;
   --c-grid: #e2dbcf;
@@ -54,6 +55,7 @@
     --editor: #9085e9;
     --costume: #d55181;
     --c-bg: #121110;
+    --c-surface: #23211e;
     --c-text: #e4ded4;
     --c-muted: #a39b8f;
     --c-grid: #2a2724;
@@ -79,6 +81,7 @@
   --editor: #9085e9;
   --costume: #d55181;
   --c-bg: #121110;
+  --c-surface: #23211e;
   --c-text: #e4ded4;
   --c-muted: #a39b8f;
   --c-grid: #2a2724;
