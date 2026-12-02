@@ -17,6 +17,7 @@ import {
   type RoleParams,
   type YearSlot,
 } from "./graph";
+import { evalAt, tangents, tracePath as traceCurve } from "./curve";
 import type { Library, Movie } from "./types";
 
 // ---------- helpers ----------
@@ -93,7 +94,9 @@ let H = 0;
 let dpr = 1;
 
 const sx = (n: FilmNode) => transform.x + transform.k * n.x!;
-const sy = (n: FilmNode) => transform.y + transform.k * aspect * n.y;
+/** Screen y of inactive films, computed from the drawn curves each frame (see placeInactiveScreen). */
+let inactiveSY = new Map<FilmNode, number>();
+const sy = (n: FilmNode) => inactiveSY.get(n) ?? transform.y + transform.k * aspect * n.y;
 const sxw = (wx: number) => transform.x + transform.k * wx;
 
 function resize() {
@@ -127,8 +130,48 @@ const MAX_STEP = 12; // the most a film can move per tick (world units), so noth
 
 /** film -> (person -> vertical offset of their connection point from the film's center) */
 let slots = new Map<FilmNode, Map<Line, number>>();
-/** line -> (film -> index along the line), for finding a film's neighbors on a line */
+/** line -> (film -> index among the line's key films), for finding a film's neighbors on a line */
 let linePos = new Map<Line, Map<FilmNode, number>>();
+
+/**
+ * Only a line's key films take part in the physics: its first and last films and every film it shares with
+ * another line. Films in between are inactive: they're placed on the line's curve at their date each tick and
+ * push on nothing, which keeps lines simple.
+ */
+let keyFilms = new Map<Line, FilmNode[]>();
+let activeFilms: FilmNode[] = [];
+const isKey = (n: FilmNode, l: Line) => n.lines.length > 1 || n === l.films[0] || n === l.films[l.films.length - 1];
+
+function computeKeyFilms() {
+  keyFilms = new Map(graph.lines.map((l) => [l, l.films.filter((n) => isKey(n, l))]));
+  activeFilms = graph.nodes.filter((n) => n.lines.some((l) => isKey(n, l)));
+}
+
+/** Links between consecutive key films on each line (what stiffness acts on). */
+function keyLinks(): Link[] {
+  const out: Link[] = [];
+  for (const [line, f] of keyFilms)
+    for (let i = 1; i < f.length; i++)
+      out.push({
+        a: f[i - 1],
+        b: f[i],
+        line,
+        gapYears: (f[i].t - f[i - 1].t) / 3.156e10,
+        weight: ((line.weights.get(f[i - 1].m.id) ?? 1) + (line.weights.get(f[i].m.id) ?? 1)) / 2,
+      });
+  return out;
+}
+
+/** Put each inactive film on its line's curve (world coordinates). */
+function placeInactive() {
+  for (const l of graph.lines) {
+    const k = keyFilms.get(l)!;
+    if (k.length === l.films.length) continue;
+    const xs = k.map((n) => n.x!), ys = k.map((n) => py(n, l));
+    const ms = tangents(xs, ys);
+    for (const n of l.films) if (!isKey(n, l)) n.y = evalAt(xs, ys, ms, n.x!);
+  }
+}
 
 const off = (n: FilmNode, l: Line) => slots.get(n)?.get(l) ?? 0;
 /** Half the height of a film's bundle. */
@@ -144,10 +187,11 @@ function orderSlots() {
   for (const n of graph.nodes) {
     if (n.lines.length < 2) continue;
     const key = (l: Line) => {
+      const f = keyFilms.get(l)!;
       const i = linePos.get(l)!.get(n)!;
       const nb: number[] = [];
-      if (i > 0) nb.push(py(l.films[i - 1], l));
-      if (i < l.films.length - 1) nb.push(py(l.films[i + 1], l));
+      if (i > 0) nb.push(py(f[i - 1], l));
+      if (i < f.length - 1) nb.push(py(f[i + 1], l));
       return nb.length ? nb.reduce((a, b) => a + b, 0) / nb.length : n.y;
     };
     const order = [...n.lines].map((l) => ({ l, k: key(l) })).sort((a, b) => a.k - b.k || a.l.key.localeCompare(b.l.key));
@@ -212,8 +256,7 @@ function straightForce() {
   return (alpha: number) => {
     const s = settings.straightness / 100;
     if (!s) return;
-    for (const l of graph.lines) {
-      const f = l.films;
+    for (const [l, f] of keyFilms) {
       for (let i = 1; i < f.length - 1; i++) {
         const a = f[i - 1], b = f[i], c = f[i + 1];
         const span = c.x! - a.x!;
@@ -254,7 +297,7 @@ function centerForce() {
     for (const c of components) {
       let mean = 0;
       for (const n of c) mean += n.y;
-      const shift = -(mean / c.length) * 0.02 * alpha;
+      const shift = -(mean / c.length) * 0.02 * alpha; // (components hold active films only)
       for (const n of c) n.vy! += shift;
     }
   };
@@ -287,17 +330,20 @@ function startSimulation(prevY: Map<string, number>, alpha?: number) {
     n.y = prevY.get(n.m.id) ?? (seed.get(n) ?? 0) + (Math.random() - 0.5) * 6;
     n.vy = 0;
   }
-  linePos = new Map(graph.lines.map((l) => [l, new Map(l.films.map((n, i) => [n, i]))]));
+  computeKeyFilms();
+  linePos = new Map([...keyFilms].map(([l, f]) => [l, new Map(f.map((n, i) => [n, i]))]));
   slots = new Map();
   xOrder = [...graph.nodes].sort((a, b) => a.t - b.t || a.m.title.localeCompare(b.m.title));
 
   sim?.stop();
-  tension.links(graph.links);
+  tension.links(keyLinks());
   computeComponents();
+  const act = new Set(activeFilms);
+  components = components.map((c) => c.filter((n) => act.has(n))).filter((c) => c.length);
   // phase 1: evenly spaced years (x from dates only), rough vertical layout
   stretchX(xOrder, { minGap: 1, dist: 0, perYear: 30 });
   sim = d3
-    .forceSimulation(graph.nodes)
+    .forceSimulation(activeFilms)
     .stop()
     .alpha(1)
     .alphaDecay(0.01)
@@ -308,7 +354,7 @@ function startSimulation(prevY: Map<string, number>, alpha?: number) {
     .force("center", centerForce() as unknown as d3.Force<FilmNode, undefined>)
     // last: cap each film's step so a strong push can't make the layout overshoot and oscillate
     .force("clamp", (() => {
-      for (const n of graph.nodes) n.vy = Math.max(-MAX_STEP, Math.min(MAX_STEP, n.vy!));
+      for (const n of activeFilms) n.vy = Math.max(-MAX_STEP, Math.min(MAX_STEP, n.vy!));
     }) as unknown as d3.Force<FilmNode, undefined>);
   orderSlots();
   if (!prevY.size)
@@ -316,8 +362,10 @@ function startSimulation(prevY: Map<string, number>, alpha?: number) {
       sim.tick();
       if (i % 25 === 0) orderSlots();
     }
+  placeInactive();
   // phase 2: solve the years once against that layout, then keep x fixed
   applyLayoutX();
+  placeInactive();
   orderSlots();
   sim
     .alpha(alpha ?? (prevY.size ? 0.5 : 0.8))
@@ -334,6 +382,7 @@ function startSimulation(prevY: Map<string, number>, alpha?: number) {
       sim.tick();
       if (i % 20 === 0) orderSlots();
     }
+    placeInactive();
     fitAll();
   } else sim.restart();
   onTick();
@@ -350,6 +399,7 @@ function rebuildQuadtree() {
 let ticks = 0;
 function onTick() {
   if (++ticks % 20 === 0) orderSlots();
+  placeInactive();
   rebuildQuadtree();
   if (ticks % 10 === 0) updateStatus();
   if (!userMoved && ticks % 20 === 0) fitAll(); // follow the layout as it settles until the user takes over
@@ -376,9 +426,22 @@ function requestDraw() {
  * natural (minimum-curvature) spline they never overshoot between points (natural splines spiked wildly
  * wherever two films were close in time but far apart vertically). Works on the canvas or a Path2D.
  */
-const spline = d3.line<[number, number]>().curve(d3.curveMonotoneX);
-function splinePath(p: CanvasRenderingContext2D | Path2D, xs: number[], ys: number[]) {
-  spline.context(p as unknown as CanvasRenderingContext2D)(xs.map((x, i) => [x, ys[i]]));
+/** A line's curve in screen space: a monotone spline through its key films' connection points. */
+function screenCurve(l: Line) {
+  const k = keyFilms.get(l) ?? l.films;
+  const xs = k.map(sx), ys = k.map((n) => slotY(n, l));
+  return { xs, ys, ms: tangents(xs, ys) };
+}
+
+/** Place inactive films exactly on the drawn curves (screen space), for this frame. */
+function placeInactiveScreen() {
+  inactiveSY = new Map();
+  for (const l of graph.lines) {
+    const k = keyFilms.get(l);
+    if (!k || k.length === l.films.length) continue;
+    const c = screenCurve(l);
+    for (const n of l.films) if (!isKey(n, l)) inactiveSY.set(n, evalAt(c.xs, c.ys, c.ms, sx(n)));
+  }
 }
 
 /** Dot radius at the current zoom. */
@@ -391,7 +454,8 @@ const slotY = (n: FilmNode, l: Line) => sy(n) + (off(n, l) / SLOT_GAP) * slotGap
 const barHalf = (n: FilmNode) => ((n.lines.length - 1) / 2) * slotGap();
 
 function traceLine(l: Line, p: CanvasRenderingContext2D | Path2D = ctx) {
-  splinePath(p, l.films.map(sx), l.films.map((n) => slotY(n, l)));
+  const c = screenCurve(l);
+  if (c.xs.length > 1) traceCurve(p, c.xs, c.ys, c.ms);
 }
 
 function focusOf(t: Target | null): Set<Line> {
@@ -485,6 +549,7 @@ class Labeler {
 
 function draw() {
   if (!graph) return;
+  placeInactiveScreen();
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.fillStyle = colors.bg;
   ctx.fillRect(0, 0, W, H);
