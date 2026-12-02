@@ -67,6 +67,7 @@ const settings = {
   repulsion: 12, // how strongly unrelated films (and lines) push each other apart
   straightness: 40, // how strongly each film is pulled onto the straight path between its line neighbors
   landing: 150, // people on the landing view
+  glow: true, // cel-style glow on lines and drop shadows on films
   collab: 0, // person isolation: films someone must share with them to appear (0 = auto)
   external: 200, // directors' films not in the library: minimum TMDB votes to show (-1 = hide)
   dim: false,
@@ -113,7 +114,7 @@ function resize() {
 const colors: Record<string, string> = {};
 function readColors() {
   const cs = getComputedStyle(document.documentElement);
-  for (const k of ["bg", "surface", "text", "muted", "grid", "grid-faint", "axis", "unseen", ...ROLES])
+  for (const k of ["bg", "surface", "shadow", "ink", "text", "muted", "grid", "grid-faint", "axis", "unseen", ...ROLES])
     colors[k] = cs.getPropertyValue(`--c-${k}`).trim();
   requestDraw();
 }
@@ -620,7 +621,7 @@ class Labeler {
   placeAlong(
     text: string, ax: number, ay: number, fx: number, fy: number, side: "start" | "end",
     color: string, font: string, target: Target, leaderColor: string, lineCost: (pts: [number, number][]) => number,
-    endFilm?: FilmNode, leaderAlpha = 1, leaderWidth = 1,
+    endFilm?: FilmNode, leaderAlpha = 1, leaderWidth = 1, leaderStyle: "bg" | number = "bg", // "bg": soft glow; a number: ink strength
   ): boolean {
     // while the layout is solving, reuse the decision made when it started (see labelPlan)
     const key = `n:${(target as { line: Line }).line.key}:${side}`;
@@ -661,14 +662,19 @@ class Labeler {
     labelHits.push({ box: [0, 0, 0, 0], target, rect });
     if (endFilm) this.leaderFilms.add(endFilm);
     this.leaderOps.push(() => {
-      ctx.strokeStyle = leaderColor;
-      ctx.lineWidth = leaderWidth;
       ctx.globalAlpha = leaderAlpha;
       ctx.beginPath();
       // cubic: leaves along the line's direction, arrives level with the name
       ctx.moveTo(ax, ay);
       ctx.bezierCurveTo(ax + ux * d, ay + uy * d, bx - out * L * 0.25, by, bx, by);
-      ctx.stroke();
+      // drawn exactly like the line it continues (glow, or ink outline and shadow when highlighted)
+      if (leaderStyle === "bg") {
+        ctx.strokeStyle = leaderColor;
+        ctx.lineWidth = leaderWidth;
+        glow(leaderColor, settings.glow ? 3 : 0, 0.35);
+        ctx.stroke();
+        noGlow();
+      } else inkedStroke(leaderColor, leaderWidth, leaderStyle);
       ctx.globalAlpha = 1;
     });
     this.nameOps.push(() => {
@@ -800,7 +806,14 @@ function drawFilms(nodes: FilmNode[], r: number) {
     }
   }
   ctx.fillStyle = colors.surface;
+  if (settings.glow) {
+    ctx.shadowColor = colors.shadow;
+    ctx.shadowBlur = 5;
+    ctx.shadowOffsetX = 1.5;
+    ctx.shadowOffsetY = 2;
+  }
   ctx.fill(backing);
+  noGlow();
   ctx.strokeStyle = colors.grid;
   ctx.lineWidth = 1;
   ctx.stroke(backing);
@@ -848,6 +861,49 @@ function requestHover(t: Target | null) {
   }, t ? HOVER_DELAY : HOVER_OUT_DELAY);
 }
 
+/** A soft halo in the stroke's own color (cel-style bloom). `alpha` scales the halo's strength. */
+function glow(color: string, blur: number, alpha: number) {
+  if (!blur) return noGlow();
+  ctx.shadowColor = withAlpha(color, alpha);
+  ctx.shadowBlur = blur;
+  ctx.shadowOffsetX = 0;
+  ctx.shadowOffsetY = 0;
+}
+/**
+ * Stroke the current path like an inked cel line: a thin dark ink outline, a soft grey-black drop shadow
+ * (when glow is on), then the color on top. `strength` scales the shadow.
+ */
+function inkedStroke(color: string, width: number, strength = 1) {
+  if (settings.glow) {
+    ctx.shadowColor = colors.shadow;
+    ctx.shadowBlur = 6 * strength;
+    ctx.shadowOffsetX = 1.5 * strength;
+    ctx.shadowOffsetY = 2 * strength;
+  }
+  const a = ctx.globalAlpha;
+  ctx.strokeStyle = colors.ink;
+  ctx.globalAlpha = a * 0.3; // a very faint ink edge
+  ctx.lineWidth = width + 1.2;
+  ctx.stroke();
+  ctx.globalAlpha = a;
+  noGlow();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = width;
+  ctx.stroke();
+}
+function noGlow() {
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetX = 0;
+  ctx.shadowOffsetY = 0;
+  ctx.shadowColor = "transparent";
+}
+const withAlpha = (hex: string, a: number) => {
+  const m = hex.match(/^#([0-9a-f]{6})$/i);
+  if (!m) return hex;
+  const n = parseInt(m[1], 16);
+  return `rgba(${n >> 16}, ${(n >> 8) & 255}, ${n & 255}, ${a})`;
+};
+
 function draw() {
   if (!graph) return;
   curveCache = new Map();
@@ -869,6 +925,14 @@ function draw() {
     return visibleX(x) && y > AXIS_H - 10 && y < H + 10;
   };
   const inFocus = (n: FilmNode) => n.lines.some((l) => focus.has(l));
+  // One style per line, shared by the line and the leaders at its ends so they always match.
+  const isoNow = isoCenter();
+  const lineStyle = (l: Line): { width: number; alpha: number; strength: number; style: "bg" | "ink" } => {
+    if (isoNow?.type === "line" && isoNow.key === l.key) return { width: CENTER_W, alpha: 1, strength: 1.2, style: "ink" };
+    if (!focus.has(l)) return { width: LINE_W, alpha: lerp(0.55, 0.07, hf), strength: 0, style: "bg" };
+    const e = emph.has(l);
+    return { width: e ? 2.6 : emph.size ? 1.2 : 1.8, alpha: (emph.size && !e ? 0.55 : 1) * hf, strength: e ? 1 : 0.7, style: "ink" };
+  };
 
   // background lines: thin, colored by main role, batched per role
   for (const kind of DRAW_ORDER) {
@@ -877,8 +941,10 @@ function draw() {
     ctx.globalAlpha = lerp(0.55, 0.07, hf);
     ctx.beginPath();
     for (const l of graph.lines) if (l.kind === kind && l.films.length > 1 && !focus.has(l) && lineInView(l)) traceLine(l);
+    glow(colors[kind], settings.glow ? 3 : 0, 0.35);
     ctx.stroke();
   }
+  noGlow();
   ctx.globalAlpha = 1;
 
   // films: one dot per person, on their line, in their color (watched = filled, unwatched = hollow,
@@ -918,11 +984,10 @@ function draw() {
       const len = Math.hypot(1, k);
       return [1 / len, k / len] as const;
     };
-    // leaders match their line: the isolated person's line is heavy, highlighted lines full strength, others faint
-    const isCenter = isoCenter()?.type === "line" && (isoCenter() as { key: string }).key === l.key;
-    const strong = isCenter || focus.has(l);
-    const lAlpha = strong ? 1 : lerp(0.55, 0.07, hf);
-    const lWidth = isCenter ? CENTER_W : strong ? 1.8 : LINE_W;
+    // leaders are drawn exactly like the line they continue (same width, opacity, glow or ink)
+    const ls = lineStyle(l);
+    const lAlpha = ls.alpha, lWidth = ls.width;
+    const lStyle = ls.style === "bg" ? "bg" : ls.strength;
     const cost = (pts: [number, number][]) => {
       let hits = 0;
       for (const [x, y] of pts)
@@ -936,10 +1001,10 @@ function draw() {
     };
     const lead = colors[l.kind];
     const [f0x, f0y] = dir(n > 1 ? c.ms[0] : 0);
-    const placed = labels.placeAlong(l.name, c.xs[0] - (n > 1 ? 0 : r), c.ys[0], f0x, f0y, "start", color, font, asLine(l), lead, cost, l.films[0], lAlpha, lWidth);
+    const placed = labels.placeAlong(l.name, c.xs[0] - (n > 1 ? 0 : r), c.ys[0], f0x, f0y, "start", color, font, asLine(l), lead, cost, l.films[0], lAlpha, lWidth, lStyle);
     if (n > 1) {
       const [f1x, f1y] = dir(c.ms[n - 1]);
-      labels.placeAlong(l.name, c.xs[n - 1], c.ys[n - 1], f1x, f1y, "end", color, font, asLine(l), lead, cost, l.films[l.films.length - 1], lAlpha, lWidth);
+      labels.placeAlong(l.name, c.xs[n - 1], c.ys[n - 1], f1x, f1y, "end", color, font, asLine(l), lead, cost, l.films[l.films.length - 1], lAlpha, lWidth, lStyle);
     }
     return placed;
   };
@@ -953,9 +1018,12 @@ function draw() {
     const l = c?.type === "line" ? graph.byPerson.get(c.key) : undefined;
     return l ? [l] : [];
   })();
+  let titleFilter: ((n: FilmNode) => boolean) | null = null;
   const placeTitle = (n: FilmNode, color: string, font = titleFont, onTop = false) => {
+    if (titleFilter && !titleFilter(n)) return false;
     if (labels.hasTitle(n.m.id)) return true;
-    const at = (dir: "up" | "down") => [sx(n) + 2, dir === "up" ? sy(n) - barHalf(n) - r - 2 : sy(n) + barHalf(n) + r + 2] as const;
+    const gap = 7; // clear of the film's backing
+    const at = (dir: "up" | "down") => [sx(n) + gap * 0.6, dir === "up" ? sy(n) - barHalf(n) - r - gap : sy(n) + barHalf(n) + r + gap] as const;
     // while the layout is solving, reuse the decision made when it started (see labelPlan)
     const key = `t:${n.m.id}`;
     const planned = labels.noPlan ? undefined : labelPlan?.get(key);
@@ -1024,17 +1092,19 @@ function draw() {
       for (const n of graph.nodes) if (inView(n)) placeTitle(n, colors.muted);
   };
 
+  // isolating one person and hovering another: the only titles are the films the two made together
+  const hovLine = hover?.type === "line" ? hover.line : undefined;
+  if (centerLine && hovLine && hovLine !== centerLine) titleFilter = (n) => n.lines.includes(centerLine) && n.lines.includes(hovLine);
+
   if (anyFocus) {
     // highlighted lines on top; the hovered part of the set heavier, the rest lighter while something is emphasized
     const ordered = [...focus].sort((a, b) => +emph.has(a) - +emph.has(b) || STYLE[a.kind].order - STYLE[b.kind].order);
     for (const l of ordered) {
-      ctx.strokeStyle = colors[l.kind];
-      const isCenter = iso?.type === "line" && iso.key === l.key;
-      ctx.lineWidth = isCenter ? CENTER_W + 0.8 : emph.has(l) ? 2.6 : emph.size ? 1.2 : 1.8;
-      ctx.globalAlpha = (emph.size && !emph.has(l) ? 0.55 : 1) * (isCenter ? 1 : hf);
+      const s = lineStyle(l);
+      ctx.globalAlpha = s.alpha;
       ctx.beginPath();
       traceLine(l);
-      ctx.stroke();
+      inkedStroke(colors[l.kind], s.width, s.strength);
     }
     ctx.globalAlpha = hf;
     ctx.lineWidth = 1.5;
@@ -1092,12 +1162,8 @@ function draw() {
     if (!centerLine) return;
     ctx.beginPath();
     traceLine(centerLine);
-    ctx.strokeStyle = colors.surface; // a white border so it stands out from everything under it
-    ctx.lineWidth = CENTER_W + 4;
-    ctx.stroke();
-    ctx.strokeStyle = colors[centerLine.kind];
-    ctx.lineWidth = CENTER_W;
-    ctx.stroke();
+    const s = lineStyle(centerLine);
+    inkedStroke(colors[centerLine.kind], s.width, s.strength); // dark ink outline and drop shadow, like an inked cel
     for (const n of centerLine.films) if (inView(n)) highlightCluster(n, centerLine, r);
   }, (ends) => {
     for (const faded of [true, false]) {
@@ -1922,6 +1988,14 @@ function bindControls() {
     settings.external = +extEl.value;
     save();
     rebuild();
+  });
+
+  const glowEl = $<HTMLInputElement>("glow");
+  glowEl.checked = settings.glow;
+  glowEl.addEventListener("change", () => {
+    settings.glow = glowEl.checked;
+    save();
+    requestDraw();
   });
 
   const dim = $<HTMLInputElement>("dim");
