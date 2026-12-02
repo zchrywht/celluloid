@@ -32,7 +32,7 @@ const span = (l: Line) => {
   return a === b ? `${a}` : `${a}–${b}`;
 };
 
-const AXIS_H = 28;
+const AXIS_H = 0; // no top axis any more: years are marked behind the graph (drawYearGrid)
 const STORE_KEY = "celluloid.network.v2";
 
 /** Line styling per role. Hues alone can't separate five roles for every viewer, so each also gets a dash pattern. */
@@ -911,6 +911,7 @@ function draw() {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.fillStyle = colors.bg;
   ctx.fillRect(0, 0, W, H);
+  drawYearGrid();
 
   const { focus, emph } = focusState();
   const anyFocus = focus.size > 0;
@@ -1157,6 +1158,16 @@ function draw() {
     }
   } else placeBaseLabels();
 
+  // remember where the labels are (in world units, so they follow pans and zooms) for the year lines' outline
+  // next frame; not while hovering, so the outline doesn't twitch with hover extras
+  if (!hover) {
+    const kx = transform.k, ky = transform.k * aspect;
+    labelBounds = [...labels.nameRects, ...labels.titleRects].map((r) => {
+      const ex = Math.abs(r.hw * r.c) + Math.abs(r.hh * r.s), ey = Math.abs(r.hw * r.s) + Math.abs(r.hh * r.c);
+      return [(r.cx - ex - transform.x) / kx, (r.cy - ey - transform.y) / ky, (r.cx + ex - transform.x) / kx, (r.cy + ey - transform.y) / ky];
+    });
+  }
+
   labels.flush(() => {
     // an isolated person's line and films go above everyone's names (their titles go above that)
     if (!centerLine) return;
@@ -1173,7 +1184,6 @@ function draw() {
     ctx.globalAlpha = 1;
   });
   if (labelFitSteps > 0) fitLabels(labels);
-  drawAxis();
   if (hoverAnimating()) requestDraw();
 }
 
@@ -1238,27 +1248,116 @@ function ring(n: FilmNode, r: number) {
   ctx.stroke();
 }
 
-function drawAxis() {
-  ctx.fillStyle = colors.axis;
-  ctx.fillRect(0, 0, W, AXIS_H);
-  ctx.fillStyle = colors.grid;
-  ctx.fillRect(0, AXIS_H - 1, W, 1);
-  ctx.font = "500 11px Inter, system-ui, sans-serif";
+/**
+ * Year marks behind the graph: a faint vertical line at the start of each year (fainter ones at each quarter)
+ * that reaches only a little beyond the graph and its labels there, so together their ends trace a soft outline
+ * around it, with the year at both ends of labeled lines. The outline is the vertical extent of the lines and
+ * labels at each x, widened and smoothed so it reads as one blob.
+ */
+/** Label boxes from the last (non-hover) frame, in world units: [x0, y0, x1, y1]. */
+let labelBounds: [number, number, number, number][] = [];
+function drawYearGrid() {
+  if (!graph) return;
+  // the graph's vertical extent, sampled across the screen
+  const STEP = 10;
+  const n = Math.ceil(W / STEP) + 1;
+  const top = new Array<number>(n).fill(Infinity), bot = new Array<number>(n).fill(-Infinity);
+  for (const l of graph.lines) {
+    const c = screenCurve(l);
+    const m = c.xs.length;
+    if (!m) continue;
+    const a = Math.max(0, Math.ceil((c.xs[0] - 6) / STEP)), b = Math.min(n - 1, Math.floor((c.xs[m - 1] + 6) / STEP));
+    for (let i = a; i <= b; i++) {
+      const y = m === 1 ? c.ys[0] : evalAt(c.xs, c.ys, c.ms, i * STEP);
+      if (y < top[i]) top[i] = y;
+      if (y > bot[i]) bot[i] = y;
+    }
+  }
+  // and the labels (names on leaders, titles), as placed last frame
+  const kx = transform.k, ky = transform.k * aspect;
+  for (const [x0, y0, x1, y1] of labelBounds) {
+    const a = Math.max(0, Math.ceil((transform.x + kx * x0) / STEP)), b = Math.min(n - 1, Math.floor((transform.x + kx * x1) / STEP));
+    const t = transform.y + ky * y0, u = transform.y + ky * y1;
+    for (let i = a; i <= b; i++) {
+      if (t < top[i]) top[i] = t;
+      if (u > bot[i]) bot[i] = u;
+    }
+  }
+  // widen (running max over ±R samples), then soften (running mean), so the outline is a smooth blob
+  const smooth = (v: number[], pick: (a: number, b: number) => number, R: number) =>
+    v.map((_, i) => {
+      let r = NaN;
+      for (let j = Math.max(0, i - R); j <= Math.min(n - 1, i + R); j++) if (isFinite(v[j])) r = isNaN(r) ? v[j] : pick(r, v[j]);
+      return r;
+    });
+  const mean = (v: number[], R: number) =>
+    v.map((x, i) => {
+      if (isNaN(x)) return x;
+      let s = 0, k = 0;
+      for (let j = Math.max(0, i - R); j <= Math.min(n - 1, i + R); j++) if (!isNaN(v[j])) (s += v[j]), k++;
+      return s / k;
+    });
+  const T = mean(smooth(top, Math.min, 4), 4), B = mean(smooth(bot, Math.max, 4), 4);
+  const at = (v: number[], x: number) => {
+    const f = x / STEP, i = Math.floor(f);
+    if (i < 0 || i + 1 >= n || isNaN(v[i]) || isNaN(v[i + 1])) return NaN;
+    return v[i] + (v[i + 1] - v[i]) * (f - i);
+  };
+
+  ctx.font = "500 10px Inter, system-ui, sans-serif";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-
-  // Label years greedily by importance (decades, then fives, then the rest) wherever there's room.
-  const placed: number[] = [];
+  const EXT = 10; // how far a year line reaches beyond the graph and its labels
+  const span = (x: number) => {
+    const y0 = at(T, x), y1 = at(B, x);
+    return isNaN(y0) || isNaN(y1) ? null : ([y0 - EXT, y1 + EXT] as const);
+  };
+  const vline = (x: number, a: number, b: number, alpha: number) => {
+    ctx.globalAlpha = alpha;
+    ctx.beginPath();
+    ctx.moveTo(Math.round(x) + 0.5, a);
+    ctx.lineTo(Math.round(x) + 0.5, b);
+    ctx.stroke();
+  };
+  ctx.strokeStyle = colors.grid;
+  ctx.lineWidth = 1;
+  // a line at the start of each year (where there's room), quarter lines fainter still when a year is wide
+  const yearX = new Map<number, number>();
+  let last = -Infinity;
+  for (const y of years) {
+    const x = sxw(y.x0);
+    const wpx = y.w * transform.k;
+    if (x + wpx < -20 || x > W + 20) continue;
+    if (wpx >= 40)
+      for (const q of [0.25, 0.5, 0.75]) {
+        const qx = x + wpx * q, s = span(qx);
+        if (s) vline(qx, s[0], s[1], 0.3);
+      }
+    if (x - last < 12) continue;
+    last = x;
+    yearX.set(y.year, x);
+  }
+  // years labeled greedily by importance (decades, then fives, then the rest) wherever there's room
+  const placed = new Set<number>();
   const GAP = 44;
   for (const rank of [10, 5, 1])
-    for (const y of years) {
-      if (y.year % rank !== 0) continue;
-      const x = sxw(y.x0 + y.w / 2);
-      if (x < -20 || x > W + 20 || placed.some((p) => Math.abs(p - x) < GAP)) continue;
-      placed.push(x);
-      ctx.fillStyle = y.year % 10 === 0 ? colors.text : colors.muted;
-      ctx.fillText(y.year % 10 === 0 ? String(y.year) : `’${String(y.year).slice(2)}`, x, AXIS_H / 2);
+    for (const [year, x] of yearX) {
+      if (year % rank !== 0 || !span(x) || [...placed].some((p) => Math.abs(yearX.get(p)! - x) < GAP)) continue;
+      placed.add(year);
     }
+  for (const [year, x] of yearX) {
+    const s = span(x);
+    if (!s) continue;
+    vline(x, s[0], s[1], placed.has(year) ? 0.6 : 0.42);
+    if (!placed.has(year)) continue;
+    const decade = year % 10 === 0;
+    const label = decade ? String(year) : `’${String(year).slice(2)}`;
+    ctx.globalAlpha = decade ? 0.75 : 0.5;
+    ctx.fillStyle = colors.muted;
+    ctx.fillText(label, x, s[0] - 7);
+    ctx.fillText(label, x, s[1] + 7);
+  }
+  ctx.globalAlpha = 1;
 }
 
 function haloText(s: string, x: number, y: number, color: string) {
@@ -1490,7 +1589,7 @@ function setView(t: d3.ZoomTransform, duration = 0, onEnd?: () => void) {
 let labelFitSteps = 0;
 let fitMargins = { l: 20, r: 20, t: 12, b: 12 };
 function resetFitMargins() {
-  fitMargins = trail.length ? { l: 190, r: 190, t: 60, b: 60 } : { l: 40, r: 40, t: 30, b: 30 };
+  fitMargins = trail.length ? { l: 190, r: 190, t: 60, b: 60 } : { l: 40, r: 40, t: 44, b: 44 };
 }
 function fitLabels(labels: Labeler) {
   labelFitSteps--;
