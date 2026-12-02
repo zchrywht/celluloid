@@ -63,7 +63,8 @@ const settings = {
   timeScale: 4, // extra world units per year of elapsed time
   minDist: 12, // films at similar heights stay this far apart (world units)
   tension: 40, // how strongly each person's consecutive films pull together (role weights are fixed in graph.ts)
-  repulsion: 12, // how strongly nearby films push each other apart
+  repulsion: 12, // how strongly unrelated films (and lines) push each other apart
+  straightness: 40, // how strongly each film is pulled onto the straight path between its line neighbors
   landing: 150, // people on the landing view
   external: 200, // directors' films not in the library: minimum TMDB votes to show (-1 = hide)
   dim: false,
@@ -130,6 +131,121 @@ function tensionForce() {
 }
 const tension = tensionForce();
 
+// --- A + B: repulsion that respects connections, and lines with physical presence ---
+const NODE_REACH = 80; // films within this distance push apart (world units)
+const LINE_REACH = 30; // a line pushes away films within this distance of it
+
+let byX: FilmNode[] = []; // films sorted by x, re-sorted each tick (x eases while the layout settles)
+
+const shares = (a: FilmNode, b: FilmNode) => a.lines.some((l) => b.lines.includes(l));
+
+/** first index in byX with x >= v */
+function lowerBound(v: number) {
+  let lo = 0, hi = byX.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    byX[mid].x! < v ? (lo = mid + 1) : (hi = mid);
+  }
+  return lo;
+}
+
+/**
+ * A: films that share no one push each other apart, vertically only (x is fixed by release order, so a
+ *    diagonal push would mostly be wasted). Films that share a person never push, so tension can straighten them.
+ * B: each stretch of a line between two of its films pushes away any film it passes that isn't on it, and is
+ *    pushed back, so lines can't run through unrelated films or lie on top of one another.
+ */
+function repelForce() {
+  const force = (alpha: number) => {
+    const k = settings.repulsion / 40;
+    if (!k) return;
+    byX.sort((a, b) => a.x! - b.x!);
+    for (let i = 0; i < byX.length; i++) {
+      const a = byX[i];
+      for (let j = i + 1; j < byX.length; j++) {
+        const b = byX[j];
+        const dx = b.x! - a.x!;
+        if (dx >= NODE_REACH) break;
+        let dy = b.y - a.y;
+        const d = Math.hypot(dx, dy);
+        if (d >= NODE_REACH || shares(a, b)) continue;
+        if (Math.abs(dy) < 1e-3) dy = Math.random() - 0.5;
+        const f = 3 * k * alpha * (1 - d / NODE_REACH) * Math.sign(dy);
+        a.vy! -= f;
+        b.vy! += f;
+      }
+    }
+    for (const L of graph.links) {
+      const ax = L.a.x!, bx = L.b.x!;
+      if (bx - ax < 1e-6) continue;
+      for (let i = lowerBound(ax); i < byX.length && byX[i].x! < bx; i++) {
+        const n = byX[i];
+        if (n === L.a || n === L.b || n.lines.includes(L.line)) continue;
+        const t = (n.x! - ax) / (bx - ax);
+        let dy = n.y - (L.a.y + (L.b.y - L.a.y) * t);
+        if (Math.abs(dy) >= LINE_REACH) continue;
+        if (Math.abs(dy) < 1e-3) dy = Math.random() - 0.5;
+        const f = 2 * k * alpha * (1 - Math.abs(dy) / LINE_REACH) * Math.sign(dy);
+        n.vy! += f;
+        L.a.vy! -= f * (1 - t);
+        L.b.vy! -= f * t;
+      }
+    }
+  };
+  force.initialize = (ns: FilmNode[]) => (byX = [...ns]);
+  return force;
+}
+
+/** D: each film on a line is nudged toward the straight path between its neighbors on that line. */
+function straightForce() {
+  return (alpha: number) => {
+    const s = settings.straightness / 100;
+    if (!s) return;
+    for (const l of graph.lines) {
+      const f = l.films;
+      for (let i = 1; i < f.length - 1; i++) {
+        const a = f[i - 1], b = f[i], c = f[i + 1];
+        const span = c.x! - a.x!;
+        const wa = span > 1e-6 ? (c.x! - b.x!) / span : 0.5;
+        const d = (wa * a.y + (1 - wa) * c.y - b.y) * s * alpha * 0.5;
+        b.vy! += d;
+        a.vy! -= d * wa;
+        c.vy! -= d * (1 - wa);
+      }
+    }
+  };
+}
+
+/** C: keep each connected cluster of people centered by shifting it as a whole, so nothing gets bent. */
+let components: FilmNode[][] = [];
+function computeComponents() {
+  const parent = new Map<FilmNode, FilmNode>();
+  const find = (n: FilmNode): FilmNode => {
+    let p = parent.get(n) ?? n;
+    if (p !== n) parent.set(n, (p = find(p)));
+    return p;
+  };
+  for (const l of graph.lines) for (let i = 1; i < l.films.length; i++) parent.set(find(l.films[i]), find(l.films[0]));
+  const groups = new Map<FilmNode, FilmNode[]>();
+  for (const n of graph.nodes) {
+    const r = find(n);
+    const g = groups.get(r);
+    g ? g.push(n) : groups.set(r, [n]);
+  }
+  components = [...groups.values()];
+}
+function centerForce() {
+  return (alpha: number) => {
+    for (const c of components) {
+      let mean = 0;
+      for (const n of c) mean += n.y;
+      const shift = -(mean / c.length) * 0.05 * alpha;
+      for (const n of c) n.vy! += shift;
+    }
+  };
+}
+
+const PRESETTLE = new URLSearchParams(location.search).has("presettle"); // debug: settle before drawing
 let xOrder: FilmNode[] = []; // films in release order, for the horizontal layout
 function applyLayoutX(damping = 1) {
   const lx = stretchX(xOrder, { minGap: 2, dist: settings.minDist, perYear: settings.timeScale }, damping);
@@ -154,15 +270,16 @@ function startSimulation(prevY: Map<string, number>, alpha?: number) {
 
   sim?.stop();
   tension.links(graph.links);
+  computeComponents();
   sim = d3
     .forceSimulation(graph.nodes)
     .alpha(alpha ?? (prevY.size ? 0.5 : 1))
     .alphaDecay(0.01)
     .velocityDecay(0.35)
     .force("tension", tension as unknown as d3.Force<FilmNode, undefined>)
-    // every nearby film pushes gently on every other, balanced against tension
-    .force("repel", d3.forceManyBody<FilmNode>().strength(-settings.repulsion).distanceMin(2).distanceMax(120))
-    .force("gravity", d3.forceY<FilmNode>(0).strength(0.004))
+    .force("repel", repelForce() as unknown as d3.Force<FilmNode, undefined>)
+    .force("straight", straightForce() as unknown as d3.Force<FilmNode, undefined>)
+    .force("center", centerForce() as unknown as d3.Force<FilmNode, undefined>)
     .on("tick", onTick)
     .on("end", () => {
       if (frameOnSettle && selected) {
@@ -171,6 +288,14 @@ function startSimulation(prevY: Map<string, number>, alpha?: number) {
       } else if (!userMoved) fitAll(400);
       updateStatus();
     });
+  if (PRESETTLE) {
+    sim.stop();
+    for (let i = 0; i < 600 && sim.alpha() > sim.alphaMin(); i++) {
+      sim.tick();
+      applyLayoutX(0.25);
+    }
+    fitAll();
+  }
   onTick();
 }
 
@@ -206,18 +331,18 @@ function requestDraw() {
   });
 }
 
-function tracePath(films: FilmNode[]) {
-  let px = sx(films[0]);
-  let py = sy(films[0]);
-  ctx.moveTo(px, py);
-  for (let i = 1; i < films.length; i++) {
-    const x = sx(films[i]);
-    const y = sy(films[i]);
-    const mx = (px + x) / 2;
-    ctx.bezierCurveTo(mx, py, mx, y, x, y);
-    px = x;
-    py = y;
-  }
+/**
+ * Lines are drawn as monotone cubic splines through their films: smooth through every point, and unlike a
+ * natural (minimum-curvature) spline they never overshoot between points (natural splines spiked wildly
+ * wherever two films were close in time but far apart vertically). Works on the canvas or a Path2D.
+ */
+const spline = d3.line<[number, number]>().curve(d3.curveMonotoneX);
+function splinePath(p: CanvasRenderingContext2D | Path2D, xs: number[], ys: number[]) {
+  spline.context(p as unknown as CanvasRenderingContext2D)(xs.map((x, i) => [x, ys[i]]));
+}
+
+function tracePath(films: FilmNode[], p: CanvasRenderingContext2D | Path2D = ctx) {
+  splinePath(p, films.map(sx), films.map(sy));
 }
 
 function focusOf(t: Target | null): Set<Line> {
@@ -486,36 +611,25 @@ function hitTest(mx: number, my: number): Target | null {
     if (n) return { type: "film", n };
   }
 
-  // lines: sample each link's curve near the cursor; stronger roles win close calls
-  let best: Line | null = null;
-  let bestD = 5;
-  for (const l of graph.links) {
-    if (locked && !locked.has(l.line)) continue;
-    const ax = sx(l.a), bx = sx(l.b);
-    if (mx < ax - 5 || mx > bx + 5) continue;
-    const ay = sy(l.a), by = sy(l.b);
-    if (my < Math.min(ay, by) - 5 || my > Math.max(ay, by) + 5) continue;
-    const mxm = (ax + bx) / 2;
-    const bias = (STYLE.director.order - STYLE[l.line.kind].order) * 0.2;
-    let px = ax, py = ay;
-    for (let i = 1; i <= 12; i++) {
-      const t = i / 12, u = 1 - t;
-      const x = u * u * u * ax + 3 * u * t * (u + t) * mxm + t * t * t * bx;
-      const y = u * u * u * ay + 3 * u * u * t * ay + 3 * u * t * t * by + t * t * t * by;
-      const d = segDist(mx, my, px, py, x, y) + bias;
-      if (d < bestD) (bestD = d), (best = l.line);
-      px = x;
-      py = y;
+  // lines: test the drawn spline itself; a tight tolerance first, then a looser one; stronger roles first
+  const candidates = graph.lines
+    .filter((l) => l.films.length > 1 && (!locked || locked.has(l)) && mx >= sx(l.films[0]) - 8 && mx <= sx(l.films[l.films.length - 1]) + 8)
+    .sort((a, b) => STYLE[b.kind].order - STYLE[a.kind].order);
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  try {
+    for (const width of [4, 10]) {
+      ctx.lineWidth = width;
+      for (const l of candidates) {
+        const path = new Path2D();
+        tracePath(l.films, path);
+        if (ctx.isPointInStroke(path, mx, my)) return { type: "line", line: l };
+      }
     }
+  } finally {
+    ctx.restore();
   }
-  return best ? { type: "line", line: best } : null;
-}
-
-function segDist(px: number, py: number, ax: number, ay: number, bx: number, by: number) {
-  const dx = bx - ax, dy = by - ay;
-  const len = dx * dx + dy * dy;
-  const t = len ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len)) : 0;
-  return Math.hypot(px - ax - t * dx, py - ay - t * dy);
+  return null;
 }
 
 // ---------- tooltip ----------
@@ -1085,7 +1199,13 @@ function bindControls() {
   repelEl.value = String(settings.repulsion);
   repelEl.addEventListener("input", () => {
     settings.repulsion = +repelEl.value;
-    sim?.force("repel", d3.forceManyBody<FilmNode>().strength(-settings.repulsion).distanceMin(2).distanceMax(120));
+    reheat(0.3);
+    save();
+  });
+  const straightEl = $<HTMLInputElement>("straightness");
+  straightEl.value = String(settings.straightness);
+  straightEl.addEventListener("input", () => {
+    settings.straightness = +straightEl.value;
     reheat(0.3);
     save();
   });
