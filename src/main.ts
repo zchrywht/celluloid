@@ -338,7 +338,13 @@ function centerForce() {
   };
 }
 
-const PRESETTLE = new URLSearchParams(location.search).has("presettle"); // debug: settle before drawing
+const PRESETTLE = new URLSearchParams(location.search).has("presettle");
+const EARLY_FIT_TICKS = 40; // frames after a layout starts before its one zoom-to-fit
+let finalFitDone = false;
+let startTick = 0;
+/** Held label decisions while a layout solves: "t:<film>" -> title direction, "n:<person>:<side>" -> leader length. */
+let labelPlan: Map<string, "up" | "down" | number | false> | null = null;
+let labelRecording = false; // debug: settle before drawing
 let xOrder: FilmNode[] = []; // films in release order, for the horizontal layout
 
 /** Solve the horizontal layout against the current heights (crowded stretches widen), then keep it fixed. */
@@ -357,6 +363,9 @@ function applyLayoutX() {
  * With `prevY` (heights from an earlier layout of these films), phase 1 is skipped.
  */
 function startSimulation(prevY: Map<string, number>, alpha?: number) {
+  finalFitDone = false;
+  startTick = ticks;
+  labelPlan = null;
   const seed = new Map<FilmNode, number>();
   for (const l of [...graph.lines].sort((a, b) => a.films.length - b.films.length)) {
     const y = (Math.random() - 0.5) * 600; // the most prolific people are seeded last, so their films start together
@@ -385,7 +394,7 @@ function startSimulation(prevY: Map<string, number>, alpha?: number) {
     .stop()
     .alpha(1)
     .alphaDecay(0.01)
-    .velocityDecay(0.35)
+    .velocityDecay(0.5)
     .force("tension", tension as unknown as d3.Force<FilmNode, undefined>)
     .force("repel", repelForce() as unknown as d3.Force<FilmNode, undefined>)
     .force("straight", straightForce() as unknown as d3.Force<FilmNode, undefined>)
@@ -412,7 +421,10 @@ function startSimulation(prevY: Map<string, number>, alpha?: number) {
       if (frameOnSettle && selected) {
         frameOnSettle = false;
         isolate(selected);
-      } else if (!userMoved) fitAll(400);
+      } else if (!userMoved && !finalFitDone) {
+        finalFitDone = true;
+        fitAll(350);
+      }
       updateStatus();
     });
   if (PRESETTLE) {
@@ -436,11 +448,15 @@ function rebuildQuadtree() {
 
 let ticks = 0;
 function onTick() {
-  if (++ticks % 20 === 0) orderSlots();
+  if (++ticks % 20 === 0 && sim && sim.alpha() > 0.3) orderSlots(); // stop reshuffling stacks once it's settling
   placeInactive();
   rebuildQuadtree();
   if (ticks % 10 === 0) updateStatus();
-  if (!userMoved && ticks % 20 === 0) fitAll(); // follow the layout as it settles until the user takes over
+  // one fit (including room for labels), shortly after the layout starts; no zooming after that
+  if (!userMoved && !finalFitDone && ticks - startTick >= EARLY_FIT_TICKS) {
+    finalFitDone = true;
+    fitAll(350);
+  }
   requestDraw();
 }
 
@@ -547,6 +563,14 @@ function focusOf(t: Target | null): Set<Line> {
  * `emph` is the part of the isolated set under the cursor, drawn heavier.
  */
 function focusState() {
+  const iso = isoCenter();
+  // isolated film, hovering a person: them, plus everyone who worked with them on another film besides this one
+  if (!selected && hover?.type === "line" && iso?.type === "film") {
+    const l = hover.line;
+    const focus = new Set<Line>([l]);
+    for (const f of l.films) if (f.m.id !== iso.id) for (const o of f.lines) focus.add(o);
+    return { focus, emph: new Set([l]) };
+  }
   const focus = focusOf(selected ?? hover);
   const emph = selected && hover ? new Set([...focusOf(hover)].filter((l) => focus.has(l))) : new Set<Line>();
   return { focus, emph };
@@ -596,45 +620,62 @@ class Labeler {
   placeAlong(
     text: string, ax: number, ay: number, fx: number, fy: number, side: "start" | "end",
     color: string, font: string, target: Target, leaderColor: string, lineCost: (pts: [number, number][]) => number,
-  ) {
+    endFilm?: FilmNode, leaderAlpha = 1, leaderWidth = 1,
+  ): boolean {
+    // while the layout is solving, reuse the decision made when it started (see labelPlan)
+    const key = `n:${(target as { line: Line }).line.key}:${side}`;
+    if (this.named.has(key)) return true;
+    const planned = this.noPlan ? undefined : labelPlan?.get(key);
+    if (planned === false) return false;
+    const forced = typeof planned === "number" ? planned : undefined;
     ctx.font = font;
     const w = ctx.measureText(text).width;
     const out = side === "start" ? -1 : 1; // the leader and text extend outward from the line
-    const ox = fx * out, oy = fy * out;
-    let best: { L: number; pts: [number, number][]; rect: Rect; cost: number } | null = null;
-    for (const L of [5, 14, 26, 42]) {
-      const bx = ax + ox * L, by = ay + oy * L;
+    // The leader leaves the line exactly along its direction (however steep), follows it for half its length,
+    // then bends to horizontal; the name sits level at its end. Candidates: a few lengths, shortest first.
+    // (Outward from the start means backward along the line, hence `out` on both components.)
+    const ux = out * fx, uy = out * fy; // unit direction outward along the line
+    let best: { bx: number; by: number; rect: Rect; cost: number; L: number } | null = null;
+    for (const L of forced !== undefined ? [forced] : [24, 40, 60, 85, 115]) {
+      const d = L * 0.5;
+      const bx = ax + out * L, by = ay + uy * d;
       const pts: [number, number][] = [];
-      for (let t = 2; t <= w + 2; t += 5) pts.push([bx + ox * t, by + oy * t]);
-      if (pts.some(([x, y]) => x < 0 || x > W || y < AXIS_H || y > H)) continue;
-      if (pts.some(([x, y]) => this.nameRects.some((r) => inRect(r, x, y, 6)) || this.titleRects.some((r) => inRect(r, x, y, 5)))) continue;
-      const cost = lineCost(pts) + L * 0.03;
-      if (!best || cost < best.cost) {
-        const mid = w / 2 + 2;
-        best = { L, pts, cost, rect: { cx: bx + ox * mid, cy: by + oy * mid, c: fx, s: fy, hw: w / 2 + 3, hh: 6 } };
+      for (let t = 3; t <= w + 3; t += 5) pts.push([bx + out * t, by]);
+      if (forced !== undefined) {
+        best = { bx, by, L, cost: 0, rect: { cx: bx + out * (w / 2 + 3), cy: by, c: 1, s: 0, hw: w / 2 + 3, hh: 6 } };
+        break;
       }
-      if (cost < 0.5) break; // clear already: keep it short
+      // names may run off the edge of the view; only text overlaps rule a leader out
+      if (pts.some(([x, y]) => this.nameRects.some((r) => inRect(r, x, y, 6)) || this.titleRects.some((r) => inRect(r, x, y, 5)))) continue;
+      const cost = lineCost(pts) + L * 0.02;
+      if (!best || cost < best.cost)
+        best = { bx, by, L, cost, rect: { cx: bx + out * (w / 2 + 3), cy: by, c: 1, s: 0, hw: w / 2 + 3, hh: 6 } };
+      if (cost < 0.8) break; // clear already: keep it short
     }
+    if (labelRecording) labelPlan!.set(key, best ? best.L : false);
     if (!best) return false;
-    const { L, rect } = best;
+    this.named.add(key);
+    const { bx, by, L, rect } = best;
+    const d = L * 0.5;
     this.nameRects.push(rect);
     labelHits.push({ box: [0, 0, 0, 0], target, rect });
-    const bx = ax + ox * L, by = ay + oy * L;
-    this.nameOps.push(() => {
+    if (endFilm) this.leaderFilms.add(endFilm);
+    this.leaderOps.push(() => {
       ctx.strokeStyle = leaderColor;
-      ctx.lineWidth = 1;
+      ctx.lineWidth = leaderWidth;
+      ctx.globalAlpha = leaderAlpha;
       ctx.beginPath();
-      ctx.moveTo(ax + ox * 2, ay + oy * 2);
-      ctx.lineTo(bx, by);
+      // cubic: leaves along the line's direction, arrives level with the name
+      ctx.moveTo(ax, ay);
+      ctx.bezierCurveTo(ax + ux * d, ay + uy * d, bx - out * L * 0.25, by, bx, by);
       ctx.stroke();
+      ctx.globalAlpha = 1;
+    });
+    this.nameOps.push(() => {
       ctx.font = font;
-      ctx.save();
-      ctx.translate(bx + ox * 2, by + oy * 2);
-      ctx.rotate(Math.atan2(fy, fx));
       ctx.textAlign = side === "start" ? "right" : "left";
       ctx.textBaseline = "middle";
-      haloText(text, 0, 0, color);
-      ctx.restore();
+      haloText(text, bx + out * 3, by, color);
     });
     return true;
   }
@@ -658,17 +699,34 @@ class Labeler {
   private nameOps: (() => void)[] = [];
   private topOps: (() => void)[] = [];
   /** Titles, then names, then titles marked `onTop` (an isolated person's own films). */
-  flush(between?: () => void) {
-    for (const op of this.titleOps) op();
-    for (const op of this.nameOps) op();
+  private leaderOps: (() => void)[] = [];
+  leaderFilms = new Set<FilmNode>(); // line ends that got a leader (redrawn above it)
+  /** Titles, leaders, the films at leader ends (so leaders run underneath them), names, `between`, top titles. */
+  /** Hover extras ignore the held plan (they're placed around the labels already showing). */
+  noPlan = false;
+  private named = new Set<string>(); // each name end at most once per frame
+  /** Opacity for ordinary labels (settle fade x hover fade) and for the isolated person's own titles. */
+  alpha = 1;
+  topAlpha = 1;
+  flush(between?: () => void, redrawEnds?: (films: FilmNode[]) => void) {
+    const run = (ops: (() => void)[], a: number) => {
+      if (a <= 0.01) return;
+      ctx.globalAlpha = a;
+      for (const op of ops) op();
+      ctx.globalAlpha = 1;
+    };
+    run(this.titleOps, this.alpha);
+    run(this.leaderOps, this.alpha);
+    redrawEnds?.([...this.leaderFilms]);
+    run(this.nameOps, this.alpha);
     between?.();
-    for (const op of this.topOps) op();
+    run(this.topOps, this.topAlpha);
   }
   /**
    * A film title at 45° from (x, y), running up-right or down-right. Checked against other titles going the
    * same way (titles going opposite ways only ever cross at a point).
    */
-  placeDiag(text: string, x: number, y: number, color: string, font: string, target?: Target, dir: "up" | "down" = "up", onTop = false) {
+  placeDiag(text: string, x: number, y: number, color: string, font: string, target?: Target, dir: "up" | "down" = "up", onTop = false, force = false) {
     ctx.font = font;
     const w = ctx.measureText(text).width;
     const dy = dir === "up" ? -1 : 1;
@@ -676,10 +734,12 @@ class Labeler {
     const [u, v] = toDiag(x, y, dir);
     const box: [number, number, number, number] = [u - 1, v - 6, u + w + 2, v + 6];
     const boxes = dir === "up" ? this.diagBoxes : this.downBoxes;
-    if (boxes.some((b) => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1])) return false;
-    if (this.crossesOther(x, y, w, dir)) return false;
-    for (let t = 0; t <= w; t += 5)
-      if (this.nameRects.some((r) => inRect(r, x + t * SQ, y + dy * t * SQ, 5))) return false;
+    if (!force) {
+      if (boxes.some((b) => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1])) return false;
+      if (this.crossesOther(x, y, w, dir)) return false;
+      for (let t = 0; t <= w; t += 5)
+        if (this.nameRects.some((r) => inRect(r, x + t * SQ, y + dy * t * SQ, 5))) return false;
+    }
     this.titleRects.push({ cx: x + (w / 2) * SQ, cy: y + (dy * w * SQ) / 2, c: SQ, s: dy * SQ, hw: w / 2 + 1, hh: 6 });
     boxes.push(box);
     if (target?.type === "film") this.titled.add(target.n.m.id);
@@ -719,6 +779,75 @@ class Labeler {
   }
 }
 
+/** Draw films: a backing behind multi-person films, and one dot per person on their line, in their color. */
+function drawFilms(nodes: FilmNode[], r: number) {
+  const backing = new Path2D();
+  const filled = new Map<Kind, Path2D>();
+  const hollow = new Map<Kind, Path2D>();
+  const path = (m: Map<Kind, Path2D>, k: Kind) => m.get(k) ?? (m.set(k, new Path2D()), m.get(k)!);
+  for (const n of nodes) {
+    const x = sx(n);
+    const h = barHalf(n);
+    if (h > 0) backing.roundRect(x - r - 4, sy(n) - h - r - 4, 2 * (r + 4), 2 * (h + r + 4), r + 4);
+    for (const l of n.lines) {
+      const p = path(n.m.user.played ? filled : hollow, l.kind);
+      const y = slotY(n, l);
+      if (n.m.external) diamond(p, x, y, r * 1.25);
+      else {
+        p.moveTo(x + r, y);
+        p.arc(x, y, r, 0, Math.PI * 2);
+      }
+    }
+  }
+  ctx.fillStyle = colors.surface;
+  ctx.fill(backing);
+  ctx.strokeStyle = colors.grid;
+  ctx.lineWidth = 1;
+  ctx.stroke(backing);
+  ctx.lineWidth = 1.2;
+  for (const [k, p] of filled) {
+    ctx.fillStyle = colors[k];
+    ctx.fill(p);
+  }
+  for (const [k, p] of hollow) {
+    ctx.fillStyle = colors.bg;
+    ctx.fill(p);
+    ctx.strokeStyle = colors[k];
+    ctx.stroke(p);
+  }
+}
+
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+const smooth = (t: number) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
+
+
+// ---------- hover timing ----------
+// A new hover target takes effect after a short delay, so brushing past things doesn't flash. No animation.
+const HOVER_DELAY = 45; // ms before a new target is highlighted
+const HOVER_OUT_DELAY = 25; // ms before leaving clears the highlight
+let hoverTimer: number | undefined;
+
+const sameT = (a: Target | null, b: Target | null) =>
+  a === b || (!!a && !!b && a.type === b.type && (a.type === "film" ? a.n === (b as typeof a).n : a.line === (b as typeof a).line));
+
+const hoverFade = () => 1;
+const hoverAnimating = () => false;
+
+/** Drop any hover immediately (when the graph changes, old targets would point at the previous graph). */
+function cancelHover() {
+  clearTimeout(hoverTimer);
+  hover = null;
+}
+function requestHover(t: Target | null) {
+  clearTimeout(hoverTimer);
+  if (sameT(t, hover)) return;
+  hoverTimer = window.setTimeout(() => {
+    if (sameT(t, hover)) return;
+    hover = t;
+    requestDraw();
+  }, t ? HOVER_DELAY : HOVER_OUT_DELAY);
+}
+
 function draw() {
   if (!graph) return;
   curveCache = new Map();
@@ -729,6 +858,8 @@ function draw() {
 
   const { focus, emph } = focusState();
   const anyFocus = focus.size > 0;
+  // highlight strength: hover highlights fade in and out (a selection is always full strength)
+  const hf = !anyFocus ? 0 : selected || !hover ? 1 : hoverFade();
   const r = dotR();
   const visibleX = (x: number) => x > -40 && x < W + 40;
   const lineInView = (l: Line) => sx(l.films[l.films.length - 1]) > -40 && sx(l.films[0]) < W + 40;
@@ -743,7 +874,7 @@ function draw() {
   for (const kind of DRAW_ORDER) {
     ctx.strokeStyle = colors[kind];
     ctx.lineWidth = LINE_W;
-    ctx.globalAlpha = anyFocus ? 0.07 : 0.55;
+    ctx.globalAlpha = lerp(0.55, 0.07, hf);
     ctx.beginPath();
     for (const l of graph.lines) if (l.kind === kind && l.films.length > 1 && !focus.has(l) && lineInView(l)) traceLine(l);
     ctx.stroke();
@@ -754,46 +885,22 @@ function draw() {
   // not in the library = hollow diamond); a faint backing groups a film's dots
   const dimmed = (n: FilmNode) => (anyFocus && !inFocus(n)) || (settings.dim && !n.m.user.played);
   for (const faded of [true, false]) {
-    ctx.globalAlpha = faded ? 0.14 : 1;
-    const backing = new Path2D();
-    const filled = new Map<Kind, Path2D>();
-    const hollow = new Map<Kind, Path2D>();
-    const path = (m: Map<Kind, Path2D>, k: Kind) => m.get(k) ?? (m.set(k, new Path2D()), m.get(k)!);
-    for (const n of graph.nodes) {
-      if (dimmed(n) !== faded || !inView(n)) continue;
-      const x = sx(n);
-      const h = barHalf(n);
-      if (h > 0) backing.roundRect(x - r - 4, sy(n) - h - r - 4, 2 * (r + 4), 2 * (h + r + 4), r + 4);
-      for (const l of n.lines) {
-        const p = path(n.m.user.played ? filled : hollow, l.kind);
-        const y = slotY(n, l);
-        if (n.m.external) diamond(p, x, y, r * 1.25);
-        else {
-          p.moveTo(x + r, y);
-          p.arc(x, y, r, 0, Math.PI * 2);
-        }
-      }
-    }
-    ctx.fillStyle = colors.surface;
-    ctx.fill(backing);
-    ctx.strokeStyle = colors.grid;
-    ctx.lineWidth = 1;
-    ctx.stroke(backing);
-    ctx.lineWidth = 1.2;
-    for (const [k, p] of filled) {
-      ctx.fillStyle = colors[k];
-      ctx.fill(p);
-    }
-    for (const [k, p] of hollow) {
-      ctx.fillStyle = colors.bg;
-      ctx.fill(p);
-      ctx.strokeStyle = colors[k];
-      ctx.stroke(p);
-    }
+    ctx.globalAlpha = faded ? lerp(1, 0.14, hf) : 1;
+    drawFilms(graph.nodes.filter((n) => dimmed(n) === faded && inView(n)), r);
   }
   ctx.globalAlpha = 1;
 
   const labels = new Labeler();
+  // labels stay hidden while the layout is moving fast and fade in as it settles
+  // Labels are placed as soon as a layout starts, then held (same choices, following their anchors) until it
+  // settles, then placed afresh. Hovering is never frozen.
+  const solving = !!sim && !PRESETTLE && sim.alpha() > sim.alphaMin();
+  if (hover) labelRecording = false; // replay: labels already showing don't move while you hover
+  else if (solving && labelPlan) labelRecording = false; // held while the layout solves
+  else {
+    labelPlan = new Map(); // placed fresh, and remembered for the next hover
+    labelRecording = true;
+  }
   const nameFont = "500 11px Inter, system-ui, sans-serif";
   const boldName = "650 12px Inter, system-ui, sans-serif";
   const titleFont = "500 10.5px Inter, system-ui, sans-serif";
@@ -801,14 +908,21 @@ function draw() {
   // a person's name at the start of their line and again at the end, where there's usually more room
   // A person's name at both ends of their line, each on a leader continuing the line's direction (up to 45°).
   // Leader lengths flex to keep names clear of other text and lines.
+  let nameFilter: ((l: Line) => boolean) | null = null;
   const placeName = (l: Line, font: string, color = colors.text, _gap = 5) => {
+    if (nameFilter && !nameFilter(l)) return false;
     const c = screenCurve(l);
     const n = c.xs.length;
     const dir = (m: number) => {
-      const k = Math.max(-1, Math.min(1, m || 0));
+      const k = m || 0;
       const len = Math.hypot(1, k);
       return [1 / len, k / len] as const;
     };
+    // leaders match their line: the isolated person's line is heavy, highlighted lines full strength, others faint
+    const isCenter = isoCenter()?.type === "line" && (isoCenter() as { key: string }).key === l.key;
+    const strong = isCenter || focus.has(l);
+    const lAlpha = strong ? 1 : lerp(0.55, 0.07, hf);
+    const lWidth = isCenter ? CENTER_W : strong ? 1.8 : LINE_W;
     const cost = (pts: [number, number][]) => {
       let hits = 0;
       for (const [x, y] of pts)
@@ -822,10 +936,10 @@ function draw() {
     };
     const lead = colors[l.kind];
     const [f0x, f0y] = dir(n > 1 ? c.ms[0] : 0);
-    const placed = labels.placeAlong(l.name, c.xs[0] - (n > 1 ? 0 : r), c.ys[0], f0x, f0y, "start", color, font, asLine(l), lead, cost);
+    const placed = labels.placeAlong(l.name, c.xs[0] - (n > 1 ? 0 : r), c.ys[0], f0x, f0y, "start", color, font, asLine(l), lead, cost, l.films[0], lAlpha, lWidth);
     if (n > 1) {
       const [f1x, f1y] = dir(c.ms[n - 1]);
-      labels.placeAlong(l.name, c.xs[n - 1], c.ys[n - 1], f1x, f1y, "end", color, font, asLine(l), lead, cost);
+      labels.placeAlong(l.name, c.xs[n - 1], c.ys[n - 1], f1x, f1y, "end", color, font, asLine(l), lead, cost, l.films[l.films.length - 1], lAlpha, lWidth);
     }
     return placed;
   };
@@ -841,17 +955,30 @@ function draw() {
   })();
   const placeTitle = (n: FilmNode, color: string, font = titleFont, onTop = false) => {
     if (labels.hasTitle(n.m.id)) return true;
+    const at = (dir: "up" | "down") => [sx(n) + 2, dir === "up" ? sy(n) - barHalf(n) - r - 2 : sy(n) + barHalf(n) + r + 2] as const;
+    // while the layout is solving, reuse the decision made when it started (see labelPlan)
+    const key = `t:${n.m.id}`;
+    const planned = labels.noPlan ? undefined : labelPlan?.get(key);
+    if (planned === false) return false;
+    if (planned === "up" || planned === "down") {
+      const [x, y] = at(planned);
+      labels.placeDiag(n.m.title, x, y, color, font, asFilm(n), planned, onTop, true);
+      return true;
+    }
     ctx.font = font;
     const w = ctx.measureText(n.m.title).width;
-    const at = (dir: "up" | "down") => [sx(n) + 2, dir === "up" ? sy(n) - barHalf(n) - r - 2 : sy(n) + barHalf(n) + r + 2] as const;
     const pref: "up" | "down" = worldSlope(n) < 0 ? "down" : "up";
     const other: "up" | "down" = pref === "up" ? "down" : "up";
     const [a, b]: ("up" | "down")[] =
       titleCrossings(...at(other), w, other, centerLines) < titleCrossings(...at(pref), w, pref, centerLines) ? [other, pref] : [pref, other];
     for (const dir of [a, b]) {
       const [x, y] = at(dir);
-      if (labels.placeDiag(n.m.title, x, y, color, font, asFilm(n), dir, onTop)) return true;
+      if (labels.placeDiag(n.m.title, x, y, color, font, asFilm(n), dir, onTop)) {
+        if (labelRecording) labelPlan!.set(key, dir);
+        return true;
+      }
     }
+    if (labelRecording) labelPlan!.set(key, false);
     return false;
   };
   ctx.textBaseline = "middle";
@@ -872,49 +999,8 @@ function draw() {
   }
   const centerLine = iso?.type === "line" ? graph.byPerson.get(iso.key) : undefined;
 
-  if (anyFocus) {
-    // highlighted lines on top; the hovered part of the set heavier, the rest lighter while something is emphasized
-    const ordered = [...focus].sort((a, b) => +emph.has(a) - +emph.has(b) || STYLE[a.kind].order - STYLE[b.kind].order);
-    for (const l of ordered) {
-      ctx.strokeStyle = colors[l.kind];
-      const isCenter = iso?.type === "line" && iso.key === l.key;
-      ctx.lineWidth = isCenter ? CENTER_W + 0.8 : emph.has(l) ? 2.6 : emph.size ? 1.2 : 1.8;
-      ctx.globalAlpha = emph.size && !emph.has(l) ? 0.55 : 1;
-      ctx.beginPath();
-      traceLine(l);
-      ctx.stroke();
-    }
-    ctx.globalAlpha = 1;
-    ctx.lineWidth = 1.5;
-    for (const l of ordered)
-      for (const n of l.films) {
-        ctx.strokeStyle = colors[l.kind];
-        ctx.fillStyle = n.m.user.played ? colors[l.kind] : colors.bg;
-        ctx.beginPath();
-        // this person's connection point on the film
-        if (n.m.external) diamond(ctx, sx(n), slotY(n, l), (r + 1) * 1.25);
-        else ctx.arc(sx(n), slotY(n, l), r + 1, 0, Math.PI * 2);
-        ctx.fill();
-        if (!n.m.user.played) ctx.stroke();
-      }
-
-    // rings first so labels avoid them
-    for (const t of [selected, hover]) if (t?.type === "film") ring(t.n, r);
-
-    // labels, most important first: the hovered film, people's names, then titles along a single hovered line
-    const anchor = hover?.type === "film" ? hover.n : null;
-    if (anchor) placeTitle(anchor, colors.text, "650 12px Inter, system-ui, sans-serif");
-    const byEmph = [...ordered].reverse();
-    for (const l of byEmph) placeName(l, nameFont, colors.text, 6);
-    if (focus.size === 1) {
-      // isolating one person and hovering another: only the films those two made together
-      const centerLine = iso?.type === "line" ? graph.byPerson.get(iso.key) : undefined;
-      const only = centerLine && !focus.has(centerLine) ? new Set(centerLine.films) : null;
-      const films = [...new Set(byEmph.flatMap((l) => l.films))].filter((n) => !only || only.has(n));
-      for (const n of films)
-        if (n !== anchor && inView(n)) placeTitle(n, colors.muted);
-    }
-  } else {
+  /** The labels shown when nothing is hovered (held in place while you hover in an isolation). */
+  const placeBaseLabels = () => {
     // names: only the most relevant people, more as you zoom in (see nameBudget / relevance)
     let budget = nameBudget();
     for (const l of rankedLines()) {
@@ -936,11 +1022,74 @@ function draw() {
     }
     if (transform.k >= 4 * fitK)
       for (const n of graph.nodes) if (inView(n)) placeTitle(n, colors.muted);
-  }
+  };
+
+  if (anyFocus) {
+    // highlighted lines on top; the hovered part of the set heavier, the rest lighter while something is emphasized
+    const ordered = [...focus].sort((a, b) => +emph.has(a) - +emph.has(b) || STYLE[a.kind].order - STYLE[b.kind].order);
+    for (const l of ordered) {
+      ctx.strokeStyle = colors[l.kind];
+      const isCenter = iso?.type === "line" && iso.key === l.key;
+      ctx.lineWidth = isCenter ? CENTER_W + 0.8 : emph.has(l) ? 2.6 : emph.size ? 1.2 : 1.8;
+      ctx.globalAlpha = (emph.size && !emph.has(l) ? 0.55 : 1) * (isCenter ? 1 : hf);
+      ctx.beginPath();
+      traceLine(l);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = hf;
+    ctx.lineWidth = 1.5;
+    for (const l of ordered)
+      for (const n of l.films) {
+        ctx.strokeStyle = colors[l.kind];
+        ctx.fillStyle = n.m.user.played ? colors[l.kind] : colors.bg;
+        ctx.beginPath();
+        // this person's connection point on the film
+        if (n.m.external) diamond(ctx, sx(n), slotY(n, l), (r + 1) * 1.25);
+        else ctx.arc(sx(n), slotY(n, l), r + 1, 0, Math.PI * 2);
+        ctx.fill();
+        if (!n.m.user.played) ctx.stroke();
+      }
+
+    ctx.globalAlpha = 1;
+    // rings first so labels avoid them
+    for (const t of [selected, hover]) if (t?.type === "film") ring(t.n, r);
+
+    if (iso && hover && !selected) {
+      // In an isolation, labels already showing stay exactly where they were; the hover only adds to them:
+      // the hovered film's title, the names of the highlighted people, and the hovered person's film titles.
+      // with a person isolated, hovering someone hides the names of everyone not highlighted
+      if (iso.type === "line") nameFilter = (l) => focus.has(l) || l === centerLine;
+      placeBaseLabels();
+      nameFilter = null;
+      labels.noPlan = true;
+      const hoverFont = "500 10.5px Inter, system-ui, sans-serif";
+      if (hover.type === "film") placeTitle(hover.n, colors.text, "600 11px Inter, system-ui, sans-serif");
+      for (const l of [...ordered].reverse()) if (l !== centerLine) placeName(l, nameFont, colors.text, 6);
+      if (hover.type === "line") for (const n of hover.line.films) if (inView(n)) placeTitle(n, colors.text, hoverFont);
+    } else {
+    // an isolated person's own line keeps its labels while you hover: their titles first, unchanged
+    if (centerLine) for (const n of centerLine.films) if (inView(n)) placeTitle(n, colors.text, "650 11px Inter, system-ui, sans-serif", true);
+    // labels, most important first: the hovered film, people's names, then titles along a single hovered line
+    const anchor = hover?.type === "film" ? hover.n : null;
+    if (anchor) placeTitle(anchor, colors.text, "650 12px Inter, system-ui, sans-serif");
+    const byEmph = [...ordered].reverse().filter((l) => l !== centerLine);
+    for (const l of byEmph) placeName(l, nameFont, colors.text, 6);
+    // titles along a single hovered line (in a film's isolation, the hovered person's films)
+    const titleLines = focus.size === 1 ? byEmph : hover?.type === "line" && iso?.type === "film" ? [hover.line] : [];
+    if (titleLines.length) {
+      // isolating one person and hovering another: only the films those two made together
+      const centerLine = iso?.type === "line" ? graph.byPerson.get(iso.key) : undefined;
+      const only = centerLine && !focus.has(centerLine) ? new Set(centerLine.films) : null;
+      const films = [...new Set(titleLines.flatMap((l) => l.films))].filter((n) => !only || only.has(n));
+      for (const n of films)
+        if (n !== anchor && inView(n)) placeTitle(n, colors.muted);
+    }
+    }
+  } else placeBaseLabels();
 
   labels.flush(() => {
     // an isolated person's line and films go above everyone's names (their titles go above that)
-    if (!centerLine || focus.has(centerLine)) return;
+    if (!centerLine) return;
     ctx.beginPath();
     traceLine(centerLine);
     ctx.strokeStyle = colors.surface; // a white border so it stands out from everything under it
@@ -950,8 +1099,16 @@ function draw() {
     ctx.lineWidth = CENTER_W;
     ctx.stroke();
     for (const n of centerLine.films) if (inView(n)) highlightCluster(n, centerLine, r);
+  }, (ends) => {
+    for (const faded of [true, false]) {
+      ctx.globalAlpha = faded ? lerp(1, 0.14, hf) : 1;
+      drawFilms(ends.filter((n) => dimmed(n) === faded && inView(n)), r);
+    }
+    ctx.globalAlpha = 1;
   });
+  if (labelFitSteps > 0) fitLabels(labels);
   drawAxis();
+  if (hoverAnimating()) requestDraw();
 }
 
 /** The zoom level at which the whole graph fits; label budgets grow as you zoom in past it. */
@@ -1244,14 +1401,59 @@ const zoom = d3
   .filter((e) => (!e.ctrlKey || e.type === "wheel") && !e.button && !(e.type === "wheel" && e.shiftKey))
   .on("zoom", (e) => {
     transform = e.transform;
-    if (e.sourceEvent) userMoved = true;
+    if (e.sourceEvent) (userMoved = true), (labelFitSteps = 0);
     tip.classList.remove("show");
     requestDraw();
   });
 
-function setView(t: d3.ZoomTransform, duration = 0) {
+function setView(t: d3.ZoomTransform, duration = 0, onEnd?: () => void) {
   const sel = d3.select(canvas);
-  (duration ? sel.transition().duration(duration) : sel).call(zoom.transform as any, t);
+  if (duration) sel.transition().duration(duration).call(zoom.transform as any, t).on("end", () => onEnd?.());
+  else {
+    sel.call(zoom.transform as any, t);
+    onEnd?.();
+  }
+}
+
+/**
+ * Labels are sized in pixels, so the fit can't know their extent up front. After a fit, the next frames
+ * measure how far labels stick out beyond the films on each side, and the fit reserves that much room from
+ * then on (so the automatic fit while settling agrees with it instead of fighting it). It only refits when
+ * the needed room changes noticeably.
+ */
+let labelFitSteps = 0;
+let fitMargins = { l: 20, r: 20, t: 12, b: 12 };
+function resetFitMargins() {
+  fitMargins = trail.length ? { l: 190, r: 190, t: 60, b: 60 } : { l: 40, r: 40, t: 30, b: 30 };
+}
+function fitLabels(labels: Labeler) {
+  labelFitSteps--;
+  const PAD = 40; // extra breathing room beyond the measured labels (labels shift a little once it settles)
+  let nx0 = Infinity, nx1 = -Infinity, ny0 = Infinity, ny1 = -Infinity;
+  const ys = graph.nodes.map((n) => n.y).sort((p, q) => p - q);
+  const lo = trail.length ? -Infinity : d3.quantileSorted(ys, 0.02)!, hi = trail.length ? Infinity : d3.quantileSorted(ys, 0.98)!;
+  for (const n of graph.nodes) {
+    if (n.y < lo || n.y > hi) continue;
+    const x = sx(n), y = sy(n);
+    nx0 = Math.min(nx0, x); nx1 = Math.max(nx1, x); ny0 = Math.min(ny0, y); ny1 = Math.max(ny1, y);
+  }
+  if (!isFinite(nx0)) return;
+  let lx0 = nx0, lx1 = nx1, ly0 = ny0, ly1 = ny1;
+  for (const r of [...labels.nameRects, ...labels.titleRects]) {
+    const ex = Math.abs(r.hw * r.c) + Math.abs(r.hh * r.s), ey = Math.abs(r.hw * r.s) + Math.abs(r.hh * r.c);
+    lx0 = Math.min(lx0, r.cx - ex); lx1 = Math.max(lx1, r.cx + ex);
+    ly0 = Math.min(ly0, r.cy - ey); ly1 = Math.max(ly1, r.cy + ey);
+  }
+  const m = { l: PAD + nx0 - lx0, r: PAD + lx1 - nx1, t: PAD + ny0 - ly0, b: PAD + ly1 - ny1 };
+  const cap = (v: number, max: number) => Math.min(v, max);
+  m.l = cap(m.l, W * 0.35); m.r = cap(m.r, W * 0.35); m.t = cap(m.t, H * 0.3); m.b = cap(m.b, H * 0.3);
+  const changed = (["l", "r", "t", "b"] as const).some((k) => Math.abs(m[k] - fitMargins[k]) > 6);
+  if (!changed) {
+    labelFitSteps = 0;
+    return;
+  }
+  fitMargins = m;
+  fitAll(200, true);
 }
 
 /** Vertical extent; with `robust`, ignore the outermost 2% so a few stray chains don't squash the rest. */
@@ -1264,17 +1466,23 @@ function yExtent(films: FilmNode[], robust = false) {
 }
 
 /** Fit the whole timeline: width sets the zoom, then vertical stretch is chosen so the height fills the screen. */
-function fitAll(duration = 0) {
+function fitAll(duration = 0, fromLabels = false) {
   if (!graph?.nodes.length) return;
-  // leave room for the details panel, and in an isolation for the names labeled left of each line
-  const vw = W; // the details panel sits beside the canvas now, not over it
-  const left = trail.length ? 150 : 20;
-  const k = (vw - left - 40) / worldW;
+  // reserve room around the films for their labels (measured by fitLabels)
+  const { l, r, t, b } = fitMargins;
+  const k = Math.max(1e-4, (W - l - r) / worldW);
   fitK = k;
   const { mid, h } = yExtent(graph.nodes, !trail.length);
-  aspect = ((H - AXIS_H) * 0.86) / (h * k);
+  aspect = Math.max(1e-3, (H - AXIS_H - t - b) / (h * k));
   rebuildQuadtree();
-  setView(d3.zoomIdentity.translate(left, AXIS_H + (H - AXIS_H) / 2 - k * aspect * mid).scale(k), duration);
+  const x0 = Math.min(...graph.nodes.map((n) => n.x!));
+  const view = d3.zoomIdentity.translate(l - k * x0, AXIS_H + t - k * aspect * (mid - h / 2)).scale(k);
+  setView(view, duration, () => {
+    // then measure the labels (see fitLabels) — only once the layout has (nearly) settled, so the view
+    // doesn't keep re-zooming while things move
+    if (!fromLabels) labelFitSteps = 2;
+    requestDraw();
+  });
 }
 
 /** Select something and frame everything it connects to. */
@@ -1317,18 +1525,16 @@ canvas.addEventListener("pointermove", (e) => {
       pending = null;
       const r = canvas.getBoundingClientRect();
       const t = hitTest(ev.clientX - r.left, ev.clientY - r.top);
-      const same =
-        t && hover && t.type === hover.type && (t.type === "film" ? t.n === (hover as typeof t).n : t.line === (hover as typeof t).line);
-      const changed = !same && (t || hover);
-      hover = t;
+      // hovering the isolated film itself changes nothing (the tooltip still shows)
+      const c = isoCenter();
+      requestHover(t?.type === "film" && c?.type === "film" && t.n.m.id === c.id ? null : t);
       canvas.style.cursor = t ? "pointer" : "grab";
       showTip(t, ev.clientX, ev.clientY);
-      if (changed) requestDraw();
     });
   pending = e;
 });
 canvas.addEventListener("pointerleave", () => {
-  hover = null;
+  requestHover(null);
   tip.classList.remove("show");
   requestDraw();
 });
@@ -1360,7 +1566,8 @@ function showLevel(push: boolean) {
   const sub = c ? isolateGraph(fullGraph, c, { minShared: settings.collab || undefined }) : null;
   if (graph === landing && sub) fullView = { t: transform, aspect };
   graph = sub ?? landing;
-  hover = null;
+  resetFitMargins(); // a new view's labels get measured afresh
+  cancelHover();
   select(null, false);
   if (sub) {
     userMoved = false; // follow the new layout while it settles
@@ -1577,7 +1784,7 @@ function rebuild() {
   trail = trail.filter(isoExists);
   const c = isoCenter();
   graph = (c && isolateGraph(fullGraph, c, { minShared: settings.collab || undefined })) || landing;
-  hover = null;
+  cancelHover();
   const again = selKey && (graph.byFilm.get(selKey) ?? graph.byPerson.get(selKey));
   select(again ? ("m" in again ? { type: "film", n: again } : { type: "line", line: again }) : null);
   startSimulation(prevY);
