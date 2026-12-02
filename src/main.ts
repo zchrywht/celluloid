@@ -115,13 +115,52 @@ function readColors() {
 }
 
 // ---------- physics ----------
-/** Pulls the two films of each link toward the same y. x is pinned, so only y moves. */
+// Films are the physical objects; x is solved once per layout (see startSimulation) and then fixed, so only y
+// moves. Each film is a small vertical bundle with one connection point per person on it, so lines pass
+// through a shared film side by side instead of piling onto one point.
+
+const SLOT_GAP = 5; // world units between connection points in a film's bundle
+const NODE_REACH = 80; // films within this distance push apart (world units)
+
+/** film -> (person -> vertical offset of their connection point from the film's center) */
+let slots = new Map<FilmNode, Map<Line, number>>();
+/** line -> (film -> index along the line), for finding a film's neighbors on a line */
+let linePos = new Map<Line, Map<FilmNode, number>>();
+
+const off = (n: FilmNode, l: Line) => slots.get(n)?.get(l) ?? 0;
+/** Half the height of a film's bundle. */
+const half = (n: FilmNode) => ((n.lines.length - 1) * SLOT_GAP) / 2;
+/** World y where line l passes through film n. */
+const py = (n: FilmNode, l: Line) => n.y + off(n, l);
+
+/**
+ * Order each film's connection points by where each person's line arrives from and continues to, so lines
+ * don't cross inside the bundle. Re-run periodically while the layout settles.
+ */
+function orderSlots() {
+  for (const n of graph.nodes) {
+    if (n.lines.length < 2) continue;
+    const key = (l: Line) => {
+      const i = linePos.get(l)!.get(n)!;
+      const nb: number[] = [];
+      if (i > 0) nb.push(py(l.films[i - 1], l));
+      if (i < l.films.length - 1) nb.push(py(l.films[i + 1], l));
+      return nb.length ? nb.reduce((a, b) => a + b, 0) / nb.length : n.y;
+    };
+    const order = [...n.lines].map((l) => ({ l, k: key(l) })).sort((a, b) => a.k - b.k || a.l.key.localeCompare(b.l.key));
+    const m = new Map<Line, number>();
+    order.forEach(({ l }, i) => m.set(l, (i - (order.length - 1) / 2) * SLOT_GAP));
+    slots.set(n, m);
+  }
+}
+
+/** Stiffness, part 1: pulls each person's consecutive connection points toward the same height. */
 function tensionForce() {
   let links: Link[] = [];
   const force = (alpha: number) => {
     for (const l of links) {
       const k = Math.min(0.5, ((settings.tension / 100) * l.weight * alpha) / (1 + l.gapYears / 10)); // long gaps pull less
-      const dy = (l.b.y - l.a.y) * k * 0.5;
+      const dy = (py(l.b, l.line) - py(l.a, l.line)) * k * 0.5;
       l.a.vy! += dy;
       l.b.vy! -= dy;
     }
@@ -131,35 +170,19 @@ function tensionForce() {
 }
 const tension = tensionForce();
 
-// --- A + B: repulsion that respects connections, and lines with physical presence ---
-const NODE_REACH = 80; // films within this distance push apart (world units)
-const LINE_REACH = 30; // a line pushes away films within this distance of it
-
-let byX: FilmNode[] = []; // films sorted by x, re-sorted each tick (x eases while the layout settles)
+let byX: FilmNode[] = []; // films sorted by x
 
 const shares = (a: FilmNode, b: FilmNode) => a.lines.some((l) => b.lines.includes(l));
 
-/** first index in byX with x >= v */
-function lowerBound(v: number) {
-  let lo = 0, hi = byX.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    byX[mid].x! < v ? (lo = mid + 1) : (hi = mid);
-  }
-  return lo;
-}
-
 /**
- * A: films that share no one push each other apart, vertically only (x is fixed by release order, so a
- *    diagonal push would mostly be wasted). Films that share a person never push, so tension can straighten them.
- * B: each stretch of a line between two of its films pushes away any film it passes that isn't on it, and is
- *    pushed back, so lines can't run through unrelated films or lie on top of one another.
+ * Films that share no one push each other apart, vertically only (x is fixed, so a diagonal push would mostly
+ * be wasted), measured between the edges of their bundles. Films that share a person never push, so stiffness
+ * can straighten their lines.
  */
 function repelForce() {
   const force = (alpha: number) => {
     const k = settings.repulsion / 40;
     if (!k) return;
-    byX.sort((a, b) => a.x! - b.x!);
     for (let i = 0; i < byX.length; i++) {
       const a = byX[i];
       for (let j = i + 1; j < byX.length; j++) {
@@ -167,7 +190,7 @@ function repelForce() {
         const dx = b.x! - a.x!;
         if (dx >= NODE_REACH) break;
         let dy = b.y - a.y;
-        const d = Math.hypot(dx, dy);
+        const d = Math.hypot(dx, Math.max(0, Math.abs(dy) - half(a) - half(b)));
         if (d >= NODE_REACH || shares(a, b)) continue;
         if (Math.abs(dy) < 1e-3) dy = Math.random() - 0.5;
         const f = 3 * k * alpha * (1 - d / NODE_REACH) * Math.sign(dy);
@@ -175,28 +198,12 @@ function repelForce() {
         b.vy! += f;
       }
     }
-    for (const L of graph.links) {
-      const ax = L.a.x!, bx = L.b.x!;
-      if (bx - ax < 1e-6) continue;
-      for (let i = lowerBound(ax); i < byX.length && byX[i].x! < bx; i++) {
-        const n = byX[i];
-        if (n === L.a || n === L.b || n.lines.includes(L.line)) continue;
-        const t = (n.x! - ax) / (bx - ax);
-        let dy = n.y - (L.a.y + (L.b.y - L.a.y) * t);
-        if (Math.abs(dy) >= LINE_REACH) continue;
-        if (Math.abs(dy) < 1e-3) dy = Math.random() - 0.5;
-        const f = 2 * k * alpha * (1 - Math.abs(dy) / LINE_REACH) * Math.sign(dy);
-        n.vy! += f;
-        L.a.vy! -= f * (1 - t);
-        L.b.vy! -= f * t;
-      }
-    }
   };
-  force.initialize = (ns: FilmNode[]) => (byX = [...ns]);
+  force.initialize = (ns: FilmNode[]) => (byX = [...ns].sort((a, b) => a.x! - b.x!));
   return force;
 }
 
-/** D: each film on a line is nudged toward the straight path between its neighbors on that line. */
+/** Stiffness, part 2: each connection point is nudged onto the straight path between its neighbors on the line. */
 function straightForce() {
   return (alpha: number) => {
     const s = settings.straightness / 100;
@@ -207,7 +214,7 @@ function straightForce() {
         const a = f[i - 1], b = f[i], c = f[i + 1];
         const span = c.x! - a.x!;
         const wa = span > 1e-6 ? (c.x! - b.x!) / span : 0.5;
-        const d = (wa * a.y + (1 - wa) * c.y - b.y) * s * alpha * 0.5;
+        const d = (wa * py(a, l) + (1 - wa) * py(c, l) - py(b, l)) * s * alpha * 0.5;
         b.vy! += d;
         a.vy! -= d * wa;
         c.vy! -= d * (1 - wa);
@@ -216,7 +223,7 @@ function straightForce() {
   };
 }
 
-/** C: keep each connected cluster of people centered by shifting it as a whole, so nothing gets bent. */
+/** Keep each connected cluster of people centered by shifting it as a whole, so nothing gets bent. */
 let components: FilmNode[][] = [];
 function computeComponents() {
   const parent = new Map<FilmNode, FilmNode>();
@@ -247,14 +254,22 @@ function centerForce() {
 
 const PRESETTLE = new URLSearchParams(location.search).has("presettle"); // debug: settle before drawing
 let xOrder: FilmNode[] = []; // films in release order, for the horizontal layout
-function applyLayoutX(damping = 1) {
-  const lx = stretchX(xOrder, { minGap: 2, dist: settings.minDist, perYear: settings.timeScale }, damping);
+
+/** Solve the horizontal layout against the current heights (crowded stretches widen), then keep it fixed. */
+function applyLayoutX() {
+  const lx = stretchX(xOrder, { minGap: 2, dist: settings.minDist, perYear: settings.timeScale, half });
   years = lx.years;
   worldW = Math.max(1, lx.width);
+  byX.sort((a, b) => a.x! - b.x!);
 }
 
+/**
+ * Lay out the current graph in two phases, so x and y never feed back into each other while it settles:
+ *  1. a quick rough vertical solve on plain, evenly spaced years
+ *  2. solve the years once against that rough layout (adaptive widths), freeze x, and settle y from there
+ * With `prevY` (heights from an earlier layout of these films), phase 1 is skipped.
+ */
 function startSimulation(prevY: Map<string, number>, alpha?: number) {
-  // Seed y: keep previous positions; otherwise give each person a random height so their films start together.
   const seed = new Map<FilmNode, number>();
   for (const l of [...graph.lines].sort((a, b) => a.films.length - b.films.length)) {
     const y = (Math.random() - 0.5) * 600; // the most prolific people are seeded last, so their films start together
@@ -263,23 +278,37 @@ function startSimulation(prevY: Map<string, number>, alpha?: number) {
   for (const n of graph.nodes) {
     n.y = prevY.get(n.m.id) ?? (seed.get(n) ?? 0) + (Math.random() - 0.5) * 6;
     n.vy = 0;
-    n.fx = undefined;
   }
+  linePos = new Map(graph.lines.map((l) => [l, new Map(l.films.map((n, i) => [n, i]))]));
+  slots = new Map();
   xOrder = [...graph.nodes].sort((a, b) => a.t - b.t || a.m.title.localeCompare(b.m.title));
-  applyLayoutX();
 
   sim?.stop();
   tension.links(graph.links);
   computeComponents();
+  // phase 1: evenly spaced years (x from dates only), rough vertical layout
+  stretchX(xOrder, { minGap: 1, dist: 0, perYear: 30 });
   sim = d3
     .forceSimulation(graph.nodes)
-    .alpha(alpha ?? (prevY.size ? 0.5 : 1))
+    .stop()
+    .alpha(1)
     .alphaDecay(0.01)
     .velocityDecay(0.35)
     .force("tension", tension as unknown as d3.Force<FilmNode, undefined>)
     .force("repel", repelForce() as unknown as d3.Force<FilmNode, undefined>)
     .force("straight", straightForce() as unknown as d3.Force<FilmNode, undefined>)
-    .force("center", centerForce() as unknown as d3.Force<FilmNode, undefined>)
+    .force("center", centerForce() as unknown as d3.Force<FilmNode, undefined>);
+  orderSlots();
+  if (!prevY.size)
+    for (let i = 0; i < 150; i++) {
+      sim.tick();
+      if (i % 25 === 0) orderSlots();
+    }
+  // phase 2: solve the years once against that layout, then keep x fixed
+  applyLayoutX();
+  orderSlots();
+  sim
+    .alpha(alpha ?? (prevY.size ? 0.5 : 0.8))
     .on("tick", onTick)
     .on("end", () => {
       if (frameOnSettle && selected) {
@@ -289,13 +318,12 @@ function startSimulation(prevY: Map<string, number>, alpha?: number) {
       updateStatus();
     });
   if (PRESETTLE) {
-    sim.stop();
     for (let i = 0; i < 600 && sim.alpha() > sim.alphaMin(); i++) {
       sim.tick();
-      applyLayoutX(0.25);
+      if (i % 20 === 0) orderSlots();
     }
     fitAll();
-  }
+  } else sim.restart();
   onTick();
 }
 
@@ -309,9 +337,9 @@ function rebuildQuadtree() {
 
 let ticks = 0;
 function onTick() {
-  applyLayoutX(0.25); // x follows the vertical layout as it settles
+  if (++ticks % 20 === 0) orderSlots();
   rebuildQuadtree();
-  if (++ticks % 10 === 0) updateStatus();
+  if (ticks % 10 === 0) updateStatus();
   if (!userMoved && ticks % 20 === 0) fitAll(); // follow the layout as it settles until the user takes over
   requestDraw();
 }
@@ -341,8 +369,25 @@ function splinePath(p: CanvasRenderingContext2D | Path2D, xs: number[], ys: numb
   spline.context(p as unknown as CanvasRenderingContext2D)(xs.map((x, i) => [x, ys[i]]));
 }
 
-function tracePath(films: FilmNode[], p: CanvasRenderingContext2D | Path2D = ctx) {
-  splinePath(p, films.map(sx), films.map(sy));
+/** Screen y of where line l passes through film n (its connection point in the film's bundle). */
+const slotY = (n: FilmNode, l: Line) => sy(n) + off(n, l) * transform.k * aspect;
+/** Screen half-height of a film's bundle. */
+const barHalf = (n: FilmNode) => half(n) * transform.k * aspect;
+
+function traceLine(l: Line, p: CanvasRenderingContext2D | Path2D = ctx) {
+  splinePath(p, l.films.map(sx), l.films.map((n) => slotY(n, l)));
+}
+
+/** A film's shape: a dot, or a rounded bar spanning its bundle of connection points. */
+function filmShape(p: CanvasRenderingContext2D | Path2D, n: FilmNode, r: number) {
+  const x = sx(n), y = sy(n), h = barHalf(n);
+  if (h < 0.5) {
+    if (n.m.external) diamond(p, x, y, r * 1.25);
+    else {
+      p.moveTo(x + r, y);
+      p.arc(x, y, r, 0, Math.PI * 2);
+    }
+  } else p.roundRect(x - r, y - h - r, 2 * r, 2 * (h + r), r);
 }
 
 function focusOf(t: Target | null): Set<Line> {
@@ -420,7 +465,7 @@ function draw() {
     ctx.lineWidth = LINE_W;
     ctx.globalAlpha = anyFocus ? 0.07 : 0.55;
     ctx.beginPath();
-    for (const l of graph.lines) if (l.kind === kind && l.films.length > 1 && !focus.has(l) && lineInView(l)) tracePath(l.films);
+    for (const l of graph.lines) if (l.kind === kind && l.films.length > 1 && !focus.has(l) && lineInView(l)) traceLine(l);
     ctx.stroke();
   }
   ctx.globalAlpha = 1;
@@ -434,14 +479,7 @@ function draw() {
     const ext = new Path2D();
     for (const n of graph.nodes) {
       if (dimmed(n) !== faded || !inView(n)) continue;
-      const x = sx(n);
-      const y = sy(n);
-      if (n.m.external) diamond(ext, x, y, r * 1.25);
-      else {
-        const p = n.m.user.played ? seen : unseen;
-        p.moveTo(x + r, y);
-        p.arc(x, y, r, 0, Math.PI * 2);
-      }
+      filmShape(n.m.external ? ext : n.m.user.played ? seen : unseen, n, r);
     }
     ctx.fillStyle = colors.text;
     ctx.fill(seen);
@@ -462,8 +500,8 @@ function draw() {
   // a person's name at the start of their line and again at the end, where there's usually more room
   const placeName = (l: Line, font: string, color = colors.text, gap = 5) => {
     const a = l.films[0], z = l.films[l.films.length - 1];
-    const placed = labels.place(l.name, sx(a) - r - gap, sy(a), "right", color, font, asLine(l));
-    if (z !== a) labels.place(l.name, sx(z) + r + gap, sy(z), "left", color, font, asLine(l));
+    const placed = labels.place(l.name, sx(a) - r - gap, slotY(a, l), "right", color, font, asLine(l));
+    if (z !== a) labels.place(l.name, sx(z) + r + gap, slotY(z, l), "left", color, font, asLine(l));
     return placed;
   };
   const asFilm = (n: FilmNode): Target => ({ type: "film", n });
@@ -484,7 +522,7 @@ function draw() {
         ctx.strokeStyle = colors[l.kind];
         ctx.lineWidth = CENTER_W;
         ctx.beginPath();
-        tracePath(l.films);
+        traceLine(l);
         ctx.stroke();
       }
       placeName(l, "650 12px Inter, system-ui, sans-serif", colors.text, 6);
@@ -500,7 +538,7 @@ function draw() {
       ctx.lineWidth = isCenter ? CENTER_W + 0.8 : emph.has(l) ? 2.6 : emph.size ? 1.2 : 1.8;
       ctx.globalAlpha = emph.size && !emph.has(l) ? 0.55 : 1;
       ctx.beginPath();
-      tracePath(l.films);
+      traceLine(l);
       ctx.stroke();
     }
     ctx.globalAlpha = 1;
@@ -510,8 +548,9 @@ function draw() {
         ctx.strokeStyle = colors[l.kind];
         ctx.fillStyle = n.m.user.played ? colors[l.kind] : colors.bg;
         ctx.beginPath();
-        if (n.m.external) diamond(ctx, sx(n), sy(n), (r + 1) * 1.25);
-        else ctx.arc(sx(n), sy(n), r + 1, 0, Math.PI * 2);
+        // this person's connection point on the film
+        if (n.m.external) diamond(ctx, sx(n), slotY(n, l), (r + 1) * 1.25);
+        else ctx.arc(sx(n), slotY(n, l), r + 1, 0, Math.PI * 2);
         ctx.fill();
         if (!n.m.user.played) ctx.stroke();
       }
@@ -553,7 +592,8 @@ function ring(n: FilmNode, r: number) {
   ctx.strokeStyle = colors.text;
   ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.arc(sx(n), sy(n), r + 4, 0, Math.PI * 2);
+  const h = barHalf(n);
+  ctx.roundRect(sx(n) - r - 4, sy(n) - h - r - 4, 2 * (r + 4), 2 * (h + r + 4), r + 4);
   ctx.stroke();
 }
 
@@ -606,6 +646,11 @@ function hitTest(mx: number, my: number): Target | null {
       }
     if (near) return { type: "film", n: near };
   } else {
+    // bundles: anywhere on the bar
+    for (const n of graph.nodes) {
+      const h = barHalf(n);
+      if (h >= 0.5 && Math.abs(mx - sx(n)) <= 6 && Math.abs(my - sy(n)) <= h + 6) return { type: "film", n };
+    }
     const k = transform.k;
     const n = quadtree.find((mx - transform.x) / k, (my - transform.y) / k, 7 / k);
     if (n) return { type: "film", n };
@@ -622,7 +667,7 @@ function hitTest(mx: number, my: number): Target | null {
       ctx.lineWidth = width;
       for (const l of candidates) {
         const path = new Path2D();
-        tracePath(l.films, path);
+        traceLine(l, path);
         if (ctx.isPointInStroke(path, mx, my)) return { type: "line", line: l };
       }
     }

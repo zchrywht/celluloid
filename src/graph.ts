@@ -186,6 +186,7 @@ export interface XParams {
   minGap: number; // smallest step between consecutive films
   dist: number; // films at similar heights stay at least this far apart
   perYear: number; // extra width per year of elapsed time (0 = purely release order)
+  half?: (n: FilmNode) => number; // half the height of a film's bundle (collisions are measured edge to edge)
 }
 
 /**
@@ -201,7 +202,7 @@ export function stretchX(order: FilmNode[], p: XParams, damping = 1): { years: Y
     const n = order[i];
     let x = xs[i - 1] + Math.max(p.minGap, ((n.t - order[i - 1].t) / 3.156e10) * p.perYear);
     for (let j = i - 1; j >= 0 && xs[j] > x - D; j--) {
-      const dy = Math.abs(n.y - order[j].y);
+      const dy = Math.max(0, Math.abs(n.y - order[j].y) - (p.half?.(n) ?? 0) - (p.half?.(order[j]) ?? 0));
       if (dy < D) x = Math.max(x, xs[j] + Math.sqrt(D * D - dy * dy));
     }
     xs[i] = x;
