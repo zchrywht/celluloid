@@ -565,7 +565,14 @@ function diamond(p: Path2D | CanvasRenderingContext2D, x: number, y: number, s: 
 
 /** Labels drawn last frame and what they point at, so names and titles can be hovered and clicked.
  *  Diagonal (film title) boxes are stored in a frame rotated 45°, where they're axis-aligned. */
-let labelHits: { box: [number, number, number, number]; target: Target; diag?: "up" | "down" }[] = [];
+let labelHits: { box: [number, number, number, number]; target: Target; diag?: "up" | "down"; rect?: Rect }[] = [];
+
+/** An oriented label rectangle: center, direction (cos, sin) of the text, half width and half height. */
+type Rect = { cx: number; cy: number; c: number; s: number; hw: number; hh: number };
+const inRect = (r: Rect, x: number, y: number, m = 0) => {
+  const dx = x - r.cx, dy = y - r.cy;
+  return Math.abs(dx * r.c + dy * r.s) <= r.hw + m && Math.abs(-dx * r.s + dy * r.c) <= r.hh + m;
+};
 const SQ = Math.SQRT1_2;
 /** Screen point -> frame aligned with diagonal text (up-right or down-right): u along the text, v across it. */
 const toDiag = (x: number, y: number, dir: "up" | "down" = "up") =>
@@ -578,6 +585,59 @@ class Labeler {
   // drawing is deferred so names (placed in priority order) can be drawn on top of titles: see flush()
   downBoxes: [number, number, number, number][] = [];
   private titled = new Set<string>(); // each film's title at most once per frame
+  nameRects: Rect[] = []; // angled names (see placeAlong)
+  titleRects: Rect[] = []; // diagonal titles, as oriented rects
+  /**
+   * A person's name at one end of their line, on a short leader that continues the line's direction there.
+   * (ax, ay) is the line's end, (fx, fy) the unit direction of the line there (left to right). The leader's
+   * length is chosen from a few options: the shortest that keeps the name clear of other text, preferring
+   * ones that cross fewer lines (`lineCost` counts how many sample points of the text lie on lines).
+   */
+  placeAlong(
+    text: string, ax: number, ay: number, fx: number, fy: number, side: "start" | "end",
+    color: string, font: string, target: Target, leaderColor: string, lineCost: (pts: [number, number][]) => number,
+  ) {
+    ctx.font = font;
+    const w = ctx.measureText(text).width;
+    const out = side === "start" ? -1 : 1; // the leader and text extend outward from the line
+    const ox = fx * out, oy = fy * out;
+    let best: { L: number; pts: [number, number][]; rect: Rect; cost: number } | null = null;
+    for (const L of [5, 14, 26, 42]) {
+      const bx = ax + ox * L, by = ay + oy * L;
+      const pts: [number, number][] = [];
+      for (let t = 2; t <= w + 2; t += 5) pts.push([bx + ox * t, by + oy * t]);
+      if (pts.some(([x, y]) => x < 0 || x > W || y < AXIS_H || y > H)) continue;
+      if (pts.some(([x, y]) => this.nameRects.some((r) => inRect(r, x, y, 6)) || this.titleRects.some((r) => inRect(r, x, y, 5)))) continue;
+      const cost = lineCost(pts) + L * 0.03;
+      if (!best || cost < best.cost) {
+        const mid = w / 2 + 2;
+        best = { L, pts, cost, rect: { cx: bx + ox * mid, cy: by + oy * mid, c: fx, s: fy, hw: w / 2 + 3, hh: 6 } };
+      }
+      if (cost < 0.5) break; // clear already: keep it short
+    }
+    if (!best) return false;
+    const { L, rect } = best;
+    this.nameRects.push(rect);
+    labelHits.push({ box: [0, 0, 0, 0], target, rect });
+    const bx = ax + ox * L, by = ay + oy * L;
+    this.nameOps.push(() => {
+      ctx.strokeStyle = leaderColor;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(ax + ox * 2, ay + oy * 2);
+      ctx.lineTo(bx, by);
+      ctx.stroke();
+      ctx.font = font;
+      ctx.save();
+      ctx.translate(bx + ox * 2, by + oy * 2);
+      ctx.rotate(Math.atan2(fy, fx));
+      ctx.textAlign = side === "start" ? "right" : "left";
+      ctx.textBaseline = "middle";
+      haloText(text, 0, 0, color);
+      ctx.restore();
+    });
+    return true;
+  }
   /** Does a title from (x, y) in direction `dir` (length w) run through any placed title going the other way? */
   private crossesOther(x: number, y: number, w: number, dir: "up" | "down") {
     const other = dir === "up" ? "down" : "up";
@@ -618,6 +678,9 @@ class Labeler {
     const boxes = dir === "up" ? this.diagBoxes : this.downBoxes;
     if (boxes.some((b) => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1])) return false;
     if (this.crossesOther(x, y, w, dir)) return false;
+    for (let t = 0; t <= w; t += 5)
+      if (this.nameRects.some((r) => inRect(r, x + t * SQ, y + dy * t * SQ, 5))) return false;
+    this.titleRects.push({ cx: x + (w / 2) * SQ, cy: y + (dy * w * SQ) / 2, c: SQ, s: dy * SQ, hw: w / 2 + 1, hh: 6 });
     boxes.push(box);
     if (target?.type === "film") this.titled.add(target.n.m.id);
     if (target) labelHits.push({ box, target, diag: dir });
@@ -736,10 +799,34 @@ function draw() {
   const titleFont = "500 10.5px Inter, system-ui, sans-serif";
   const asLine = (line: Line): Target => ({ type: "line", line });
   // a person's name at the start of their line and again at the end, where there's usually more room
-  const placeName = (l: Line, font: string, color = colors.text, gap = 5) => {
-    const a = l.films[0], z = l.films[l.films.length - 1];
-    const placed = labels.place(l.name, sx(a) - r - gap, slotY(a, l), "right", color, font, asLine(l));
-    if (z !== a) labels.place(l.name, sx(z) + r + gap, slotY(z, l), "left", color, font, asLine(l));
+  // A person's name at both ends of their line, each on a leader continuing the line's direction (up to 45°).
+  // Leader lengths flex to keep names clear of other text and lines.
+  const placeName = (l: Line, font: string, color = colors.text, _gap = 5) => {
+    const c = screenCurve(l);
+    const n = c.xs.length;
+    const dir = (m: number) => {
+      const k = Math.max(-1, Math.min(1, m || 0));
+      const len = Math.hypot(1, k);
+      return [1 / len, k / len] as const;
+    };
+    const cost = (pts: [number, number][]) => {
+      let hits = 0;
+      for (const [x, y] of pts)
+        for (const o of graph.lines) {
+          if (o === l) continue;
+          const oc = screenCurve(o);
+          if (oc.xs.length < 2 || x < oc.xs[0] || x > oc.xs[oc.xs.length - 1]) continue;
+          if (Math.abs(evalAt(oc.xs, oc.ys, oc.ms, x) - y) < 5) hits++;
+        }
+      return hits;
+    };
+    const lead = colors[l.kind];
+    const [f0x, f0y] = dir(n > 1 ? c.ms[0] : 0);
+    const placed = labels.placeAlong(l.name, c.xs[0] - (n > 1 ? 0 : r), c.ys[0], f0x, f0y, "start", color, font, asLine(l), lead, cost);
+    if (n > 1) {
+      const [f1x, f1y] = dir(c.ms[n - 1]);
+      labels.placeAlong(l.name, c.xs[n - 1], c.ys[n - 1], f1x, f1y, "end", color, font, asLine(l), lead, cost);
+    }
     return placed;
   };
   const asFilm = (n: FilmNode): Target => ({ type: "film", n });
@@ -963,7 +1050,8 @@ function haloText(s: string, x: number, y: number, color: string) {
 function hitTest(mx: number, my: number): Target | null {
   if (my < AXIS_H) return null;
   // names and titles are clickable too
-  const label = labelHits.find(({ box, diag }) => {
+  const label = labelHits.find(({ box, diag, rect }) => {
+    if (rect) return inRect(rect, mx, my, 1);
     const [px, py] = diag ? toDiag(mx, my, diag) : [mx, my];
     return px >= box[0] && px <= box[2] && py >= box[1] && py <= box[3];
   });
