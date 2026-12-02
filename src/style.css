@@ -1,5 +1,6 @@
-/* Role hues: categorical steps from the validated palette (blue, red, green, aqua, yellow, violet, magenta). Seven hues can't all separate
-   for every viewer, so each role also has its own dash pattern (see STYLE in main.ts and .sw-* below). */
+/* Role hues: categorical steps from the validated palette (blue, red, green, aqua, yellow, violet, magenta).
+   Seven hues can't all be told apart by every viewer, so the role is also named in tooltips, the panel and
+   the role table; lines are color-only by choice (dash patterns slid around as lines moved). */
 :root {
   --bg: #f6f4ef;
   --surface: #fffdf9;
@@ -101,16 +102,18 @@ button { font: inherit; color: inherit; }
 
 /* role swatches: same hue + dash as the canvas lines */
 .swatch { flex: none; vertical-align: middle; margin-right: 6px; overflow: visible; }
-.swatch line { stroke-width: 2; stroke-linecap: butt; }
-.sw-director { stroke: var(--director); stroke-width: 2.5 !important; }
-.sw-writer { stroke: var(--writer); stroke-dasharray: 5 3; }
+.swatch line { stroke-width: 2.5; stroke-linecap: round; }
+.sw-director { stroke: var(--director); }
+.sw-writer { stroke: var(--writer); }
 .sw-actor { stroke: var(--actor); }
-.sw-cinematographer { stroke: var(--cinematographer); stroke-dasharray: 1.5 2.5; }
-.sw-composer { stroke: var(--composer); stroke-dasharray: 6 2 1.5 2; }
-.sw-editor { stroke: var(--editor); stroke-dasharray: 10 3 2 3; }
-.sw-costume { stroke: var(--costume); stroke-dasharray: 3 3; }
+.sw-cinematographer { stroke: var(--cinematographer); }
+.sw-composer { stroke: var(--composer); }
+.sw-editor { stroke: var(--editor); }
+.sw-costume { stroke: var(--costume); }
 .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; border: 1px solid var(--muted); margin-right: 6px; flex: none; }
 .dot.seen { background: var(--text); border-color: var(--text); }
+.dot.ext { border-radius: 1px; transform: rotate(45deg) scale(0.85); }
+.pill.ext { border: 1px dashed var(--muted); background: transparent; }
 
 /* ---------- header ---------- */
 .bar {
@@ -331,12 +334,20 @@ kbd { font: inherit; font-size: 10.5px; padding: 0 4px; border: 1px solid var(--
 .links a { text-decoration: none; font-weight: 500; }
 .links a:hover { text-decoration: underline; }
 
-.filmography { list-style: none; padding: 0; margin: 12px 0 0; }
+.panel .section { margin: 18px 0 4px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+.filmography, .threads { list-style: none; padding: 0; margin: 8px 0 0; }
+.filmography small, .threads small { display: block; color: var(--muted); font-size: 11px; }
+.threads a { display: grid; grid-template-columns: 40px 1fr; gap: 8px; padding: 4px 6px; border-radius: 5px; text-decoration: none; }
+.threads a:hover { background: var(--surface-2); }
+.threads .y { color: var(--muted); font-variant-numeric: tabular-nums; }
+.filmography .t, .threads .t, .panel h2 { overflow-wrap: anywhere; }
+.panel { overflow-x: hidden; }
 .filmography a { display: grid; grid-template-columns: 40px 1fr auto; gap: 8px; padding: 3px 6px; border-radius: 5px; text-decoration: none; }
 .filmography a:hover { background: var(--surface-2); }
 .filmography .y { color: var(--muted); font-variant-numeric: tabular-nums; }
 .filmography a:not(.played) .t { color: var(--muted); }
 .filmography .seen { font-weight: 600; }
+.filmography a.ext .t { font-style: italic; }
 
 @media (max-width: 700px) {
   .search { flex: 1; }

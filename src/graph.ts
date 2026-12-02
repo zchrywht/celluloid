@@ -23,6 +23,19 @@ export const ROLE_LABEL: Record<Kind, string> = {
   costume: "Costume designer",
 };
 
+/** Fixed tension per role (how strongly a person's consecutive films pull together). Actors scale by billing. */
+export const ROLE_WEIGHT: Record<Kind, number> = {
+  director: 1,
+  writer: 0.8,
+  cinematographer: 0.6,
+  editor: 0.6,
+  composer: 0.5,
+  costume: 0.4,
+  actor: 1,
+};
+/** Which role a person's line is styled as when they have several: the most credits, ties in this order. */
+const ROLE_PRIORITY: Kind[] = ["director", "writer", "cinematographer", "editor", "composer", "costume", "actor"];
+
 export interface FilmNode extends SimulationNodeDatum {
   m: Movie;
   t: number; // release date, epoch ms
@@ -31,13 +44,17 @@ export interface FilmNode extends SimulationNodeDatum {
   lines: Line[]; // people whose lines pass through this film
 }
 
+/** One person's career: every film they're credited on in any enabled role. */
 export interface Line {
-  key: string; // `${kind}:${personId}`
+  key: string; // person id
   id: string;
   name: string;
-  kind: Kind;
-  films: FilmNode[]; // in release order
-  weights: Map<string, number>; // tension weight per film id (actors: by billing; others: 1)
+  kind: Kind; // main role (most credits), used for styling
+  credits: Record<Kind, number>; // credits per role across the library
+  total: number; // films in the library (how prolific they are here; drives line weight)
+  films: FilmNode[]; // in release order (may include films not in the library)
+  roles: Map<string, Kind[]>; // film id -> their role(s) on it
+  weights: Map<string, number>; // film id -> tension weight
 }
 
 export interface Link {
@@ -45,7 +62,7 @@ export interface Link {
   b: FilmNode;
   line: Line;
   gapYears: number;
-  /** 0–1 multiplier on tension; for actors it reflects billing in the two films (1 = top-billed in both) */
+  /** 0–1 multiplier on tension from the person's roles on the two films (actors: billing) */
   weight: number;
 }
 
@@ -61,8 +78,7 @@ export interface Graph {
 
 export interface RoleParams {
   on: boolean;
-  min: number; // credits needed in the library
-  tension: number; // 0–100
+  min: number; // credits in this role that qualify a person
 }
 
 export interface GraphParams {
@@ -89,61 +105,76 @@ export function releaseTime(m: Movie): number {
 }
 
 /**
- * Everyone with at least `min` credits in a role gets a line, and every film they're credited on is shown.
- * Credits are counted across the whole library, so including a film never changes who qualifies.
+ * One line per person. A person qualifies if they meet the minimum in any enabled role; their line then runs
+ * through every film they're credited on in any enabled role. Credits are counted across the whole library.
  */
 export function buildGraph(movies: Movie[], p: GraphParams): Graph {
   const dated = movies.filter((m) => m.year);
-  type Credits = { kind: Kind; id: string; name: string; films: Movie[]; billing: Map<string, number> };
-  const credits = new Map<string, Credits>();
+  type Person = { id: string; name: string; credits: Record<Kind, number>; films: Map<string, { m: Movie; roles: Kind[]; billing?: number }> };
+  const people = new Map<string, Person>();
+  const zero = () => Object.fromEntries(ROLES.map((k) => [k, 0])) as Record<Kind, number>;
 
   for (const m of dated)
     for (const kind of ROLES) {
+      if (!p.roles[kind].on) continue;
       const seen = new Set<string>();
-      let people = m.people.filter((x) => x.type === ROLE_TYPE[kind] && !seen.has(x.id) && seen.add(x.id));
-      if (kind === "actor" && p.billing > 0) people = people.slice(0, p.billing);
-      people.forEach((person, pos) => {
-        const key = `${kind}:${person.id}`;
-        let c = credits.get(key);
-        if (!c) credits.set(key, (c = { kind, id: person.id, name: person.name, films: [], billing: new Map() }));
-        c.films.push(m);
-        if (kind === "actor") c.billing.set(m.id, pos);
+      let credited = m.people.filter((x) => x.type === ROLE_TYPE[kind] && !seen.has(x.id) && seen.add(x.id));
+      if (kind === "actor" && p.billing > 0) credited = credited.slice(0, p.billing);
+      credited.forEach((person, pos) => {
+        let c = people.get(person.id);
+        if (!c) people.set(person.id, (c = { id: person.id, name: person.name, credits: zero(), films: new Map() }));
+        if (!m.external) c.credits[kind]++; // only library films count toward qualifying
+        const f = c.films.get(m.id) ?? { m, roles: [] };
+        f.roles.push(kind);
+        if (kind === "actor") f.billing = pos;
+        c.films.set(m.id, f);
       });
     }
 
-  const qualifying = Object.fromEntries(ROLES.map((k) => [k, 0])) as Record<Kind, number>;
-  const included: [string, Credits][] = [];
-  for (const [key, c] of credits) {
-    if (c.films.length < p.roles[c.kind].min) continue;
-    qualifying[c.kind]++;
-    if (p.roles[c.kind].on) included.push([key, c]);
+  const qualifying = zero();
+  const included: Person[] = [];
+  for (const c of people.values()) {
+    const meets = ROLES.filter((k) => p.roles[k].on && c.credits[k] >= p.roles[k].min);
+    for (const k of meets) qualifying[k]++;
+    if (meets.length) included.push(c);
   }
 
   const byFilm = new Map<string, FilmNode>();
-  for (const [, c] of included)
-    for (const m of c.films)
+  for (const c of included)
+    for (const { m } of c.films.values())
       if (!byFilm.has(m.id)) {
         const t = releaseTime(m);
         byFilm.set(m.id, { m, t, year: new Date(t).getUTCFullYear(), y: 0, lines: [] });
       }
 
   const lines: Line[] = [];
-  const links: Link[] = [];
   const byPerson = new Map<string, Line>();
-  for (const [key, c] of included) {
-    const films = c.films.map((m) => byFilm.get(m.id)!).sort((a, b) => a.t - b.t);
+  for (const c of included) {
+    const kind = ROLE_PRIORITY.reduce((best, k) => (c.credits[k] > c.credits[best] ? k : best), ROLE_PRIORITY[0]);
+    const films = [...c.films.values()].map((f) => byFilm.get(f.m.id)!).sort((a, b) => a.t - b.t);
+    const roles = new Map([...c.films].map(([id, f]) => [id, f.roles]));
     const weights = new Map(
-      films.map((n) => [n.m.id, c.kind === "actor" && p.billingWeight ? billingWeight(c.billing.get(n.m.id) ?? 0, p.billing) : 1]),
+      [...c.films].map(([id, f]) => [
+        id,
+        Math.max(
+          ...f.roles.map((r) =>
+            r === "actor" && p.billingWeight ? billingWeight(f.billing ?? 0, p.billing) : ROLE_WEIGHT[r],
+          ),
+        ),
+      ]),
     );
-    const line: Line = { key, id: c.id, name: c.name, kind: c.kind, films, weights };
+    const total = films.filter((n) => !n.m.external).length;
+    const line: Line = { key: c.id, id: c.id, name: c.name, kind, credits: c.credits, total, films, roles, weights };
     lines.push(line);
-    byPerson.set(key, line);
+    byPerson.set(line.key, line);
     for (const n of films) n.lines.push(line);
-    links.push(...linksFor(line));
   }
 
-  return { nodes: [...byFilm.values()], lines, links, byFilm, byPerson, qualifying };
+  return { nodes: [...byFilm.values()], lines, links: lines.flatMap(linksFor), byFilm, byPerson, qualifying };
 }
+
+/** Roles a person held on a film, as text ("Director, Writer"). */
+export const rolesOn = (l: Line, n: FilmNode) => (l.roles.get(n.m.id) ?? [l.kind]).map((k) => ROLE_LABEL[k]).join(", ");
 
 export interface YearSlot {
   year: number;
@@ -219,36 +250,14 @@ function linksFor(line: Line): Link[] {
 export type IsoCenter = { type: "film"; id: string } | { type: "line"; key: string };
 
 /**
- * A self-contained subgraph around a center, with fresh node objects so it can be simulated on its own
- * without disturbing the full graph's positions.
- * - film: everyone credited on it, with their whole careers (so you see where they crossed paths before)
- * - person: their whole career, plus everyone credited on any of their films; each collaborator's line keeps
- *   only the films around their collaborations (the two before and two after each shared film), so you see
- *   where people came from and went next without their entire careers
+ * A self-contained graph of the given people (each optionally cut down to some of their films), with fresh
+ * node objects so it can be simulated on its own without disturbing any other graph's positions.
  */
-export function isolateGraph(full: Graph, center: IsoCenter): Graph | null {
-  const seeds =
-    center.type === "film" ? [full.byFilm.get(center.id)].filter((n): n is FilmNode => !!n) : (full.byPerson.get(center.key)?.films ?? []);
-  if (!seeds.length) return null;
-  const people = new Set<Line>();
-  for (const f of seeds) for (const l of f.lines) people.add(l);
-
-  const centerLine = center.type === "line" ? full.byPerson.get(center.key)! : null;
-  const seedSet = new Set(seeds);
-  const WINDOW = 2;
-  const filmsFor = (l: Line) => {
-    if (!centerLine || l === centerLine) return l.films;
-    const keep = new Set<number>();
-    l.films.forEach((f, i) => {
-      if (seedSet.has(f)) for (let k = Math.max(0, i - WINDOW); k <= Math.min(l.films.length - 1, i + WINDOW); k++) keep.add(k);
-    });
-    return l.films.filter((_, i) => keep.has(i));
-  };
-
+export function subgraph(full: Graph, people: Iterable<Line>, filmsFor: (l: Line) => FilmNode[] = (l) => l.films): Graph {
   const nodeMap = new Map<FilmNode, FilmNode>();
   const copy = (n: FilmNode) => {
     let c = nodeMap.get(n);
-    if (!c) nodeMap.set(n, (c = { m: n.m, t: n.t, year: n.year, y: n.y, lines: [] }));
+    if (!c) nodeMap.set(n, (c = { m: n.m, t: n.t, year: n.year, y: 0, lines: [] }));
     return c;
   };
   const lines: Line[] = [];
@@ -266,4 +275,27 @@ export function isolateGraph(full: Graph, center: IsoCenter): Graph | null {
     byPerson: new Map(lines.map((l) => [l.key, l])),
     qualifying: full.qualifying,
   };
+}
+
+/** The landing view: the `count` people with the most films, and their careers. */
+export function landingGraph(full: Graph, count: number): Graph {
+  const top = [...full.lines].sort((a, b) => b.total - a.total || a.name.localeCompare(b.name)).slice(0, count);
+  return subgraph(full, top);
+}
+
+/**
+ * The graph around a center, each person with their whole career:
+ * - film: everyone credited on it (where they were coming from, where they went next, where else they met)
+ * - person: them, plus everyone who worked with them on more than one film
+ */
+export function isolateGraph(full: Graph, center: IsoCenter): Graph | null {
+  if (center.type === "film") {
+    const n = full.byFilm.get(center.id);
+    return n ? subgraph(full, n.lines) : null;
+  }
+  const person = full.byPerson.get(center.key);
+  if (!person) return null;
+  const shared = new Map<Line, number>();
+  for (const f of person.films) for (const l of f.lines) if (l !== person) shared.set(l, (shared.get(l) ?? 0) + 1);
+  return subgraph(full, [person, ...[...shared].filter(([, k]) => k >= 2).map(([l]) => l)]);
 }

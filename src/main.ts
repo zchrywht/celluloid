@@ -2,6 +2,8 @@ import * as d3 from "d3";
 import {
   buildGraph,
   isolateGraph,
+  landingGraph,
+  rolesOn,
   stretchX,
   ROLE_LABEL,
   ROLE_TYPE,
@@ -15,7 +17,7 @@ import {
   type RoleParams,
   type YearSlot,
 } from "./graph";
-import type { Library } from "./types";
+import type { Library, Movie } from "./types";
 
 // ---------- helpers ----------
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -33,25 +35,26 @@ const AXIS_H = 28;
 const STORE_KEY = "celluloid.network.v2";
 
 /** Line styling per role. Hues alone can't separate five roles for every viewer, so each also gets a dash pattern. */
-const STYLE: Record<Kind, { width: number; dash: number[]; alpha: number; order: number }> = {
-  actor: { width: 0.9, dash: [], alpha: 0.28, order: 0 },
-  costume: { width: 1.1, dash: [3, 3], alpha: 0.45, order: 1 },
-  composer: { width: 1.1, dash: [6, 2, 1.5, 2], alpha: 0.45, order: 2 },
-  editor: { width: 1.1, dash: [10, 3, 2, 3], alpha: 0.5, order: 3 },
-  cinematographer: { width: 1.1, dash: [1.5, 2.5], alpha: 0.55, order: 4 },
-  writer: { width: 1.1, dash: [5, 3], alpha: 0.5, order: 5 },
-  director: { width: 1.5, dash: [], alpha: 0.65, order: 6 },
+/** Draw order per role (later = on top). Lines are told apart by color alone; dashes slid around as lines moved. */
+const STYLE: Record<Kind, { order: number }> = {
+  actor: { order: 0 },
+  costume: { order: 1 },
+  composer: { order: 2 },
+  editor: { order: 3 },
+  cinematographer: { order: 4 },
+  writer: { order: 5 },
+  director: { order: 6 },
 };
 const DRAW_ORDER = [...ROLES].sort((a, b) => STYLE[a].order - STYLE[b].order);
 
 const defaultRoles = (): Record<Kind, RoleParams> => ({
-  director: { on: true, min: 3, tension: 50 },
-  writer: { on: true, min: 3, tension: 30 },
-  actor: { on: true, min: 3, tension: 15 },
-  cinematographer: { on: true, min: 3, tension: 30 },
-  editor: { on: true, min: 3, tension: 25 },
-  composer: { on: true, min: 3, tension: 25 },
-  costume: { on: true, min: 3, tension: 20 },
+  director: { on: true, min: 3 },
+  writer: { on: true, min: 3 },
+  actor: { on: true, min: 3 },
+  cinematographer: { on: true, min: 3 },
+  editor: { on: true, min: 3 },
+  composer: { on: true, min: 3 },
+  costume: { on: true, min: 3 },
 });
 const settings = {
   roles: defaultRoles(),
@@ -59,7 +62,10 @@ const settings = {
   billingWeight: true,
   timeScale: 4, // extra world units per year of elapsed time
   minDist: 12, // films at similar heights stay this far apart (world units)
-  separation: 24, // unrelated films are pushed this far apart vertically (world units)
+  tension: 40, // how strongly each person's consecutive films pull together (role weights are fixed in graph.ts)
+  repulsion: 12, // how strongly nearby films push each other apart
+  landing: 150, // people on the landing view
+  external: 200, // directors' films not in the library: minimum TMDB votes to show (-1 = hide)
   dim: false,
 };
 
@@ -113,9 +119,7 @@ function tensionForce() {
   let links: Link[] = [];
   const force = (alpha: number) => {
     for (const l of links) {
-      const base = settings.roles[l.line.kind].tension / 100;
-      if (!base) continue;
-      const k = Math.min(0.5, (base * l.weight * alpha) / (1 + l.gapYears / 10)); // long gaps pull less
+      const k = Math.min(0.5, ((settings.tension / 100) * l.weight * alpha) / (1 + l.gapYears / 10)); // long gaps pull less
       const dy = (l.b.y - l.a.y) * k * 0.5;
       l.a.vy! += dy;
       l.b.vy! -= dy;
@@ -125,38 +129,6 @@ function tensionForce() {
   return force;
 }
 const tension = tensionForce();
-
-/**
- * Keeps unrelated films apart. Two films that share no one push each other vertically when they're within
- * `separation` of each other; films that share a person are left alone (tension pulls those together).
- * Soft (a fraction of the overlap per tick), so lines stay smooth instead of zig-zagging.
- */
-function separateForce() {
-  let nodes: FilmNode[] = [];
-  const force = () => {
-    const D = settings.separation;
-    if (!D) return;
-    nodes.sort((a, b) => a.x! - b.x!);
-    for (let i = 0; i < nodes.length; i++) {
-      const a = nodes[i];
-      for (let j = i + 1; j < nodes.length; j++) {
-        const b = nodes[j];
-        const dx = b.x! - a.x!;
-        if (dx >= D) break;
-        const need = Math.sqrt(D * D - dx * dx);
-        let dy = b.y - a.y;
-        const ady = Math.abs(dy);
-        if (ady >= need || a.lines.some((l) => b.lines.includes(l))) continue;
-        if (ady < 1e-6) dy = Math.random() - 0.5;
-        const push = (need - ady) * 0.12 * Math.sign(dy);
-        a.vy! -= push;
-        b.vy! += push;
-      }
-    }
-  };
-  force.initialize = (ns: FilmNode[]) => (nodes = [...ns]);
-  return force;
-}
 
 let xOrder: FilmNode[] = []; // films in release order, for the horizontal layout
 function applyLayoutX(damping = 1) {
@@ -168,12 +140,10 @@ function applyLayoutX(damping = 1) {
 function startSimulation(prevY: Map<string, number>, alpha?: number) {
   // Seed y: keep previous positions; otherwise give each person a random height so their films start together.
   const seed = new Map<FilmNode, number>();
-  for (const kind of [...ROLES].reverse())
-    for (const l of graph.lines) {
-      if (l.kind !== kind) continue;
-      const y = (Math.random() - 0.5) * 600;
-      for (const n of l.films) seed.set(n, y);
-    }
+  for (const l of [...graph.lines].sort((a, b) => a.films.length - b.films.length)) {
+    const y = (Math.random() - 0.5) * 600; // the most prolific people are seeded last, so their films start together
+    for (const n of l.films) seed.set(n, y);
+  }
   for (const n of graph.nodes) {
     n.y = prevY.get(n.m.id) ?? (seed.get(n) ?? 0) + (Math.random() - 0.5) * 6;
     n.vy = 0;
@@ -190,8 +160,9 @@ function startSimulation(prevY: Map<string, number>, alpha?: number) {
     .alphaDecay(0.01)
     .velocityDecay(0.35)
     .force("tension", tension as unknown as d3.Force<FilmNode, undefined>)
-    .force("separate", separateForce() as unknown as d3.Force<FilmNode, undefined>)
-    .force("gravity", d3.forceY<FilmNode>(0).strength(0.006))
+    // every nearby film pushes gently on every other, balanced against tension
+    .force("repel", d3.forceManyBody<FilmNode>().strength(-settings.repulsion).distanceMin(2).distanceMax(120))
+    .force("gravity", d3.forceY<FilmNode>(0).strength(0.004))
     .on("tick", onTick)
     .on("end", () => {
       if (frameOnSettle && selected) {
@@ -264,17 +235,28 @@ function focusState() {
   return { focus, emph };
 }
 
-function lineStyle(kind: Kind, widthScale = 1) {
-  const s = STYLE[kind];
-  ctx.strokeStyle = colors[kind];
-  ctx.lineWidth = s.width * widthScale;
-  ctx.setLineDash(s.dash.map((d) => d * Math.max(1, widthScale * 0.8)));
+/** 0–1: how prolific a person is in the library (log scale, saturating around 40 films). */
+const prolific = (l: Line) => Math.min(1, Math.log1p(l.total) / Math.log1p(40));
+const lineWidth = (l: Line) => 0.5 + 2.2 * prolific(l);
+
+function diamond(p: Path2D | CanvasRenderingContext2D, x: number, y: number, s: number) {
+  p.moveTo(x, y - s);
+  p.lineTo(x + s, y);
+  p.lineTo(x, y + s);
+  p.lineTo(x - s, y);
+  p.closePath();
 }
+
+/** Labels drawn last frame and what they point at, so names and titles can be hovered and clicked. */
+let labelHits: { box: [number, number, number, number]; target: Target }[] = [];
 
 /** Greedy label placement: draws a label only if its box doesn't overlap one already drawn. */
 class Labeler {
   boxes: [number, number, number, number][] = [];
-  place(text: string, x: number, y: number, align: "left" | "right" | "center", color: string, font: string) {
+  constructor() {
+    labelHits = [];
+  }
+  place(text: string, x: number, y: number, align: "left" | "right" | "center", color: string, font: string, target?: Target) {
     ctx.font = font;
     const w = ctx.measureText(text).width;
     const h = 12;
@@ -283,6 +265,7 @@ class Labeler {
     if (box[2] < 0 || box[0] > W || box[3] < AXIS_H || box[1] > H) return false;
     if (this.boxes.some((b) => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1])) return false;
     this.boxes.push(box);
+    if (target) labelHits.push({ box, target });
     ctx.textAlign = align;
     haloText(text, x, y, color);
     return true;
@@ -294,7 +277,6 @@ function draw() {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.fillStyle = colors.bg;
   ctx.fillRect(0, 0, W, H);
-
 
   const { focus, emph } = focusState();
   const anyFocus = focus.size > 0;
@@ -308,45 +290,56 @@ function draw() {
   };
   const inFocus = (n: FilmNode) => n.lines.some((l) => focus.has(l));
 
-  // background lines, batched per role
-  for (const kind of DRAW_ORDER) {
-    lineStyle(kind);
-    ctx.globalAlpha = anyFocus ? (selected ? 0.045 : 0.07) : STYLE[kind].alpha;
-    ctx.beginPath();
-    for (const l of graph.lines)
-      if (l.kind === kind && l.films.length > 1 && !focus.has(l) && lineInView(l)) tracePath(l.films);
-    ctx.stroke();
-  }
-  ctx.setLineDash([]);
+  // background lines: colored by main role, thicker and stronger for more prolific people (batched in 5 steps)
+  for (const kind of DRAW_ORDER)
+    for (let b = 0; b < 5; b++) {
+      const f = (b + 0.5) / 5;
+      ctx.strokeStyle = colors[kind];
+      ctx.lineWidth = 0.5 + 2.2 * f;
+      ctx.globalAlpha = anyFocus ? 0.06 : 0.15 + 0.6 * f;
+      ctx.beginPath();
+      for (const l of graph.lines)
+        if (l.kind === kind && Math.min(4, Math.floor(prolific(l) * 5)) === b && l.films.length > 1 && !focus.has(l) && lineInView(l))
+          tracePath(l.films);
+      ctx.stroke();
+    }
   ctx.globalAlpha = 1;
 
-  // nodes: watched = filled, unwatched = hollow
+  // nodes: watched = filled, unwatched = hollow, not in the library = hollow diamond
   const dimmed = (n: FilmNode) => (anyFocus && !inFocus(n)) || (settings.dim && !n.m.user.played);
   for (const faded of [true, false]) {
-    ctx.globalAlpha = faded ? (selected ? 0.1 : 0.16) : 1;
+    ctx.globalAlpha = faded ? 0.14 : 1;
     const seen = new Path2D();
     const unseen = new Path2D();
+    const ext = new Path2D();
     for (const n of graph.nodes) {
       if (dimmed(n) !== faded || !inView(n)) continue;
-      const p = n.m.user.played ? seen : unseen;
       const x = sx(n);
       const y = sy(n);
-      p.moveTo(x + r, y);
-      p.arc(x, y, r, 0, Math.PI * 2);
+      if (n.m.external) diamond(ext, x, y, r * 1.25);
+      else {
+        const p = n.m.user.played ? seen : unseen;
+        p.moveTo(x + r, y);
+        p.arc(x, y, r, 0, Math.PI * 2);
+      }
     }
     ctx.fillStyle = colors.text;
     ctx.fill(seen);
     ctx.fillStyle = colors.bg;
     ctx.fill(unseen);
+    ctx.fill(ext);
     ctx.strokeStyle = colors.unseen;
     ctx.lineWidth = 1;
     ctx.stroke(unseen);
+    ctx.stroke(ext);
   }
   ctx.globalAlpha = 1;
 
   const labels = new Labeler();
   const nameFont = "600 11px Inter, system-ui, sans-serif";
   const titleFont = "500 10.5px Inter, system-ui, sans-serif";
+  const asLine = (line: Line): Target => ({ type: "line", line });
+  const asFilm = (n: FilmNode): Target => ({ type: "film", n });
   ctx.textBaseline = "middle";
 
   // the isolation's center: always marked and labeled
@@ -355,33 +348,33 @@ function draw() {
     const n = graph.byFilm.get(iso.id);
     if (n && inView(n)) {
       ring(n, r + 1);
-      labels.place(n.m.title, sx(n) + r + 10, sy(n), "left", colors.text, "650 12.5px Inter, system-ui, sans-serif");
+      labels.place(n.m.title, sx(n) + r + 10, sy(n), "left", colors.text, "650 12.5px Inter, system-ui, sans-serif", asFilm(n));
     }
   } else if (iso) {
     const l = graph.byPerson.get(iso.key);
     if (l) {
       if (!focus.has(l)) {
-        lineStyle(l.kind, 2.4);
+        ctx.strokeStyle = colors[l.kind];
+        ctx.lineWidth = lineWidth(l) + 1.6;
         ctx.beginPath();
         tracePath(l.films);
         ctx.stroke();
-        ctx.setLineDash([]);
       }
-      labels.place(l.name, sx(l.films[0]) - r - 6, sy(l.films[0]), "right", colors.text, "650 12px Inter, system-ui, sans-serif");
+      labels.place(l.name, sx(l.films[0]) - r - 6, sy(l.films[0]), "right", colors.text, "650 12px Inter, system-ui, sans-serif", asLine(l));
     }
   }
 
   if (anyFocus) {
-    // isolated lines on top; the hovered part of the set heavier, the rest lighter while something is emphasized
+    // highlighted lines on top; the hovered part of the set heavier, the rest lighter while something is emphasized
     const ordered = [...focus].sort((a, b) => +emph.has(a) - +emph.has(b) || STYLE[a.kind].order - STYLE[b.kind].order);
     for (const l of ordered) {
-      lineStyle(l.kind, emph.has(l) ? 2.8 : emph.size ? 1.4 : focus.size === 1 ? 2.4 : 1.8);
+      ctx.strokeStyle = colors[l.kind];
+      ctx.lineWidth = lineWidth(l) + (emph.has(l) ? 2 : emph.size ? 0.4 : 1.2);
       ctx.globalAlpha = emph.size && !emph.has(l) ? 0.55 : 1;
       ctx.beginPath();
       tracePath(l.films);
       ctx.stroke();
     }
-    ctx.setLineDash([]);
     ctx.globalAlpha = 1;
     ctx.lineWidth = 1.5;
     for (const l of ordered)
@@ -389,7 +382,8 @@ function draw() {
         ctx.strokeStyle = colors[l.kind];
         ctx.fillStyle = n.m.user.played ? colors[l.kind] : colors.bg;
         ctx.beginPath();
-        ctx.arc(sx(n), sy(n), r + 1, 0, Math.PI * 2);
+        if (n.m.external) diamond(ctx, sx(n), sy(n), (r + 1) * 1.25);
+        else ctx.arc(sx(n), sy(n), r + 1, 0, Math.PI * 2);
         ctx.fill();
         if (!n.m.user.played) ctx.stroke();
       }
@@ -397,34 +391,31 @@ function draw() {
     // rings first so labels avoid them
     for (const t of [selected, hover]) if (t?.type === "film") ring(t.n, r);
 
-    // labels, most important first: the selected/hovered film, people's names, then titles along the lines
-    const anchor = (selected ?? hover)?.type === "film" ? ((selected ?? hover) as { n: FilmNode }).n : null;
-    if (anchor) labels.place(anchor.m.title, sx(anchor) + r + 7, sy(anchor), "left", colors.text, "650 12px Inter, system-ui, sans-serif");
-    if (hover?.type === "film" && hover.n !== anchor) labels.place(hover.n.m.title, sx(hover.n) + r + 7, sy(hover.n), "left", colors.text, nameFont);
+    // labels, most important first: the hovered film, people's names, then titles along a single hovered line
+    const anchor = hover?.type === "film" ? hover.n : null;
+    if (anchor) labels.place(anchor.m.title, sx(anchor) + r + 7, sy(anchor), "left", colors.text, "650 12px Inter, system-ui, sans-serif", asFilm(anchor));
     const byEmph = [...ordered].reverse();
-    for (const l of byEmph) labels.place(l.name, sx(l.films[0]) - r - 6, sy(l.films[0]), "right", colors.text, nameFont);
-    if (selected || focus.size === 1) {
+    for (const l of byEmph) labels.place(l.name, sx(l.films[0]) - r - 6, sy(l.films[0]), "right", colors.text, nameFont, asLine(l));
+    if (focus.size === 1) {
       const films = [...new Set(byEmph.flatMap((l) => l.films))];
       for (const n of films)
-        if (n !== anchor && inView(n)) labels.place(n.m.title, sx(n) + r + 4, sy(n), "left", colors.muted, titleFont);
+        if (n !== anchor && inView(n)) labels.place(n.m.title, sx(n) + r + 4, sy(n), "left", colors.muted, titleFont, asFilm(n));
     }
   } else {
-    // in an isolation, label every person's line (by role); film titles too for a film's isolation, while a
-    // person's isolation keeps titles to hover so the names stay readable
+    // in an isolation, label every person's line; film titles too for a film's isolation, while a person's
+    // isolation titles only their own films so the names stay readable
     if (iso) {
-      const named = graph.lines.filter((l) => l.films.length > 1).sort((a, b) => STYLE[b.kind].order - STYLE[a.kind].order);
-      for (const l of named) labels.place(l.name, sx(l.films[0]) - r - 5, sy(l.films[0]), "right", colors.text, nameFont);
-      // titles: every film in a film's isolation; in a person's isolation only their own films
+      const named = graph.lines.filter((l) => l.films.length > 1).sort((a, b) => b.total - a.total);
+      for (const l of named) labels.place(l.name, sx(l.films[0]) - r - 5, sy(l.films[0]), "right", colors.text, nameFont, asLine(l));
       const titled = iso.type === "film" ? (graph.nodes.length <= 250 ? graph.nodes : []) : (graph.byPerson.get(iso.key)?.films ?? []);
-      for (const n of titled) if (inView(n)) labels.place(n.m.title, sx(n) + r + 4, sy(n), "left", colors.muted, titleFont);
+      for (const n of titled) if (inView(n)) labels.place(n.m.title, sx(n) + r + 4, sy(n), "left", colors.muted, titleFont, asFilm(n));
     }
     // ambient labels when zoomed in
     if (transform.k >= 1.6)
-      for (const l of graph.lines)
-        if (l.kind === "director" && inView(l.films[0]))
-          labels.place(l.name, sx(l.films[0]) - r - 5, sy(l.films[0]), "right", colors.text, titleFont);
+      for (const l of [...graph.lines].sort((a, b) => b.total - a.total))
+        if (inView(l.films[0])) labels.place(l.name, sx(l.films[0]) - r - 5, sy(l.films[0]), "right", colors.text, titleFont, asLine(l));
     if (transform.k >= 4)
-      for (const n of graph.nodes) if (inView(n)) labels.place(n.m.title, sx(n) + r + 4, sy(n), "left", colors.muted, titleFont);
+      for (const n of graph.nodes) if (inView(n)) labels.place(n.m.title, sx(n) + r + 4, sy(n), "left", colors.muted, titleFont, asFilm(n));
   }
 
   drawAxis();
@@ -472,6 +463,9 @@ function haloText(s: string, x: number, y: number, color: string) {
 // ---------- hit testing ----------
 function hitTest(mx: number, my: number): Target | null {
   if (my < AXIS_H) return null;
+  // names and titles are clickable too
+  const label = labelHits.find(({ box }) => mx >= box[0] && mx <= box[2] && my >= box[1] && my <= box[3]);
+  if (label) return label.target;
   // With a selection, only the isolated lines and their films respond, so you can explore them freely.
   const locked = selected ? focusOf(selected) : null;
   if (locked) {
@@ -530,16 +524,17 @@ function showTip(t: Target | null, cx: number, cy: number) {
   if (t.type === "film") {
     const m = t.n.m;
     const rows = ROLES.map((kind) => {
-      const names = t.n.lines.filter((l) => l.kind === kind).map((l) => l.name);
+      const names = t.n.lines.filter((l) => (l.roles.get(m.id) ?? [l.kind]).includes(kind)).map((l) => l.name);
       return names.length ? `<div class="tip-role">${swatch(kind)}${esc(names.join(", "))}</div>` : "";
     }).join("");
     tip.innerHTML = `<strong>${esc(m.title)}</strong>
-      <div>${fmtDate(t.n.t)}${m.runtimeMin ? ` · ${m.runtimeMin} min` : ""}${m.user.played ? ` · <b>Watched</b>` : ""}</div>${rows}`;
+      <div>${fmtDate(t.n.t)}${m.runtimeMin ? ` · ${m.runtimeMin} min` : ""}${m.user.played ? ` · <b>Watched</b>` : ""}${m.external ? ` · <b>Not in library</b>` : ""}</div>${rows}`;
   } else {
     const l = t.line;
     const seen = l.films.filter((n) => n.m.user.played).length;
     tip.innerHTML = `<strong>${esc(l.name)}</strong>
-      <div class="tip-role">${swatch(l.kind)}${ROLE_LABEL[l.kind]} · ${l.films.length} films · ${span(l)} · ${seen} watched</div>`;
+      <div class="tip-role">${swatch(l.kind)}${roleSummary(l)}</div>
+      <div>${l.films.length} films · ${span(l)} · ${seen} watched</div>`;
   }
   tip.classList.add("show");
   const pad = 14;
@@ -568,8 +563,16 @@ function select(t: Target | null, write = true) {
   requestDraw();
 }
 
-function personLink(kind: Kind, id: string, name: string) {
-  const l = fullGraph.byPerson.get(`${kind}:${id}`);
+/** "Director (12) · Writer (10)": a person's roles across the library, most credits first. */
+function roleSummary(l: Line) {
+  return ROLES.filter((k) => l.credits[k])
+    .sort((a, b) => l.credits[b] - l.credits[a])
+    .map((k) => `${ROLE_LABEL[k]} (${l.credits[k]})`)
+    .join(" · ");
+}
+
+function personLink(_kind: Kind, id: string, name: string) {
+  const l = fullGraph.byPerson.get(id);
   return l ? `<a href="#" data-line="${l.key}" class="person">${esc(name)}</a>` : esc(name);
 }
 
@@ -588,7 +591,7 @@ function filmHtml(n: FilmNode) {
     <h2>${esc(m.title)}</h2>
     ${m.originalTitle ? `<p class="orig">${esc(m.originalTitle)}</p>` : ""}
     <p class="meta">${[fmtDate(n.t), m.runtimeMin && `${m.runtimeMin} min`, m.rating].filter(Boolean).join(" · ")}</p>
-    <p class="status">${m.user.played ? `<span class="pill on">Watched${m.user.playCount > 1 ? ` ×${m.user.playCount}` : ""}</span>` : `<span class="pill">Unwatched</span>`}${m.user.favorite ? ` <span class="pill fav">★ Favorite</span>` : ""}</p>
+    <p class="status">${m.external ? `<span class="pill ext">Not in your library</span>` : m.user.played ? `<span class="pill on">Watched${m.user.playCount > 1 ? ` ×${m.user.playCount}` : ""}</span>` : `<span class="pill">Unwatched</span>`}${m.user.favorite ? ` <span class="pill fav">★ Favorite</span>` : ""}</p>
     ${m.tagline ? `<p class="tagline">${esc(m.tagline)}</p>` : ""}
     ${m.overview ? `<p class="overview">${esc(m.overview)}</p>` : ""}
     <dl>
@@ -605,25 +608,22 @@ function filmHtml(n: FilmNode) {
       ${row(null, "Audience", m.community != null ? `${m.community.toFixed(1)} / 10` : "")}
     </dl>
     <p class="hint">Click an underlined name to re-solve the graph around them.</p>
-    <p class="links"><a href="${lib.server}/web/#/details?id=${m.id}" target="_blank" rel="noopener">Open in Jellyfin ↗</a>${m.imdb ? `<a href="https://www.imdb.com/title/${m.imdb}/" target="_blank" rel="noopener">IMDb ↗</a>` : ""}</p>`;
+    <p class="links">${m.external ? `<a href="https://www.themoviedb.org/movie/${m.tmdb}" target="_blank" rel="noopener">TMDB ↗</a>` : `<a href="${lib.server}/web/#/details?id=${m.id}" target="_blank" rel="noopener">Open in Jellyfin ↗</a>`}${m.imdb ? `<a href="https://www.imdb.com/title/${m.imdb}/" target="_blank" rel="noopener">IMDb ↗</a>` : ""}</p>`;
 }
 
 function lineHtml(l: Line) {
   const seen = l.films.filter((n) => n.m.user.played).length;
-  // other roles the same person has on the chart
-  const also = ROLES.filter((k) => k !== l.kind && graph.byPerson.has(`${k}:${l.id}`))
-    .map((k) => `<a href="#" data-line="${k}:${l.id}" class="person">${ROLE_LABEL[k].toLowerCase()}</a>`)
-    .join(", ");
+  const multi = ROLES.filter((k) => l.credits[k]).length > 1;
   return `
-    <p class="kind">${swatch(l.kind)}${ROLE_LABEL[l.kind]}</p>
+    <p class="kind">${swatch(l.kind)}${roleSummary(l)}</p>
     <h2>${esc(l.name)}</h2>
     <p class="meta">${l.films.length} films · ${span(l)} · ${seen} watched</p>
-    ${also ? `<p class="also">Also on the chart as ${also}</p>` : ""}
+    <h3 class="section">Filmography</h3>
     <ol class="filmography">
       ${l.films
         .map(
-          (n) => `<li><a href="#" data-film="${n.m.id}" class="${n.m.user.played ? "played" : ""}">
-            <span class="y">${n.year}</span><span class="t">${esc(n.m.title)}</span>
+          (n) => `<li><a href="#" data-film="${n.m.id}" class="${n.m.user.played ? "played" : ""}${n.m.external ? " ext" : ""}">
+            <span class="y">${n.year}</span><span class="t">${esc(n.m.title)}${multi || n.m.external ? `<small>${[multi && rolesOn(l, n), n.m.external && "not in your library"].filter(Boolean).join(" · ")}</small>` : ""}</span>
             ${n.m.user.played ? `<span class="seen" title="Watched">✓</span>` : ""}</a></li>`,
         )
         .join("")}
@@ -762,7 +762,8 @@ canvas.addEventListener("click", (e) => {
 // Re-simulate a subgraph around one film or person (see isolateGraph in graph.ts). The full graph keeps its own
 // positions while you're isolated. Isolations nest as a breadcrumb trail, and the trail lives in the URL so
 // browser Back/Forward step through it.
-let fullGraph: Graph;
+let fullGraph: Graph; // everyone who qualifies; isolations are built from this
+let landing: Graph; // level 0: the most prolific people only
 let trail: IsoCenter[] = []; // nested isolations, outermost first
 let fullView: { t: d3.ZoomTransform; aspect: number } | null = null;
 
@@ -776,8 +777,8 @@ const isoName = (c: IsoCenter) => (c.type === "film" ? fullGraph.byFilm.get(c.id
 function showLevel(push: boolean) {
   const c = isoCenter();
   const sub = c ? isolateGraph(fullGraph, c) : null;
-  if (graph === fullGraph && sub) fullView = { t: transform, aspect };
-  graph = sub ?? fullGraph;
+  if (graph === landing && sub) fullView = { t: transform, aspect };
+  graph = sub ?? landing;
   hover = null;
   select(null, false);
   if (sub) {
@@ -787,8 +788,8 @@ function showLevel(push: boolean) {
     showDetails(c);
     fitAll();
   } else {
-    const simulated = fullGraph.nodes.some((n) => n.y !== 0);
-    startSimulation(simulated ? new Map(fullGraph.nodes.map((n) => [n.m.id, n.y])) : new Map(), simulated ? 0.1 : 1);
+    const simulated = landing.nodes.some((n) => n.y !== 0);
+    startSimulation(simulated ? new Map(landing.nodes.map((n) => [n.m.id, n.y])) : new Map(), simulated ? 0.1 : 1);
     if (simulated && fullView) {
       aspect = fullView.aspect;
       rebuildQuadtree();
@@ -855,7 +856,8 @@ const targetKey = (t: Target) => isoKey(toIso(t));
 function parseKey(s: string): IsoCenter | null {
   const m = s.match(/^(film|person)=(.+)$/);
   if (!m) return null;
-  return m[1] === "film" ? { type: "film", id: m[2] } : { type: "line", key: decodeURIComponent(m[2]) };
+  // older links used "role:personId"
+  return m[1] === "film" ? { type: "film", id: m[2] } : { type: "line", key: decodeURIComponent(m[2]).replace(/^[a-z]+:/, "") };
 }
 
 function parseHash(hash: string): { trail: IsoCenter[]; sel: IsoCenter | null } {
@@ -909,11 +911,11 @@ function renderResults() {
     results.hidden = true;
     return;
   }
-  const lines = graph.lines
+  const lines = fullGraph.lines
     .filter((l) => l.name.toLowerCase().includes(s))
     .sort((a, b) => +b.name.toLowerCase().startsWith(s) - +a.name.toLowerCase().startsWith(s) || b.films.length - a.films.length)
     .slice(0, 8);
-  const films = graph.nodes
+  const films = fullGraph.nodes
     .filter((n) => n.m.title.toLowerCase().includes(s) || n.m.originalTitle?.toLowerCase().includes(s))
     .slice(0, 6);
   matches = [...lines.map((line) => ({ type: "line", line }) as Target), ...films.map((n) => ({ type: "film", n }) as Target)];
@@ -922,7 +924,7 @@ function renderResults() {
     ? matches
         .map((m, i) =>
           m.type === "line"
-            ? `<li data-i="${i}" class="${i === active ? "active" : ""}">${swatch(m.line.kind)}${esc(m.line.name)} <small>${ROLE_LABEL[m.line.kind]} · ${m.line.films.length}</small></li>`
+            ? `<li data-i="${i}" class="${i === active ? "active" : ""}">${swatch(m.line.kind)}${esc(m.line.name)} <small>${ROLE_LABEL[m.line.kind]} · ${m.line.films.length} films</small></li>`
             : `<li data-i="${i}" class="${i === active ? "active" : ""}"><i class="dot"></i>${esc(m.n.m.title)} <small>${m.n.year}</small></li>`,
         )
         .join("")
@@ -983,10 +985,11 @@ function restore() {
 function rebuild() {
   const prevY = new Map(graph?.nodes.map((n) => [n.m.id, n.y]));
   const selKey = selected && (selected.type === "film" ? selected.n.m.id : selected.line.key);
-  fullGraph = buildGraph(lib.movies, { roles: settings.roles, billing: settings.billing, billingWeight: settings.billingWeight });
+  fullGraph = buildGraph(allMovies(), { roles: settings.roles, billing: settings.billing, billingWeight: settings.billingWeight });
+  landing = landingGraph(fullGraph, settings.landing);
   trail = trail.filter(isoExists);
   const c = isoCenter();
-  graph = (c && isolateGraph(fullGraph, c)) || fullGraph;
+  graph = (c && isolateGraph(fullGraph, c)) || landing;
   hover = null;
   const again = selKey && (graph.byFilm.get(selKey) ?? graph.byPerson.get(selKey));
   select(again ? ("m" in again ? { type: "film", n: again } : { type: "line", line: again }) : null);
@@ -999,7 +1002,8 @@ function updateStatus() {
   if (!graph) return;
   const settling =
     sim && sim.alpha() > sim.alphaMin() ? ` · <span class="settling">settling ${Math.round((1 - sim.alpha()) * 100)}%</span>` : "";
-  $("stats").innerHTML = `${graph.nodes.length.toLocaleString()} films · ${graph.lines.length.toLocaleString()} people${settling}`;
+  const scope = graph === landing ? ` · the ${graph.lines.length} most prolific people; search or click to dive in` : ` · ${graph.lines.length.toLocaleString()} people`;
+  $("stats").innerHTML = `${graph.nodes.length.toLocaleString()} films${scope}${settling}`;
 }
 
 const hasData = new Map<Kind, boolean>();
@@ -1025,7 +1029,6 @@ function buildRoleRows() {
       }</td>
       <td class="num" data-count="${k}"></td>
       <td><input type="number" data-f="min" min="1" max="30" value="${settings.roles[k].min}" title="Minimum credits in the library"></td>
-      <td><input type="range" data-f="tension" min="0" max="100" value="${settings.roles[k].tension}" title="How strongly this role's films pull together"></td>
     </tr>`,
   ).join("");
 
@@ -1054,10 +1057,6 @@ function buildRoleRows() {
         settings.billing = +el.value;
         later(rebuild);
         break;
-      case "tension":
-        settings.roles[k].tension = +el.value;
-        reheat();
-        break;
     }
     save();
   });
@@ -1075,10 +1074,19 @@ function bindControls() {
     reheat(0.15);
     save();
   };
-  const sep = $<HTMLInputElement>("separation");
-  sep.value = String(settings.separation);
-  sep.addEventListener("input", () => {
-    settings.separation = +sep.value;
+  // physics controls (temporary, while settling on fixed values)
+  const tensionEl = $<HTMLInputElement>("tension");
+  tensionEl.value = String(settings.tension);
+  tensionEl.addEventListener("input", () => {
+    settings.tension = +tensionEl.value;
+    reheat(0.3);
+    save();
+  });
+  const repelEl = $<HTMLInputElement>("repulsion");
+  repelEl.value = String(settings.repulsion);
+  repelEl.addEventListener("input", () => {
+    settings.repulsion = +repelEl.value;
+    sim?.force("repel", d3.forceManyBody<FilmNode>().strength(-settings.repulsion).distanceMin(2).distanceMax(120));
     reheat(0.3);
     save();
   });
@@ -1095,6 +1103,14 @@ function bindControls() {
   bw.checked = settings.billingWeight;
   bw.addEventListener("change", () => {
     settings.billingWeight = bw.checked;
+    save();
+    rebuild();
+  });
+
+  const extEl = $<HTMLSelectElement>("external");
+  extEl.value = String(settings.external);
+  extEl.addEventListener("change", () => {
+    settings.external = +extEl.value;
     save();
     rebuild();
   });
@@ -1129,6 +1145,60 @@ function restoreSelection() {
   if (trail.length) showLevel(false);
 }
 
+// ---------- films not in the library ----------
+// Directors' complete filmographies from TMDB (scripts/tmdb-directors.mjs -> data/external.json).
+type ExternalFile = {
+  directors: Record<string, { name: string; films: { tmdb: string; title: string; originalTitle: string; date: string | null; overview: string | null; votes: number; rating: number }[] }>;
+};
+let externals: Movie[] = [];
+
+function loadExternals(ext: ExternalFile) {
+  const have = new Set(lib.movies.map((m) => m.tmdb).filter(Boolean));
+  const today = new Date().toISOString().slice(0, 10);
+  const byId = new Map<string, Movie>();
+  for (const [personId, d] of Object.entries(ext.directors))
+    for (const f of d.films) {
+      if (have.has(f.tmdb) || !f.date || f.date > today) continue;
+      let m = byId.get(f.tmdb);
+      if (!m)
+        byId.set(
+          f.tmdb,
+          (m = {
+            id: `tmdb:${f.tmdb}`,
+            title: f.title,
+            originalTitle: f.originalTitle !== f.title ? f.originalTitle : null,
+            year: +f.date.slice(0, 4),
+            premiere: f.date,
+            runtimeMin: null,
+            rating: null,
+            community: f.rating || null,
+            critic: null,
+            genres: [],
+            tags: [],
+            countries: [],
+            studios: [],
+            people: [],
+            overview: f.overview,
+            tagline: null,
+            imdb: null,
+            tmdb: f.tmdb,
+            external: true,
+            votes: f.votes,
+            hasPoster: false,
+            user: { played: false, playCount: 0, lastPlayed: null, favorite: false, progress: null },
+          }),
+        );
+      if (!m.people.some((p) => p.id === personId)) m.people.push({ id: personId, name: d.name, type: "Director" });
+    }
+  externals = [...byId.values()];
+}
+
+/** The library plus, if enabled, directors' other films with at least the chosen number of TMDB votes. */
+function allMovies(): Movie[] {
+  if (settings.external < 0) return lib.movies;
+  return [...lib.movies, ...externals.filter((m) => (m.votes ?? 0) >= settings.external)];
+}
+
 // ---------- boot ----------
 async function init() {
   restore();
@@ -1138,6 +1208,8 @@ async function init() {
     const res = await fetch("/movies.json");
     if (!res.ok) throw new Error(`${res.status}`);
     lib = await res.json();
+    const ext = await fetch("/external.json").catch(() => null);
+    if (ext?.ok) loadExternals(await ext.json());
   } catch {
     $("stats").textContent = "Couldn’t load data/movies.json — run npm run sync first.";
     return;

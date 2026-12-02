@@ -33,7 +33,7 @@
         <div class="card-body">
           <table class="roles">
             <thead>
-              <tr><th>Role</th><th class="num">People</th><th title="Minimum credits in the library">Min</th><th>Tension</th></tr>
+              <tr><th>Role</th><th class="num">People</th><th title="Credits in this role that put someone on the chart">Min</th></tr>
             </thead>
             <tbody id="roleRows"></tbody>
           </table>
@@ -42,14 +42,29 @@
             <input id="billingWeight" type="checkbox" /> Weight actor tension by billing order
           </label>
           <div class="ctl">
+            <span class="ctl-label">Missing</span>
+            <select id="external" title="Directors' films that aren't in your library (from TMDB), filtered by how many TMDB votes they have">
+              <option value="-1">hide</option>
+              <option value="500">best known (500+ votes)</option>
+              <option value="200">well known (200+ votes)</option>
+              <option value="50">most (50+ votes)</option>
+              <option value="0">all</option>
+            </select>
+            <span class="end">directors' films</span>
+          </div>
+          <div class="ctl">
             <span class="ctl-label">Time scale</span>
             <span class="end">order</span>
             <input id="timeScale" type="range" min="0" max="40" title="Extra width per year of elapsed time (0 = films evenly spaced in release order)" />
             <span class="end">dates</span>
           </div>
           <div class="ctl">
-            <span class="ctl-label">Separation</span>
-            <input id="separation" type="range" min="0" max="80" title="How far apart films with no one in common are pushed vertically (0 = off)" />
+            <span class="ctl-label">Tension</span>
+            <input id="tension" type="range" min="0" max="100" title="How strongly each person's films pull together" />
+          </div>
+          <div class="ctl">
+            <span class="ctl-label">Repulsion</span>
+            <input id="repulsion" type="range" min="0" max="40" title="How strongly nearby films push apart" />
           </div>
           <div class="ctl">
             <span class="ctl-label">Spacing</span>
@@ -60,6 +75,7 @@
           <div class="ctl">
             <span class="key"><i class="dot seen"></i>Watched</span>
             <span class="key"><i class="dot"></i>Unwatched</span>
+            <span class="key"><i class="dot ext"></i>Not in library</span>
             <label class="key"><input id="dim" type="checkbox" /> Dim unwatched</label>
           </div>
           <p class="hint">Click a film or person to re-solve the graph around it · <kbd>Esc</kbd> goes back up · <kbd>Shift</kbd>+scroll to stretch vertically · Scroll to zoom · drag to pan · <button id="reset" type="button" class="linkish">reset</button></p>

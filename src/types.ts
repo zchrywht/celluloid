@@ -23,6 +23,10 @@ export interface Movie {
   overview: string | null;
   tagline: string | null;
   imdb: string | null;
+  tmdb: string | null;
+  /** true for films pulled from TMDB that aren't in the library */
+  external?: boolean;
+  votes?: number; // TMDB vote count (external films)
   hasPoster: boolean;
   user: { played: boolean; playCount: number; lastPlayed: string | null; favorite: boolean; progress: number | null };
 }
