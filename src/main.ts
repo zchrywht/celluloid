@@ -53,7 +53,7 @@ const settings = {
   billing: 5,
   billingWeight: true,
   blend: 80, // 0 = even years, 100 = year width ∝ films that year
-  spacing: 4,
+  minDist: 14, // world units; one film slot is 8
   dim: false,
 };
 
@@ -67,6 +67,7 @@ let sim: d3.Simulation<FilmNode, undefined> | undefined;
 let transform = d3.zoomIdentity;
 let aspect = 1; // vertical stretch relative to horizontal
 let userMoved = false;
+let frameOnSettle = false; // a selection restored from the URL is framed once the layout settles
 let hover: Target | null = null;
 let selected: Target | null = null;
 let quadtree: d3.Quadtree<FilmNode>;
@@ -119,6 +120,40 @@ function tensionForce() {
 }
 const tension = tensionForce();
 
+/**
+ * Minimum distance between films. x is pinned to the release date, so every push goes into y: any two films
+ * closer than `minDist` horizontally are pushed apart vertically until they're at least `minDist` apart.
+ * (d3's forceCollide pushes along the line between nodes, which for side-by-side films is mostly the
+ * pinned x direction, so it barely separates them.)
+ */
+function collideForce() {
+  let nodes: FilmNode[] = [];
+  const force = () => {
+    const D = settings.minDist;
+    for (let iter = 0; iter < 2; iter++)
+      for (let i = 0; i < nodes.length; i++) {
+        const a = nodes[i];
+        for (let j = i + 1; j < nodes.length; j++) {
+          const b = nodes[j];
+          const dx = b.x! - a.x!;
+          if (dx >= D) break; // nodes are sorted by x
+          const need = Math.sqrt(D * D - dx * dx);
+          let dy = b.y + b.vy! - (a.y + a.vy!);
+          const ady = Math.abs(dy);
+          if (ady >= need) continue;
+          if (ady < 1e-6) dy = Math.random() - 0.5;
+          const push = (need - ady) * 0.35 * Math.sign(dy);
+          a.vy! -= push;
+          b.vy! += push;
+        }
+      }
+  };
+  force.initialize = (ns: FilmNode[]) => (nodes = [...ns].sort((p, q) => p.x! - q.x!));
+  force.resort = () => nodes.sort((p, q) => p.x! - q.x!);
+  return force;
+}
+const collide = collideForce();
+
 function applyLayoutX() {
   const lx = layoutX(graph.nodes, settings.blend / 100, SLOT);
   years = lx.years;
@@ -148,12 +183,15 @@ function startSimulation(prevY: Map<string, number>) {
     .alphaDecay(0.01)
     .velocityDecay(0.35)
     .force("tension", tension as unknown as d3.Force<FilmNode, undefined>)
-    .force("collide", d3.forceCollide<FilmNode>(settings.spacing).strength(0.7).iterations(2))
+    .force("collide", collide as unknown as d3.Force<FilmNode, undefined>)
     .force("repel", d3.forceManyBody<FilmNode>().strength(-3).distanceMax(40))
     .force("gravity", d3.forceY<FilmNode>(0).strength(0.006))
     .on("tick", onTick)
     .on("end", () => {
-      if (!userMoved) fitAll(400);
+      if (frameOnSettle && selected) {
+        frameOnSettle = false;
+        isolate(selected);
+      } else if (!userMoved) fitAll(400);
       updateStatus();
     });
   onTick();
@@ -209,11 +247,39 @@ function focusOf(t: Target | null): Set<Line> {
   return new Set(t.type === "line" ? [t.line] : t.n.lines);
 }
 
+/**
+ * What's isolated: a selection locks its lines in place; without one, hovering previews.
+ * `emph` is the part of the isolated set under the cursor, drawn heavier.
+ */
+function focusState() {
+  const focus = focusOf(selected ?? hover);
+  const emph = selected && hover ? new Set([...focusOf(hover)].filter((l) => focus.has(l))) : new Set<Line>();
+  return { focus, emph };
+}
+
 function lineStyle(kind: Kind, widthScale = 1) {
   const s = STYLE[kind];
   ctx.strokeStyle = colors[kind];
   ctx.lineWidth = s.width * widthScale;
   ctx.setLineDash(s.dash.map((d) => d * Math.max(1, widthScale * 0.8)));
+}
+
+/** Greedy label placement: draws a label only if its box doesn't overlap one already drawn. */
+class Labeler {
+  boxes: [number, number, number, number][] = [];
+  place(text: string, x: number, y: number, align: "left" | "right", color: string, font: string) {
+    ctx.font = font;
+    const w = ctx.measureText(text).width;
+    const h = 12;
+    const x0 = align === "left" ? x : x - w;
+    const box: [number, number, number, number] = [x0 - 2, y - h / 2, x0 + w + 2, y + h / 2];
+    if (box[2] < 0 || box[0] > W || box[3] < AXIS_H || box[1] > H) return false;
+    if (this.boxes.some((b) => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1])) return false;
+    this.boxes.push(box);
+    ctx.textAlign = align;
+    haloText(text, x, y, color);
+    return true;
+  }
 }
 
 function draw() {
@@ -224,17 +290,22 @@ function draw() {
 
   drawGrid();
 
-  const focus = focusOf(hover ?? selected);
-  const selFocus = focusOf(selected);
+  const { focus, emph } = focusState();
   const anyFocus = focus.size > 0;
   const r = Math.max(1.4, Math.min(4.5, 1.6 * Math.sqrt(transform.k)));
   const visibleX = (x: number) => x > -40 && x < W + 40;
   const lineInView = (l: Line) => sx(l.films[l.films.length - 1]) > -40 && sx(l.films[0]) < W + 40;
+  const inView = (n: FilmNode) => {
+    const x = sx(n);
+    const y = sy(n);
+    return visibleX(x) && y > AXIS_H - 10 && y < H + 10;
+  };
+  const inFocus = (n: FilmNode) => n.lines.some((l) => focus.has(l));
 
   // background lines, batched per role
   for (const kind of DRAW_ORDER) {
     lineStyle(kind);
-    ctx.globalAlpha = anyFocus ? 0.07 : STYLE[kind].alpha;
+    ctx.globalAlpha = anyFocus ? (selected ? 0.045 : 0.07) : STYLE[kind].alpha;
     ctx.beginPath();
     for (const l of graph.lines)
       if (l.kind === kind && l.films.length > 1 && !focus.has(l) && lineInView(l)) tracePath(l.films);
@@ -244,15 +315,9 @@ function draw() {
   ctx.globalAlpha = 1;
 
   // nodes: watched = filled, unwatched = hollow
-  const inView = (n: FilmNode) => {
-    const x = sx(n);
-    const y = sy(n);
-    return visibleX(x) && y > AXIS_H - 10 && y < H + 10;
-  };
-  const dimmed = (n: FilmNode) =>
-    (anyFocus && !n.lines.some((l) => focus.has(l))) || (settings.dim && !n.m.user.played);
+  const dimmed = (n: FilmNode) => (anyFocus && !inFocus(n)) || (settings.dim && !n.m.user.played);
   for (const faded of [true, false]) {
-    ctx.globalAlpha = faded ? 0.16 : 1;
+    ctx.globalAlpha = faded ? (selected ? 0.1 : 0.16) : 1;
     const seen = new Path2D();
     const unseen = new Path2D();
     for (const n of graph.nodes) {
@@ -273,16 +338,23 @@ function draw() {
   }
   ctx.globalAlpha = 1;
 
-  // focused lines on top
+  const labels = new Labeler();
+  const nameFont = "600 11px Inter, system-ui, sans-serif";
+  const titleFont = "500 10.5px Inter, system-ui, sans-serif";
+  ctx.textBaseline = "middle";
+
   if (anyFocus) {
-    const ordered = [...focus].sort((a, b) => STYLE[a.kind].order - STYLE[b.kind].order);
+    // isolated lines on top; the hovered part of the set heavier, the rest lighter while something is emphasized
+    const ordered = [...focus].sort((a, b) => +emph.has(a) - +emph.has(b) || STYLE[a.kind].order - STYLE[b.kind].order);
     for (const l of ordered) {
-      lineStyle(l.kind, selFocus.has(l) || focus.size === 1 ? 2.2 : 1.7);
+      lineStyle(l.kind, emph.has(l) ? 2.8 : emph.size ? 1.4 : focus.size === 1 ? 2.4 : 1.8);
+      ctx.globalAlpha = emph.size && !emph.has(l) ? 0.55 : 1;
       ctx.beginPath();
       tracePath(l.films);
       ctx.stroke();
     }
     ctx.setLineDash([]);
+    ctx.globalAlpha = 1;
     ctx.lineWidth = 1.5;
     for (const l of ordered)
       for (const n of l.films) {
@@ -293,38 +365,40 @@ function draw() {
         ctx.fill();
         if (!n.m.user.played) ctx.stroke();
       }
-    ctx.font = "600 11px Inter, system-ui, sans-serif";
-    ctx.textBaseline = "middle";
-    ctx.textAlign = "right";
-    for (const l of ordered) haloText(l.name, sx(l.films[0]) - r - 6, sy(l.films[0]), colors.text);
-  }
 
-  // ambient labels when zoomed in
-  ctx.font = "500 10.5px Inter, system-ui, sans-serif";
-  ctx.textBaseline = "middle";
-  if (transform.k >= 1.6 && !anyFocus) {
-    ctx.textAlign = "right";
-    for (const l of graph.lines)
-      if (l.kind === "director" && inView(l.films[0])) haloText(l.name, sx(l.films[0]) - r - 5, sy(l.films[0]), colors.text);
-  }
-  if (transform.k >= 4) {
-    ctx.textAlign = "left";
-    for (const n of graph.nodes)
-      if (inView(n) && (!anyFocus || n.lines.some((l) => focus.has(l))))
-        haloText(n.m.title, sx(n) + r + 4, sy(n) + 0.5, colors.muted);
-  }
+    // rings first so labels avoid them
+    for (const t of [selected, hover]) if (t?.type === "film") ring(t.n, r);
 
-  // ring around hovered / selected film
-  for (const t of [selected, hover]) {
-    if (t?.type !== "film") continue;
-    ctx.strokeStyle = colors.text;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(sx(t.n), sy(t.n), r + 4, 0, Math.PI * 2);
-    ctx.stroke();
+    // labels, most important first: the selected/hovered film, people's names, then titles along the lines
+    const anchor = (selected ?? hover)?.type === "film" ? ((selected ?? hover) as { n: FilmNode }).n : null;
+    if (anchor) labels.place(anchor.m.title, sx(anchor) + r + 7, sy(anchor), "left", colors.text, "650 12px Inter, system-ui, sans-serif");
+    if (hover?.type === "film" && hover.n !== anchor) labels.place(hover.n.m.title, sx(hover.n) + r + 7, sy(hover.n), "left", colors.text, nameFont);
+    const byEmph = [...ordered].reverse();
+    for (const l of byEmph) labels.place(l.name, sx(l.films[0]) - r - 6, sy(l.films[0]), "right", colors.text, nameFont);
+    if (selected || focus.size === 1) {
+      const films = [...new Set(byEmph.flatMap((l) => l.films))];
+      for (const n of films)
+        if (n !== anchor && inView(n)) labels.place(n.m.title, sx(n) + r + 4, sy(n), "left", colors.muted, titleFont);
+    }
+  } else {
+    // ambient labels when zoomed in
+    if (transform.k >= 1.6)
+      for (const l of graph.lines)
+        if (l.kind === "director" && inView(l.films[0]))
+          labels.place(l.name, sx(l.films[0]) - r - 5, sy(l.films[0]), "right", colors.text, titleFont);
+    if (transform.k >= 4)
+      for (const n of graph.nodes) if (inView(n)) labels.place(n.m.title, sx(n) + r + 4, sy(n), "left", colors.muted, titleFont);
   }
 
   drawAxis();
+}
+
+function ring(n: FilmNode, r: number) {
+  ctx.strokeStyle = colors.text;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(sx(n), sy(n), r + 4, 0, Math.PI * 2);
+  ctx.stroke();
 }
 
 function drawGrid() {
@@ -379,14 +453,28 @@ function haloText(s: string, x: number, y: number, color: string) {
 // ---------- hit testing ----------
 function hitTest(mx: number, my: number): Target | null {
   if (my < AXIS_H) return null;
-  const k = transform.k;
-  const n = quadtree.find((mx - transform.x) / k, (my - transform.y) / k, 7 / k);
-  if (n) return { type: "film", n };
+  // With a selection, only the isolated lines and their films respond, so you can explore them freely.
+  const locked = selected ? focusOf(selected) : null;
+  if (locked) {
+    let near: FilmNode | null = null;
+    let nd = 8;
+    for (const l of locked)
+      for (const f of l.films) {
+        const d = Math.hypot(sx(f) - mx, sy(f) - my);
+        if (d < nd) (nd = d), (near = f);
+      }
+    if (near) return { type: "film", n: near };
+  } else {
+    const k = transform.k;
+    const n = quadtree.find((mx - transform.x) / k, (my - transform.y) / k, 7 / k);
+    if (n) return { type: "film", n };
+  }
 
   // lines: sample each link's curve near the cursor; stronger roles win close calls
   let best: Line | null = null;
   let bestD = 5;
   for (const l of graph.links) {
+    if (locked && !locked.has(l.line)) continue;
     const ax = sx(l.a), bx = sx(l.b);
     if (mx < ax - 5 || mx > bx + 5) continue;
     const ay = sy(l.a), by = sy(l.b);
@@ -448,6 +536,8 @@ const panelBody = $("panelBody");
 
 function select(t: Target | null) {
   selected = t;
+  const hash = t ? (t.type === "film" ? `#film=${t.n.m.id}` : `#person=${encodeURIComponent(t.line.key)}`) : "";
+  history.replaceState(null, "", location.pathname + location.search + hash);
   if (!t) {
     panel.classList.remove("open");
     panel.setAttribute("aria-hidden", "true");
@@ -526,12 +616,9 @@ panelBody.addEventListener("click", (e) => {
   e.preventDefault();
   if (a.dataset.line) {
     const l = graph.byPerson.get(a.dataset.line)!;
-    select({ type: "line", line: l });
-    zoomToFilms(l.films);
+    isolate({ type: "line", line: l });
   } else {
-    const n = graph.byFilm.get(a.dataset.film!)!;
-    select({ type: "film", n });
-    zoomToFilms([n]);
+    isolate({ type: "film", n: graph.byFilm.get(a.dataset.film!)! });
   }
 });
 $("close").addEventListener("click", () => select(null));
@@ -573,11 +660,17 @@ function fitAll(duration = 0) {
   setView(d3.zoomIdentity.translate(20, AXIS_H + (H - AXIS_H) / 2 - k * aspect * mid).scale(k), duration);
 }
 
-function zoomToFilms(films: FilmNode[]) {
+/** Select something and frame everything it connects to. */
+function isolate(t: Target) {
+  select(t);
+  zoomToFilms([...new Set([...focusOf(t)].flatMap((l) => l.films))], true);
+}
+
+function zoomToFilms(films: FilmNode[], allowZoomOut = false) {
   const [x0, x1] = d3.extent(films, (n) => n.x!) as [number, number];
   const { mid, h } = yExtent(films);
   const vw = W - (panel.classList.contains("open") ? panel.offsetWidth : 0);
-  const k = Math.max(transform.k, Math.min(12, (vw * 0.7) / Math.max(1, x1 - x0), ((H - AXIS_H) * 0.6) / (h * aspect)));
+  const k = Math.max(allowZoomOut ? 0 : transform.k, Math.min(12, (vw * 0.7) / Math.max(1, x1 - x0), ((H - AXIS_H) * 0.6) / (h * aspect)));
   userMoved = true;
   setView(d3.zoomIdentity.translate(vw / 2 - (k * (x0 + x1)) / 2, AXIS_H + (H - AXIS_H) / 2 - k * aspect * mid).scale(k), 650);
 }
@@ -624,7 +717,13 @@ canvas.addEventListener("pointerleave", () => {
 });
 canvas.addEventListener("click", (e) => {
   const r = canvas.getBoundingClientRect();
-  select(hitTest(e.clientX - r.left, e.clientY - r.top));
+  const t = hitTest(e.clientX - r.left, e.clientY - r.top);
+  if (!t) return select(null);
+  const same = selected && selected.type === t.type && (t.type === "film" ? t.n === (selected as typeof t).n : t.line === (selected as typeof t).line);
+  if (same) return;
+  // films re-center the isolation and frame it; lines just narrow the selection to that person
+  if (t.type === "film") isolate(t);
+  else select(t);
 });
 
 // ---------- search ----------
@@ -666,7 +765,7 @@ function choose(i: number) {
   results.hidden = true;
   q.blur();
   select(m);
-  zoomToFilms(m.type === "film" ? [m.n] : m.line.films);
+  isolate(m);
 }
 
 q.addEventListener("input", renderResults);
@@ -799,17 +898,17 @@ function bindControls() {
     settings.blend = +blend.value;
     const rel = (W / 2 - transform.x) / transform.k / worldW; // keep the same relative spot centered
     applyLayoutX();
+    collide.resort();
     rebuildQuadtree();
     setView(new d3.ZoomTransform(transform.k, W / 2 - rel * worldW * transform.k, transform.y));
     reheat(0.2);
     save();
   });
 
-  const spacing = $<HTMLInputElement>("spacing");
-  spacing.value = String(settings.spacing);
-  spacing.addEventListener("input", () => {
-    settings.spacing = +spacing.value;
-    sim?.force("collide", d3.forceCollide<FilmNode>(settings.spacing).strength(0.7).iterations(2));
+  const minDist = $<HTMLInputElement>("minDist");
+  minDist.value = String(settings.minDist);
+  minDist.addEventListener("input", () => {
+    settings.minDist = +minDist.value;
     reheat();
     save();
   });
@@ -845,6 +944,18 @@ function bindControls() {
   $("toggleCard").addEventListener("click", () => $("card").classList.toggle("collapsed"));
 }
 
+const initialHash = location.hash; // captured before the first rebuild clears the selection
+function restoreSelection() {
+  const m = initialHash.match(/^#(film|person)=(.+)$/);
+  if (!m) return;
+  const key = decodeURIComponent(m[2]);
+  const n = m[1] === "film" ? graph.byFilm.get(key) : undefined;
+  const l = m[1] === "person" ? graph.byPerson.get(key) : undefined;
+  if (n) select({ type: "film", n });
+  else if (l) select({ type: "line", line: l });
+  frameOnSettle = Boolean(n || l);
+}
+
 // ---------- boot ----------
 async function init() {
   restore();
@@ -863,6 +974,7 @@ async function init() {
   rebuild();
   d3.select(canvas).call(zoom).on("dblclick.zoom", null);
   fitAll();
+  restoreSelection();
   new ResizeObserver(resize).observe(canvas);
 }
 init();
