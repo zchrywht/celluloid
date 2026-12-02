@@ -19,6 +19,7 @@
         <input id="q" type="search" placeholder="Search people or films  /" autocomplete="off" spellcheck="false" />
         <ul id="results" class="results" hidden></ul>
       </div>
+      <nav id="trail" class="trail" aria-label="Isolation" hidden></nav>
       <div id="stats" class="stats"></div>
     </header>
     <main class="stage">
@@ -41,14 +42,18 @@
             <input id="billingWeight" type="checkbox" /> Weight actor tension by billing order
           </label>
           <div class="ctl">
-            <span class="ctl-label">Year width</span>
-            <span class="end">even</span>
-            <input id="blend" type="range" min="0" max="100" title="Even years ↔ years sized by how many films they contain" />
-            <span class="end">by films</span>
+            <span class="ctl-label">Time scale</span>
+            <span class="end">order</span>
+            <input id="timeScale" type="range" min="0" max="40" title="Extra width per year of elapsed time (0 = films evenly spaced in release order)" />
+            <span class="end">dates</span>
           </div>
           <div class="ctl">
-            <span class="ctl-label">Min distance</span>
-            <input id="minDist" type="range" min="4" max="48" title="Films closer than this horizontally are pushed apart vertically" />
+            <span class="ctl-label">Separation</span>
+            <input id="separation" type="range" min="0" max="80" title="How far apart films with no one in common are pushed vertically (0 = off)" />
+          </div>
+          <div class="ctl">
+            <span class="ctl-label">Spacing</span>
+            <input id="minDist" type="range" min="4" max="40" title="Films at similar heights stay at least this far apart; crowded periods stretch wider" />
             <button id="shake" type="button" title="Scramble vertical positions and let the layout re-settle">Shake</button>
             <button id="fit" type="button" title="Fit everything (F)">Fit</button>
           </div>
@@ -57,7 +62,7 @@
             <span class="key"><i class="dot"></i>Unwatched</span>
             <label class="key"><input id="dim" type="checkbox" /> Dim unwatched</label>
           </div>
-          <p class="hint">Scroll to zoom · <kbd>Shift</kbd>+scroll to stretch vertically · drag to pan · <button id="reset" type="button" class="linkish">reset</button></p>
+          <p class="hint">Click a film or person to re-solve the graph around it · <kbd>Esc</kbd> goes back up · <kbd>Shift</kbd>+scroll to stretch vertically · Scroll to zoom · drag to pan · <button id="reset" type="button" class="linkish">reset</button></p>
         </div>
       </section>
     </main>

@@ -1,4 +1,4 @@
-/* Role hues: validated categorical steps (blue, red, green, aqua, yellow). Five hues can't all separate
+/* Role hues: categorical steps from the validated palette (blue, red, green, aqua, yellow, violet, magenta). Seven hues can't all separate
    for every viewer, so each role also has its own dash pattern (see STYLE in main.ts and .sw-* below). */
 :root {
   --bg: #f6f4ef;
@@ -14,6 +14,8 @@
   --actor: #2a78d6;
   --cinematographer: #1baf7a;
   --composer: #eda100;
+  --editor: #6250d6;
+  --costume: #e87ba4;
 
   /* canvas palette (read by main.ts) */
   --c-bg: #f6f4ef;
@@ -28,6 +30,8 @@
   --c-actor: var(--actor);
   --c-cinematographer: var(--cinematographer);
   --c-composer: var(--composer);
+  --c-editor: var(--editor);
+  --c-costume: var(--costume);
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
@@ -44,6 +48,10 @@
     --actor: #3987e5;
     --cinematographer: #199e70;
     --composer: #c98500;
+  --editor: #9085e9;
+  --costume: #d55181;
+    --editor: #9085e9;
+    --costume: #d55181;
     --c-bg: #121110;
     --c-text: #e4ded4;
     --c-muted: #a39b8f;
@@ -67,6 +75,8 @@
   --actor: #3987e5;
   --cinematographer: #199e70;
   --composer: #c98500;
+  --editor: #9085e9;
+  --costume: #d55181;
   --c-bg: #121110;
   --c-text: #e4ded4;
   --c-muted: #a39b8f;
@@ -97,6 +107,8 @@ button { font: inherit; color: inherit; }
 .sw-actor { stroke: var(--actor); }
 .sw-cinematographer { stroke: var(--cinematographer); stroke-dasharray: 1.5 2.5; }
 .sw-composer { stroke: var(--composer); stroke-dasharray: 6 2 1.5 2; }
+.sw-editor { stroke: var(--editor); stroke-dasharray: 10 3 2 3; }
+.sw-costume { stroke: var(--costume); stroke-dasharray: 3 3; }
 .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; border: 1px solid var(--muted); margin-right: 6px; flex: none; }
 .dot.seen { background: var(--text); border-color: var(--text); }
 
@@ -141,6 +153,42 @@ button { font: inherit; color: inherit; }
 .results small { color: var(--muted); margin-left: auto; padding-left: 8px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .stats { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; margin-left: auto; }
 .settling { color: var(--text); }
+
+.stats b { color: var(--text); font-weight: 600; }
+
+/* isolation breadcrumb */
+.trail { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; min-width: 0; }
+.trail[hidden] { display: none; }
+.trail button {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  padding: 4px 10px;
+  cursor: pointer;
+  color: var(--muted);
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.trail button:hover { color: var(--text); }
+.trail button[aria-current="true"] { background: var(--text); border-color: var(--text); color: var(--bg); }
+.trail button[aria-current="true"] .swatch line { stroke: var(--bg); }
+.trail .sep { color: var(--muted); }
+.explore {
+  display: block;
+  margin: 0 0 14px;
+  padding: 6px 12px;
+  border: 1px solid var(--text);
+  border-radius: 6px;
+  background: var(--text);
+  color: var(--bg);
+  font-weight: 500;
+  cursor: pointer;
+}
+.explore:hover { opacity: 0.85; }
 
 /* ---------- stage ---------- */
 .stage { flex: 1; position: relative; min-height: 0; }
