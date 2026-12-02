@@ -257,7 +257,7 @@ canvas:active { cursor: grabbing; }
 .roles input[type="range"] { width: 90px; accent-color: var(--text); }
 
 .ctl { display: flex; align-items: center; gap: 8px; padding: 4px 0; flex-wrap: wrap; }
-.ctl-label { color: var(--muted); width: 70px; }
+.ctl-label { color: var(--muted); min-width: 70px; }
 .ctl .end { color: var(--muted); font-size: 11px; }
 .ctl input[type="range"] { flex: 1; min-width: 80px; accent-color: var(--text); }
 .ctl button { padding: 2px 10px; cursor: pointer; }

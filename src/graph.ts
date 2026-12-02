@@ -294,9 +294,10 @@ export function landingGraph(full: Graph, count: number): Graph {
 /**
  * The graph around a center, each person with their whole career:
  * - film: everyone credited on it (where they were coming from, where they went next, where else they met)
- * - person: them, plus everyone who worked with them on more than one film
+ * - person: them, plus everyone who worked with them on at least `minShared` films (auto: raised from 2 until
+ *   there are at most `maxPeople` people)
  */
-export function isolateGraph(full: Graph, center: IsoCenter): Graph | null {
+export function isolateGraph(full: Graph, center: IsoCenter, opts: { minShared?: number; maxPeople?: number } = {}): (Graph & { minShared?: number }) | null {
   if (center.type === "film") {
     const n = full.byFilm.get(center.id);
     return n ? subgraph(full, n.lines) : null;
@@ -305,5 +306,13 @@ export function isolateGraph(full: Graph, center: IsoCenter): Graph | null {
   if (!person) return null;
   const shared = new Map<Line, number>();
   for (const f of person.films) for (const l of f.lines) if (l !== person) shared.set(l, (shared.get(l) ?? 0) + 1);
-  return subgraph(full, [person, ...[...shared].filter(([, k]) => k >= 2).map(([l]) => l)]);
+  // threshold: fixed, or (auto) the smallest number of shared films, from 2 up, that keeps the isolation to
+  // at most maxPeople people
+  let min = opts.minShared ?? 2;
+  if (!opts.minShared) {
+    const max = opts.maxPeople ?? 30;
+    while ([...shared.values()].filter((k) => k >= min).length > max && min < 20) min++;
+  }
+  const g = subgraph(full, [person, ...[...shared].filter(([, k]) => k >= min).map(([l]) => l)]);
+  return Object.assign(g, { minShared: min });
 }

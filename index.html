@@ -49,6 +49,17 @@
               <input id="billingWeight" type="checkbox" /> Weight actor tension by billing order
             </label>
             <div class="ctl">
+              <span class="ctl-label">Collaborators</span>
+              <select id="collab" title="In a person's isolation, how many films someone must share with them to appear">
+                <option value="0">auto (≤ 30 people)</option>
+                <option value="2">2+ shared films</option>
+                <option value="3">3+</option>
+                <option value="4">4+</option>
+                <option value="5">5+</option>
+                <option value="8">8+</option>
+              </select>
+            </div>
+            <div class="ctl">
               <span class="ctl-label">Missing</span>
               <select id="external" title="Directors' films that aren't in your library (from TMDB), filtered by how many TMDB votes they have">
                 <option value="-1">hide</option>
