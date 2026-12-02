@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Celluloid</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,650&family=Inter:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <header class="bar">
+      <h1>Celluloid</h1>
+      <div class="search">
+        <input id="q" type="search" placeholder="Search people or films  /" autocomplete="off" spellcheck="false" />
+        <ul id="results" class="results" hidden></ul>
+      </div>
+      <div id="stats" class="stats"></div>
+    </header>
+    <main class="stage">
+      <canvas id="canvas"></canvas>
+
+      <section id="card" class="card">
+        <header>
+          <h2>People &amp; layout</h2>
+          <button id="toggleCard" type="button" aria-label="Collapse controls" title="Collapse"></button>
+        </header>
+        <div class="card-body">
+          <table class="roles">
+            <thead>
+              <tr><th>Role</th><th class="num">People</th><th title="Minimum credits in the library">Min</th><th>Tension</th></tr>
+            </thead>
+            <tbody id="roleRows"></tbody>
+          </table>
+
+          <label class="ctl key" title="Top-billed roles pull at full strength, falling off toward the billing cutoff">
+            <input id="billingWeight" type="checkbox" /> Weight actor tension by billing order
+          </label>
+          <div class="ctl">
+            <span class="ctl-label">Year width</span>
+            <span class="end">even</span>
+            <input id="blend" type="range" min="0" max="100" title="Even years ↔ years sized by how many films they contain" />
+            <span class="end">by films</span>
+          </div>
+          <div class="ctl">
+            <span class="ctl-label">Spacing</span>
+            <input id="spacing" type="range" min="2" max="12" title="Minimum vertical gap between films" />
+            <button id="shake" type="button" title="Scramble vertical positions and let the layout re-settle">Shake</button>
+            <button id="fit" type="button" title="Fit everything (F)">Fit</button>
+          </div>
+          <div class="ctl">
+            <span class="key"><i class="dot seen"></i>Watched</span>
+            <span class="key"><i class="dot"></i>Unwatched</span>
+            <label class="key"><input id="dim" type="checkbox" /> Dim unwatched</label>
+          </div>
+          <p class="hint">Scroll to zoom · <kbd>Shift</kbd>+scroll to stretch vertically · drag to pan · <button id="reset" type="button" class="linkish">reset</button></p>
+        </div>
+      </section>
+    </main>
+    <aside id="panel" class="panel" aria-hidden="true">
+      <button id="close" class="close" aria-label="Close">×</button>
+      <div id="panelBody"></div>
+    </aside>
+    <div id="tip" class="tip" role="tooltip"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

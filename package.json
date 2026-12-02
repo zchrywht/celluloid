@@ -1,0 +1,20 @@
+{
+  "name": "celluloid",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "sync": "node scripts/sync.mjs && node scripts/tmdb.mjs",
+    "sync:meta": "node scripts/sync.mjs --no-images && node scripts/tmdb.mjs",
+    "sync:tmdb": "node scripts/tmdb.mjs"
+  },
+  "devDependencies": {
+    "@types/d3": "^7.4.3",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5"
+  },
+  "dependencies": {
+    "d3": "^7.9.0"
+  }
+}
