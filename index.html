@@ -22,70 +22,74 @@
       <nav id="trail" class="trail" aria-label="Isolation" hidden></nav>
       <div id="stats" class="stats"></div>
     </header>
-    <main class="stage">
-      <canvas id="canvas"></canvas>
-
-      <section id="card" class="card">
-        <header>
-          <h2>People &amp; layout</h2>
-          <button id="toggleCard" type="button" aria-label="Collapse controls" title="Collapse"></button>
-        </header>
-        <div class="card-body">
-          <table class="roles">
-            <thead>
-              <tr><th>Role</th><th class="num">People</th><th title="Credits in this role that put someone on the chart">Min</th></tr>
-            </thead>
-            <tbody id="roleRows"></tbody>
-          </table>
-
-          <label class="ctl key" title="Top-billed roles pull at full strength, falling off toward the billing cutoff">
-            <input id="billingWeight" type="checkbox" /> Weight actor tension by billing order
-          </label>
-          <div class="ctl">
-            <span class="ctl-label">Missing</span>
-            <select id="external" title="Directors' films that aren't in your library (from TMDB), filtered by how many TMDB votes they have">
-              <option value="-1">hide</option>
-              <option value="500">best known (500+ votes)</option>
-              <option value="200">well known (200+ votes)</option>
-              <option value="50">most (50+ votes)</option>
-              <option value="0">all</option>
-            </select>
-            <span class="end">directors' films</span>
-          </div>
-          <div class="ctl">
-            <span class="ctl-label">Time scale</span>
-            <span class="end">order</span>
-            <input id="timeScale" type="range" min="0" max="40" title="Extra width per year of elapsed time (0 = films evenly spaced in release order)" />
-            <span class="end">dates</span>
-          </div>
-          <div class="ctl">
-            <span class="ctl-label">Tension</span>
-            <input id="tension" type="range" min="0" max="100" title="How strongly each person's films pull together" />
-          </div>
-          <div class="ctl">
-            <span class="ctl-label">Repulsion</span>
-            <input id="repulsion" type="range" min="0" max="40" title="How strongly nearby films push apart" />
-          </div>
-          <div class="ctl">
-            <span class="ctl-label">Spacing</span>
-            <input id="minDist" type="range" min="4" max="40" title="Films at similar heights stay at least this far apart; crowded periods stretch wider" />
-            <button id="shake" type="button" title="Scramble vertical positions and let the layout re-settle">Shake</button>
-            <button id="fit" type="button" title="Fit everything (F)">Fit</button>
-          </div>
-          <div class="ctl">
-            <span class="key"><i class="dot seen"></i>Watched</span>
-            <span class="key"><i class="dot"></i>Unwatched</span>
-            <span class="key"><i class="dot ext"></i>Not in library</span>
-            <label class="key"><input id="dim" type="checkbox" /> Dim unwatched</label>
-          </div>
-          <p class="hint">Click a film or person to re-solve the graph around it · <kbd>Esc</kbd> goes back up · <kbd>Shift</kbd>+scroll to stretch vertically · Scroll to zoom · drag to pan · <button id="reset" type="button" class="linkish">reset</button></p>
+    <div class="layout">
+      <main class="stage">
+        <canvas id="canvas"></canvas>
+      </main>
+      <aside class="sidebar">
+        <div id="panel" class="panel" aria-live="polite">
+          <button id="close" class="close" aria-label="Close">×</button>
+          <div id="panelBody"></div>
+          <p class="panel-empty">Click a film or a person (or their name) to re-solve the graph around them.</p>
         </div>
-      </section>
-    </main>
-    <aside id="panel" class="panel" aria-hidden="true">
-      <button id="close" class="close" aria-label="Close">×</button>
-      <div id="panelBody"></div>
-    </aside>
+        <section id="card" class="card">
+          <header>
+            <h2>People &amp; layout</h2>
+            <button id="toggleCard" type="button" aria-label="Collapse controls" title="Collapse"></button>
+          </header>
+          <div class="card-body">
+            <table class="roles">
+              <thead>
+                <tr><th>Role</th><th class="num">People</th><th title="Credits in this role that put someone on the chart">Min</th></tr>
+              </thead>
+              <tbody id="roleRows"></tbody>
+            </table>
+
+            <label class="ctl key" title="Top-billed roles pull at full strength, falling off toward the billing cutoff">
+              <input id="billingWeight" type="checkbox" /> Weight actor tension by billing order
+            </label>
+            <div class="ctl">
+              <span class="ctl-label">Missing</span>
+              <select id="external" title="Directors' films that aren't in your library (from TMDB), filtered by how many TMDB votes they have">
+                <option value="-1">hide</option>
+                <option value="500">best known (500+ votes)</option>
+                <option value="200">well known (200+ votes)</option>
+                <option value="50">most (50+ votes)</option>
+                <option value="0">all</option>
+              </select>
+              <span class="end">directors' films</span>
+            </div>
+            <div class="ctl">
+              <span class="ctl-label">Time scale</span>
+              <span class="end">order</span>
+              <input id="timeScale" type="range" min="0" max="40" title="Extra width per year of elapsed time (0 = films evenly spaced in release order)" />
+              <span class="end">dates</span>
+            </div>
+            <div class="ctl">
+              <span class="ctl-label">Tension</span>
+              <input id="tension" type="range" min="0" max="100" title="How strongly each person's films pull together" />
+            </div>
+            <div class="ctl">
+              <span class="ctl-label">Repulsion</span>
+              <input id="repulsion" type="range" min="0" max="40" title="How strongly nearby films push apart" />
+            </div>
+            <div class="ctl">
+              <span class="ctl-label">Spacing</span>
+              <input id="minDist" type="range" min="4" max="40" title="Films at similar heights stay at least this far apart; crowded periods stretch wider" />
+              <button id="shake" type="button" title="Scramble vertical positions and let the layout re-settle">Shake</button>
+              <button id="fit" type="button" title="Fit everything (F)">Fit</button>
+            </div>
+            <div class="ctl">
+              <span class="key"><i class="dot seen"></i>Watched</span>
+              <span class="key"><i class="dot"></i>Unwatched</span>
+              <span class="key"><i class="dot ext"></i>Not in library</span>
+              <label class="key"><input id="dim" type="checkbox" /> Dim unwatched</label>
+            </div>
+            <p class="hint">Click a film or person to re-solve the graph around it · <kbd>Esc</kbd> goes back up · <kbd>Shift</kbd>+scroll to stretch vertically · Scroll to zoom · drag to pan · <button id="reset" type="button" class="linkish">reset</button></p>
+          </div>
+        </section>
+      </aside>
+    </div>
     <div id="tip" class="tip" role="tooltip"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>

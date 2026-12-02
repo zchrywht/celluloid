@@ -235,9 +235,8 @@ function focusState() {
   return { focus, emph };
 }
 
-/** 0–1: how prolific a person is in the library (log scale, saturating around 40 films). */
-const prolific = (l: Line) => Math.min(1, Math.log1p(l.total) / Math.log1p(40));
-const lineWidth = (l: Line) => 0.5 + 2.2 * prolific(l);
+const LINE_W = 1; // every line is thin; only an isolated person's own line is drawn heavy
+const CENTER_W = 3.2;
 
 function diamond(p: Path2D | CanvasRenderingContext2D, x: number, y: number, s: number) {
   p.moveTo(x, y - s);
@@ -290,19 +289,15 @@ function draw() {
   };
   const inFocus = (n: FilmNode) => n.lines.some((l) => focus.has(l));
 
-  // background lines: colored by main role, thicker and stronger for more prolific people (batched in 5 steps)
-  for (const kind of DRAW_ORDER)
-    for (let b = 0; b < 5; b++) {
-      const f = (b + 0.5) / 5;
-      ctx.strokeStyle = colors[kind];
-      ctx.lineWidth = 0.5 + 2.2 * f;
-      ctx.globalAlpha = anyFocus ? 0.06 : 0.15 + 0.6 * f;
-      ctx.beginPath();
-      for (const l of graph.lines)
-        if (l.kind === kind && Math.min(4, Math.floor(prolific(l) * 5)) === b && l.films.length > 1 && !focus.has(l) && lineInView(l))
-          tracePath(l.films);
-      ctx.stroke();
-    }
+  // background lines: thin, colored by main role, batched per role
+  for (const kind of DRAW_ORDER) {
+    ctx.strokeStyle = colors[kind];
+    ctx.lineWidth = LINE_W;
+    ctx.globalAlpha = anyFocus ? 0.07 : 0.55;
+    ctx.beginPath();
+    for (const l of graph.lines) if (l.kind === kind && l.films.length > 1 && !focus.has(l) && lineInView(l)) tracePath(l.films);
+    ctx.stroke();
+  }
   ctx.globalAlpha = 1;
 
   // nodes: watched = filled, unwatched = hollow, not in the library = hollow diamond
@@ -339,6 +334,13 @@ function draw() {
   const nameFont = "600 11px Inter, system-ui, sans-serif";
   const titleFont = "500 10.5px Inter, system-ui, sans-serif";
   const asLine = (line: Line): Target => ({ type: "line", line });
+  // a person's name at the start of their line and again at the end, where there's usually more room
+  const placeName = (l: Line, font: string, color = colors.text, gap = 5) => {
+    const a = l.films[0], z = l.films[l.films.length - 1];
+    const placed = labels.place(l.name, sx(a) - r - gap, sy(a), "right", color, font, asLine(l));
+    if (z !== a) labels.place(l.name, sx(z) + r + gap, sy(z), "left", color, font, asLine(l));
+    return placed;
+  };
   const asFilm = (n: FilmNode): Target => ({ type: "film", n });
   ctx.textBaseline = "middle";
 
@@ -355,12 +357,12 @@ function draw() {
     if (l) {
       if (!focus.has(l)) {
         ctx.strokeStyle = colors[l.kind];
-        ctx.lineWidth = lineWidth(l) + 1.6;
+        ctx.lineWidth = CENTER_W;
         ctx.beginPath();
         tracePath(l.films);
         ctx.stroke();
       }
-      labels.place(l.name, sx(l.films[0]) - r - 6, sy(l.films[0]), "right", colors.text, "650 12px Inter, system-ui, sans-serif", asLine(l));
+      placeName(l, "650 12px Inter, system-ui, sans-serif", colors.text, 6);
     }
   }
 
@@ -369,7 +371,8 @@ function draw() {
     const ordered = [...focus].sort((a, b) => +emph.has(a) - +emph.has(b) || STYLE[a.kind].order - STYLE[b.kind].order);
     for (const l of ordered) {
       ctx.strokeStyle = colors[l.kind];
-      ctx.lineWidth = lineWidth(l) + (emph.has(l) ? 2 : emph.size ? 0.4 : 1.2);
+      const isCenter = iso?.type === "line" && iso.key === l.key;
+      ctx.lineWidth = isCenter ? CENTER_W + 0.8 : emph.has(l) ? 2.6 : emph.size ? 1.2 : 1.8;
       ctx.globalAlpha = emph.size && !emph.has(l) ? 0.55 : 1;
       ctx.beginPath();
       tracePath(l.films);
@@ -395,7 +398,7 @@ function draw() {
     const anchor = hover?.type === "film" ? hover.n : null;
     if (anchor) labels.place(anchor.m.title, sx(anchor) + r + 7, sy(anchor), "left", colors.text, "650 12px Inter, system-ui, sans-serif", asFilm(anchor));
     const byEmph = [...ordered].reverse();
-    for (const l of byEmph) labels.place(l.name, sx(l.films[0]) - r - 6, sy(l.films[0]), "right", colors.text, nameFont, asLine(l));
+    for (const l of byEmph) placeName(l, nameFont, colors.text, 6);
     if (focus.size === 1) {
       const films = [...new Set(byEmph.flatMap((l) => l.films))];
       for (const n of films)
@@ -406,14 +409,14 @@ function draw() {
     // isolation titles only their own films so the names stay readable
     if (iso) {
       const named = graph.lines.filter((l) => l.films.length > 1).sort((a, b) => b.total - a.total);
-      for (const l of named) labels.place(l.name, sx(l.films[0]) - r - 5, sy(l.films[0]), "right", colors.text, nameFont, asLine(l));
+      for (const l of named) placeName(l, nameFont);
       const titled = iso.type === "film" ? (graph.nodes.length <= 250 ? graph.nodes : []) : (graph.byPerson.get(iso.key)?.films ?? []);
       for (const n of titled) if (inView(n)) labels.place(n.m.title, sx(n) + r + 4, sy(n), "left", colors.muted, titleFont, asFilm(n));
     }
     // ambient labels when zoomed in
     if (transform.k >= 1.6)
       for (const l of [...graph.lines].sort((a, b) => b.total - a.total))
-        if (inView(l.films[0])) labels.place(l.name, sx(l.films[0]) - r - 5, sy(l.films[0]), "right", colors.text, titleFont, asLine(l));
+        if (lineInView(l)) placeName(l, titleFont);
     if (transform.k >= 4)
       for (const n of graph.nodes) if (inView(n)) labels.place(n.m.title, sx(n) + r + 4, sy(n), "left", colors.muted, titleFont, asFilm(n));
   }
@@ -553,11 +556,9 @@ function select(t: Target | null, write = true) {
   if (write) writeHash();
   if (!t) {
     panel.classList.remove("open");
-    panel.setAttribute("aria-hidden", "true");
   } else {
     panelBody.innerHTML = t.type === "film" ? filmHtml(t.n) : lineHtml(t.line);
     panel.classList.add("open");
-    panel.setAttribute("aria-hidden", "false");
     panel.scrollTop = 0;
   }
   requestDraw();
@@ -646,13 +647,11 @@ function showDetails(c: IsoCenter | null) {
   if (!n && !l) return closePanel();
   panelBody.innerHTML = n ? filmHtml(n) : lineHtml(l!);
   panel.classList.add("open");
-  panel.setAttribute("aria-hidden", "false");
   panel.scrollTop = 0;
 }
 function closePanel() {
   selected = null;
   panel.classList.remove("open");
-  panel.setAttribute("aria-hidden", "true");
   requestDraw();
 }
 
@@ -687,7 +686,7 @@ function yExtent(films: FilmNode[], robust = false) {
 function fitAll(duration = 0) {
   if (!graph?.nodes.length) return;
   // leave room for the details panel, and in an isolation for the names labeled left of each line
-  const vw = W - (panel.classList.contains("open") ? panel.offsetWidth : 0);
+  const vw = W; // the details panel sits beside the canvas now, not over it
   const left = trail.length ? 150 : 20;
   const k = (vw - left - 40) / worldW;
   const { mid, h } = yExtent(graph.nodes, !trail.length);
@@ -705,7 +704,7 @@ function isolate(t: Target) {
 function zoomToFilms(films: FilmNode[], allowZoomOut = false) {
   const [x0, x1] = d3.extent(films, (n) => n.x!) as [number, number];
   const { mid, h } = yExtent(films);
-  const vw = W - (panel.classList.contains("open") ? panel.offsetWidth : 0);
+  const vw = W; // the details panel sits beside the canvas now, not over it
   const k = Math.max(allowZoomOut ? 0 : transform.k, Math.min(12, (vw * 0.7) / Math.max(1, x1 - x0), ((H - AXIS_H) * 0.6) / (h * aspect)));
   userMoved = true;
   setView(d3.zoomIdentity.translate(vw / 2 - (k * (x0 + x1)) / 2, AXIS_H + (H - AXIS_H) / 2 - k * aspect * mid).scale(k), 650);
@@ -1147,8 +1146,11 @@ function restoreSelection() {
 
 // ---------- films not in the library ----------
 // Directors' complete filmographies from TMDB (scripts/tmdb-directors.mjs -> data/external.json).
+type ExternalFilm = { tmdb: string; title: string; originalTitle: string; date: string | null; overview: string | null; votes: number; rating: number };
 type ExternalFile = {
-  directors: Record<string, { name: string; films: { tmdb: string; title: string; originalTitle: string; date: string | null; overview: string | null; votes: number; rating: number }[] }>;
+  directors: Record<string, { name: string; films: ExternalFilm[] }>;
+  /** full credits per missing film (people use Jellyfin ids where the name matched, else "tmdb-<id>") */
+  films?: Record<string, ExternalFilm & { people: { id: string; name: string; type: string }[] }>;
 };
 let externals: Movie[] = [];
 
@@ -1188,7 +1190,9 @@ function loadExternals(ext: ExternalFile) {
             user: { played: false, playCount: 0, lastPlayed: null, favorite: false, progress: null },
           }),
         );
-      if (!m.people.some((p) => p.id === personId)) m.people.push({ id: personId, name: d.name, type: "Director" });
+      const full = ext.films?.[f.tmdb];
+      if (full) m.people = full.people; // full credits: connects to everyone's lines
+      else if (!m.people.some((p) => p.id === personId)) m.people.push({ id: personId, name: d.name, type: "Director" });
     }
   externals = [...byId.values()];
 }

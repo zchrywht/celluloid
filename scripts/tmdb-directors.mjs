@@ -1,5 +1,7 @@
 // Pull complete filmographies for the library's directors from TMDB, so the chart can show films you don't
-// have yet. Writes data/external.json; raw responses are cached in data/tmdb-person/<tmdbPersonId>.json.
+// have yet, then full credits for each of those films so they connect to everyone else's lines.
+// Writes data/external.json. Caches: data/tmdb-person/<personId>.json and data/tmdb/<movieId>.json (shared
+// with tmdb.mjs).
 // Needs the TMDB key (see tmdb.mjs) and the per-film credits cache from `npm run sync:tmdb`.
 // Usage: node scripts/tmdb-directors.mjs [--min 3]
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
@@ -58,6 +60,40 @@ async function directed(personId) {
   throw new Error(`TMDB kept rate-limiting person ${personId}`);
 }
 
+// TMDB credit -> the person types used in movies.json (same mapping as tmdb.mjs, plus directors/writers/cast)
+const JOBS = {
+  Director: "Director",
+  "Director of Photography": "Cinematographer",
+  Editor: "Editor",
+  "Original Music Composer": "Composer",
+  Music: "Composer",
+  "Costume Design": "Costume Designer",
+};
+
+async function credits(movieId) {
+  const file = join(DATA, "tmdb", `${movieId}.json`);
+  if (existsSync(file)) return JSON.parse(readFileSync(file, "utf8"));
+  const url = `https://api.themoviedb.org/3/movie/${movieId}/credits${bearer ? "" : `?api_key=${encodeURIComponent(key)}`}`;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const res = await fetch(url, { headers: bearer ? { Authorization: `Bearer ${key}` } : {} });
+    if (res.status === 429) {
+      await sleep((+res.headers.get("retry-after") || 2) * 1000);
+      continue;
+    }
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error(`TMDB ${res.status} for movie ${movieId}`);
+    const d = await res.json();
+    const slim = {
+      crew: d.crew.map((c) => ({ id: c.id, name: c.name, job: c.job, department: c.department })),
+      cast: d.cast.map((c) => ({ id: c.id, name: c.name, character: c.character, order: c.order })),
+    };
+    writeFileSync(file, JSON.stringify(slim));
+    return slim;
+  }
+  throw new Error(`TMDB kept rate-limiting movie ${movieId}`);
+}
+
+
 async function main() {
   const lib = JSON.parse(readFileSync(join(DATA, "movies.json"), "utf8"));
   mkdirSync(CACHE, { recursive: true });
@@ -94,10 +130,52 @@ async function main() {
       }
     }),
   );
+  console.log();
+
+  // full credits for every released film of theirs that isn't in the library
   const have = new Set(lib.movies.map((m) => m.tmdb).filter(Boolean));
-  const missing = new Set(Object.values(directors).flatMap((d) => d.films.filter((f) => !have.has(f.tmdb)).map((f) => f.tmdb)));
-  writeFileSync(join(DATA, "external.json"), JSON.stringify({ syncedAt: new Date().toISOString(), directors }));
-  console.log(`\n${ids.length} directors matched on TMDB; ${missing.size} of their films aren't in the library`);
+  const today = new Date().toISOString().slice(0, 10);
+  const missing = new Map();
+  for (const d of Object.values(directors))
+    for (const f of d.films) if (!have.has(f.tmdb) && f.date && f.date <= today) missing.set(f.tmdb, f);
+
+  // reuse Jellyfin person ids where the name matches, so these films join the same lines as library films
+  const idByName = new Map();
+  for (const m of lib.movies) for (const p of m.people) if (!idByName.has(p.name)) idByName.set(p.name, p.id);
+  const pid = (c) => idByName.get(c.name) ?? `tmdb-${c.id}`;
+  const known = new Set(lib.movies.flatMap((m) => m.people.map((p) => p.id)));
+
+  const films = {};
+  const todo = [...missing.values()];
+  let k = 0, fetched = 0;
+  await Promise.all(
+    Array.from({ length: 8 }, async () => {
+      while (k < todo.length) {
+        const f = todo[k++];
+        const c = await credits(f.tmdb);
+        const people = [];
+        const seen = new Set();
+        const add = (x, type) => {
+          const id = pid(x);
+          if (seen.has(`${type}:${id}`)) return;
+          seen.add(`${type}:${id}`);
+          people.push({ id, name: x.name, type });
+        };
+        if (c) {
+          for (const x of c.crew) {
+            if (JOBS[x.job]) add(x, JOBS[x.job]);
+            else if (x.department === "Writing") add(x, "Writer");
+          }
+          for (const x of [...c.cast].sort((a, b) => a.order - b.order)) add(x, "Actor");
+        }
+        // only people who also appear in the library can have a line, so drop the rest (keeps the file small)
+        films[f.tmdb] = { ...f, people: people.filter((x) => known.has(x.id)) };
+        if (++fetched % 100 === 0 || fetched === todo.length) process.stdout.write(`\rcredits ${fetched}/${todo.length}`);
+      }
+    }),
+  );
+  writeFileSync(join(DATA, "external.json"), JSON.stringify({ syncedAt: new Date().toISOString(), directors, films }));
+  console.log(`\n${ids.length} directors matched on TMDB; ${todo.length} of their films aren't in the library (credits fetched)`);
 }
 
 main().catch((e) => {

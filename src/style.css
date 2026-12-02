@@ -194,23 +194,27 @@ button { font: inherit; color: inherit; }
 .explore:hover { opacity: 0.85; }
 
 /* ---------- stage ---------- */
-.stage { flex: 1; position: relative; min-height: 0; }
+.layout { flex: 1; display: flex; min-height: 0; }
+.stage { flex: 1; position: relative; min-width: 0; }
+.sidebar {
+  width: 360px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--surface);
+  border-left: 1px solid var(--line);
+}
 canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
 canvas:active { cursor: grabbing; }
 
 /* ---------- controls card (also the legend) ---------- */
 .card {
-  position: absolute;
-  left: 12px;
-  bottom: 12px;
-  width: 400px;
-  max-width: calc(100% - 24px);
-  background: color-mix(in srgb, var(--surface) 94%, transparent);
-  backdrop-filter: blur(8px);
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  box-shadow: var(--shadow);
-  z-index: 15;
+  flex: none;
+  max-height: 55%;
+  overflow-y: auto;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
 }
 .card > header { display: flex; align-items: center; padding: 8px 12px; }
 .card h2 { margin: 0; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
@@ -283,23 +287,18 @@ kbd { font: inherit; font-size: 10.5px; padding: 0 4px; border: 1px solid var(--
 .tip .tip-role { display: flex; align-items: center; color: var(--text); }
 .tip b { color: var(--text); font-weight: 600; }
 
-/* ---------- panel ---------- */
+/* ---------- panel (top of the sidebar) ---------- */
 .panel {
-  position: fixed;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  width: min(360px, 100vw);
-  z-index: 30;
+  position: relative;
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
-  padding: 22px 22px 40px;
-  background: var(--surface);
-  border-left: 1px solid var(--line);
-  box-shadow: var(--shadow);
-  transform: translateX(105%);
-  transition: transform 0.2s ease;
+  overflow-x: hidden;
+  padding: 22px 22px 28px;
 }
-.panel.open { transform: none; }
+.panel:not(.open) #panelBody, .panel:not(.open) .close { display: none; }
+.panel.open .panel-empty { display: none; }
+.panel-empty { margin: 0; color: var(--muted); }
 .close {
   position: sticky;
   top: 0;
@@ -350,8 +349,9 @@ kbd { font: inherit; font-size: 10.5px; padding: 0 4px; border: 1px solid var(--
 .filmography a.ext .t { font-style: italic; }
 
 @media (max-width: 700px) {
+  .layout { flex-direction: column; }
+  .sidebar { width: auto; max-height: 45vh; border-left: 0; border-top: 1px solid var(--line); }
   .search { flex: 1; }
   .search input { width: 100%; }
   .stats { display: none; }
-  .card { width: auto; right: 12px; }
 }
