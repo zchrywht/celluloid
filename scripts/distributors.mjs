@@ -7,13 +7,13 @@
 // origin +2; preferred rank +2; restricted to the origin country +2; restricted to a format (video, TV) -1.
 // A film whose best distributor matches neither its studios nor its country gets none (the app falls back to
 // its production company).
-// The raw Wikidata answers are cached in data/wikidata-distributors.json (delete it to refetch).
-// Usage: node scripts/distributors.mjs
+// The raw Wikidata answers are cached in data/<db>/wikidata-distributors.json (delete it to refetch).
+// Usage: node scripts/distributors.mjs [--db jellyfin]
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 
-const ROOT = new URL("..", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
-const DATA = join(ROOT, "data");
+import { DB_DIR } from "./db.mjs";
+const DATA = DB_DIR; // this corpus's folder
 const ENDPOINT = "https://query.wikidata.org/sparql";
 const UA = "celluloid-film-explorer/0.1 (personal project)";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

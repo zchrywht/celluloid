@@ -1,13 +1,12 @@
-// Enrich data/movies.json with crew from TMDB (cinematographers, composers, editors, costume designers),
+// Enrich data/<db>/movies.json with crew from TMDB (cinematographers, composers, editors, costume designers),
 // which Jellyfin doesn't store.
 // Needs a TMDB API key: TMDB_API_KEY (v3 key or v4 read-access token) in the environment or celluloid.env.
 // Responses are cached in data/tmdb/<tmdbId>.json, so re-runs only fetch new films.
-// Usage: node scripts/tmdb.mjs
+// Usage: node scripts/tmdb.mjs [--db jellyfin]
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
 
-const ROOT = new URL("..", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
-const DATA = join(ROOT, "data");
+import { ROOT, DATA, DB_DIR } from "./db.mjs";
 const CACHE = join(DATA, "tmdb");
 
 // TMDB job -> person type stored on the movie
@@ -17,6 +16,11 @@ const JOBS = {
   Music: "Composer",
   Editor: "Editor",
   "Costume Design": "Costume Designer",
+  "Production Design": "Production Designer",
+  Producer: "Producer",
+  Casting: "Casting Director",
+  "Casting Director": "Casting Director",
+  "Visual Effects Supervisor": "Visual Effects Supervisor",
 };
 const TYPES = new Set(Object.values(JOBS));
 
@@ -65,7 +69,7 @@ async function credits(tmdbId) {
 }
 
 async function main() {
-  const path = join(DATA, "movies.json");
+  const path = join(DB_DIR, "movies.json");
   const lib = JSON.parse(readFileSync(path, "utf8"));
   mkdirSync(CACHE, { recursive: true });
 

@@ -1,11 +1,10 @@
-// Snapshot the Jellyfin Movies library into data/movies.json and cache posters.
-// Usage: node scripts/sync.mjs [--no-images]
+// Snapshot the Jellyfin Movies library into data/<db>/movies.json (default data/jellyfin) and cache posters.
+// Usage: node scripts/sync.mjs [--no-images] [--db jellyfin]
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
 
-const ROOT = new URL("..", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
-const DATA = join(ROOT, "data");
-const POSTERS = join(DATA, "posters");
+import { ROOT, DB_DIR } from "./db.mjs";
+const POSTERS = join(DB_DIR, "posters");
 
 // --- config: env vars win, else celluloid.env (accepts "KEY=val" or "API: val") ---
 function loadConfig() {
@@ -122,8 +121,7 @@ async function main() {
   console.log();
 
   const movies = items.map(slim);
-  mkdirSync(DATA, { recursive: true });
-  writeFileSync(join(DATA, "movies.json"), JSON.stringify({
+  writeFileSync(join(DB_DIR, "movies.json"), JSON.stringify({
     syncedAt: new Date().toISOString(), server: cfg.url, library: cfg.library, user: cfg.user, count: movies.length, movies,
   }));
   console.log(`wrote data/movies.json (${movies.length} movies)`);

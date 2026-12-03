@@ -40,69 +40,28 @@
           <div class="card-body">
             <table class="roles">
               <thead>
-                <tr><th>Role</th><th class="num">People</th><th title="Credits in this role that put someone on the chart">Min</th></tr>
+                <tr><th title="People with 3 or more credits in a role get a line">Role</th><th class="num">People</th></tr>
               </thead>
               <tbody id="roleRows"></tbody>
             </table>
 
-            <label class="ctl key" title="Top-billed roles pull at full strength, falling off toward the billing cutoff">
-              <input id="billingWeight" type="checkbox" /> Weight actor tension by billing order
-            </label>
             <div class="ctl">
               <span class="ctl-label">Collaborators</span>
-              <select id="collab" title="In a person's isolation, how many films someone must share with them to appear">
-                <option value="0">auto (≤ 30 people)</option>
-                <option value="2">2+ shared films</option>
-                <option value="3">3+</option>
-                <option value="4">4+</option>
-                <option value="5">5+</option>
-                <option value="8">8+</option>
-              </select>
+              <input id="collab" type="range" min="2" max="12" step="1" title="In a person's view, how many films someone must share with them to appear (raised automatically when there'd be more than 30 people)" />
+              <span class="end" id="collabValue"></span>
             </div>
             <div class="ctl">
-              <span class="ctl-label">Missing</span>
-              <select id="external" title="Directors' films that aren't in your library (from TMDB), filtered by how many TMDB votes they have">
-                <option value="-1">hide</option>
-                <option value="500">best known (500+ votes)</option>
-                <option value="200">well known (200+ votes)</option>
-                <option value="50">most (50+ votes)</option>
-                <option value="0">all</option>
-              </select>
-              <span class="end">directors' films</span>
+              <span class="ctl-label">Spread</span>
+              <span class="end">tight</span>
+              <input id="spread" type="range" min="10" max="100" title="Tight: people's films pull close together. Loose: unrelated films push further apart." />
+              <span class="end">loose</span>
             </div>
             <div class="ctl">
-              <span class="ctl-label">Time scale</span>
-              <span class="end">order</span>
-              <input id="timeScale" type="range" min="0" max="40" title="Extra width per year of elapsed time (0 = films evenly spaced in release order)" />
-              <span class="end">dates</span>
-            </div>
-            <div class="ctl">
-              <span class="ctl-label">Tension</span>
-              <input id="tension" type="range" min="0" max="100" title="How strongly each person's films pull together" />
-            </div>
-            <div class="ctl">
-              <span class="ctl-label">Repulsion</span>
-              <input id="repulsion" type="range" min="0" max="120" title="How strongly films with no one in common, and lines and the films they pass, push apart" />
-            </div>
-            <div class="ctl">
-              <span class="ctl-label">Straightness</span>
-              <input id="straightness" type="range" min="0" max="100" title="How strongly lines resist bending" />
-            </div>
-            <div class="ctl">
-              <span class="ctl-label">Spacing</span>
-              <input id="minDist" type="range" min="4" max="40" title="Films at similar heights stay at least this far apart; crowded periods stretch wider" />
-              <button id="shake" type="button" title="Scramble vertical positions and let the layout re-settle">Shake</button>
+              <span class="key"><i class="dot seen"></i><span id="legend-watched">Watched</span></span>
+              <span class="key"><i class="dot"></i>Unwatched</span>
+              <span class="key"><i class="dot ext"></i><span id="legend-missing">Not in library</span></span>
               <button id="fit" type="button" title="Fit everything (F)">Fit</button>
             </div>
-            <div class="ctl">
-              <span class="key"><i class="dot seen"></i>Watched</span>
-              <span class="key"><i class="dot"></i>Unwatched</span>
-              <span class="key"><i class="dot ext"></i>Not in library</span>
-              <label class="key"><input id="dim" type="checkbox" /> Dim unwatched</label>
-              <label class="key"><input id="glow" type="checkbox" /> Glow</label>
-              <label class="key"><input id="studios" type="checkbox" /> Studios</label>
-            </div>
-            <p class="hint">Click a film or person to re-solve the graph around it · <kbd>Esc</kbd> goes back up · <kbd>Shift</kbd>+scroll to stretch vertically · Scroll to zoom · drag to pan · <button id="reset" type="button" class="linkish">reset</button></p>
           </div>
         </section>
       </aside>

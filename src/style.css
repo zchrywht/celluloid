@@ -17,6 +17,10 @@
   --composer: #d4952a; /* ochre */
   --editor: #7b4a8e; /* plum */
   --costume: #c76a86; /* dusty rose */
+  --production: #8a5a2b; /* umber */
+  --producer: #5f6f80; /* slate */
+  --casting: #a39a2c; /* mustard */
+  --vfx: #2f9fc9; /* sky */
 
   /* canvas palette (read by main.ts) */
   --c-bg: #f2f2f2;
@@ -37,6 +41,10 @@
   --c-composer: var(--composer);
   --c-editor: var(--editor);
   --c-costume: var(--costume);
+  --c-production: var(--production);
+  --c-producer: var(--producer);
+  --c-casting: var(--casting);
+  --c-vfx: var(--vfx);
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
@@ -55,6 +63,14 @@
     --composer: #b88426;
     --editor: #b07ad0;
     --costume: #c46a86;
+  --production: #b98a5a;
+  --producer: #8fa0b2;
+  --casting: #c2bb55;
+  --vfx: #4fb8de;
+    --production: #b98a5a;
+    --producer: #8fa0b2;
+    --casting: #c2bb55;
+    --vfx: #4fb8de;
     --c-bg: #1c1c1c;
     --c-surface: #2a2a2a;
     --c-cutout: #212121;
@@ -120,6 +136,10 @@ button { font: inherit; color: inherit; }
 .sw-composer { stroke: var(--composer); }
 .sw-editor { stroke: var(--editor); }
 .sw-costume { stroke: var(--costume); }
+.sw-production { stroke: var(--production); }
+.sw-producer { stroke: var(--producer); }
+.sw-casting { stroke: var(--casting); }
+.sw-vfx { stroke: var(--vfx); }
 .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; border: 1px solid var(--muted); margin-right: 6px; flex: none; }
 .dot.seen { background: var(--text); border-color: var(--text); }
 .dot.ext { border-radius: 1px; transform: rotate(45deg) scale(0.85); }
@@ -267,6 +287,8 @@ canvas:active { cursor: grabbing; }
 .ctl-label { color: var(--muted); min-width: 70px; }
 .ctl .end { color: var(--muted); font-size: 11px; }
 .ctl input[type="range"] { flex: 1; min-width: 80px; accent-color: var(--text); }
+.ctl input[type="range"]:disabled { opacity: 0.35; }
+.ctl #fit { margin-left: auto; }
 .ctl button { padding: 2px 10px; cursor: pointer; }
 .ctl button:hover { background: var(--surface-2); }
 .key { display: inline-flex; align-items: center; color: var(--muted); margin-right: 8px; }

@@ -33,7 +33,11 @@ export interface Movie {
 
 export interface Library {
   syncedAt: string;
+  /** Jellyfin server URL (for "Open in Jellyfin" links); empty for corpora that aren't a Jellyfin library */
   server: string;
+  /** the corpus's name, and how it words "watched" and "not in the corpus" (defaults: a personal library) */
+  name?: string;
+  words?: { watched?: string; missing?: string };
   count: number;
   movies: Movie[];
 }

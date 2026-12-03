@@ -1,7 +1,7 @@
 import type { SimulationNodeDatum } from "d3";
 import type { Movie } from "./types";
 
-export const ROLES = ["director", "writer", "actor", "cinematographer", "editor", "composer", "costume"] as const;
+export const ROLES = ["director", "writer", "actor", "cinematographer", "editor", "composer", "production", "costume", "producer", "casting", "vfx"] as const;
 export type Kind = (typeof ROLES)[number];
 /** Jellyfin/TMDB person type for each role. */
 export const ROLE_TYPE: Record<Kind, string> = {
@@ -11,7 +11,11 @@ export const ROLE_TYPE: Record<Kind, string> = {
   cinematographer: "Cinematographer",
   editor: "Editor",
   composer: "Composer",
+  production: "Production Designer",
   costume: "Costume Designer",
+  producer: "Producer",
+  casting: "Casting Director",
+  vfx: "Visual Effects Supervisor",
 };
 export const ROLE_LABEL: Record<Kind, string> = {
   director: "Director",
@@ -20,7 +24,11 @@ export const ROLE_LABEL: Record<Kind, string> = {
   cinematographer: "Cinematographer",
   editor: "Editor",
   composer: "Composer",
+  production: "Production designer",
   costume: "Costume designer",
+  producer: "Producer",
+  casting: "Casting",
+  vfx: "VFX supervisor",
 };
 
 /** Fixed tension per role (how strongly a person's consecutive films pull together). Actors scale by billing. */
@@ -30,11 +38,15 @@ export const ROLE_WEIGHT: Record<Kind, number> = {
   cinematographer: 0.6,
   editor: 0.6,
   composer: 0.5,
+  production: 0.4,
   costume: 0.4,
+  producer: 0.3,
+  casting: 0.3,
+  vfx: 0.3,
   actor: 1,
 };
 /** Which role a person's line is styled as when they have several: the most credits, ties in this order. */
-const ROLE_PRIORITY: Kind[] = ["director", "writer", "cinematographer", "editor", "composer", "costume", "actor"];
+const ROLE_PRIORITY: Kind[] = ["director", "writer", "cinematographer", "editor", "composer", "production", "costume", "vfx", "casting", "producer", "actor"];
 
 export interface FilmNode extends SimulationNodeDatum {
   m: Movie;
@@ -87,6 +99,9 @@ export interface GraphParams {
   roles: Record<Kind, RoleParams>;
   billing: number; // an acting credit counts only within the first N billed (0 = everyone)
   billingWeight: boolean; // weight actor tension by billing position
+  /** people included whatever their credits in the corpus (e.g. directors the corpus hasn't covered yet), as long
+   *  as they have at least 3 films in the graph counting films not in the corpus */
+  pinned?: Set<string>;
 }
 
 /**
@@ -118,6 +133,22 @@ export function buildGraph(movies: Movie[], p: GraphParams): Graph {
   const deep = new Map<string, Map<string, { m: Movie; pos: number }>>();
   const zero = () => Object.fromEntries(ROLES.map((k) => [k, 0])) as Record<Kind, number>;
 
+  // library credits per person per role, for every role (so a switched-off role can still show its head count)
+  const allCredits = new Map<string, Record<Kind, number>>();
+  for (const m of dated) {
+    if (m.external) continue;
+    for (const kind of ROLES) {
+      const seen = new Set<string>();
+      let credited = m.people.filter((x) => x.type === ROLE_TYPE[kind] && !seen.has(x.id) && seen.add(x.id));
+      if (kind === "actor" && p.billing > 0) credited = credited.slice(0, p.billing);
+      for (const x of credited) {
+        let r = allCredits.get(x.id);
+        if (!r) allCredits.set(x.id, (r = Object.fromEntries(ROLES.map((k) => [k, 0])) as Record<Kind, number>));
+        r[kind]++;
+      }
+    }
+  }
+
   for (const m of dated)
     for (const kind of ROLES) {
       if (!p.roles[kind].on) continue;
@@ -143,11 +174,11 @@ export function buildGraph(movies: Movie[], p: GraphParams): Graph {
     }
 
   const qualifying = zero();
+  for (const r of allCredits.values()) for (const k of ROLES) if (r[k] >= p.roles[k].min) qualifying[k]++;
   const included: Person[] = [];
   for (const c of people.values()) {
     const meets = ROLES.filter((k) => p.roles[k].on && c.credits[k] >= p.roles[k].min);
-    for (const k of meets) qualifying[k]++;
-    if (meets.length) included.push(c);
+    if (meets.length || (p.pinned?.has(c.id) && c.films.size >= 3)) included.push(c);
   }
 
   const byFilm = new Map<string, FilmNode>();
@@ -163,8 +194,10 @@ export function buildGraph(movies: Movie[], p: GraphParams): Graph {
   for (const c of included) {
     // main role for styling: a film they directed counts only as directing, whatever else they did on it
     const styleCount = Object.fromEntries(ROLES.map((k) => [k, 0])) as Record<Kind, number>;
+    // (counting films in the corpus; for people with none there, like an uncovered director's regulars, all films)
+    const anyInCorpus = [...c.films.values()].some((f) => !f.m.external);
     for (const f of c.films.values()) {
-      if (f.m.external) continue;
+      if (f.m.external && anyInCorpus) continue;
       if (f.roles.includes("director")) styleCount.director++;
       else for (const r of f.roles) styleCount[r]++;
     }

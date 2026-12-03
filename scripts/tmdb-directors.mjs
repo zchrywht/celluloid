@@ -1,14 +1,13 @@
 // Pull complete filmographies for the library's directors from TMDB, so the chart can show films you don't
 // have yet, then full credits for each of those films so they connect to everyone else's lines.
-// Writes data/external.json. Caches: data/tmdb-person/<personId>.json and data/tmdb/<movieId>.json (shared
+// Writes data/<db>/external.json. Caches: data/tmdb-person/<personId>.json and data/tmdb/<movieId>.json (shared
 // with tmdb.mjs).
 // Needs the TMDB key (see tmdb.mjs) and the per-film credits cache from `npm run sync:tmdb`.
-// Usage: node scripts/tmdb-directors.mjs [--min 3]
+// Usage: node scripts/tmdb-directors.mjs [--min 3] [--db jellyfin]
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
 
-const ROOT = new URL("..", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
-const DATA = join(ROOT, "data");
+import { ROOT, DATA, DB_DIR } from "./db.mjs";
 const CACHE = join(DATA, "tmdb-person");
 const MIN = +(process.argv[process.argv.indexOf("--min") + 1] || 3) || 3;
 
@@ -68,6 +67,11 @@ const JOBS = {
   "Original Music Composer": "Composer",
   Music: "Composer",
   "Costume Design": "Costume Designer",
+  "Production Design": "Production Designer",
+  Producer: "Producer",
+  Casting: "Casting Director",
+  "Casting Director": "Casting Director",
+  "Visual Effects Supervisor": "Visual Effects Supervisor",
 };
 
 async function credits(movieId) {
@@ -95,7 +99,7 @@ async function credits(movieId) {
 
 
 async function main() {
-  const lib = JSON.parse(readFileSync(join(DATA, "movies.json"), "utf8"));
+  const lib = JSON.parse(readFileSync(join(DB_DIR, "movies.json"), "utf8"));
   mkdirSync(CACHE, { recursive: true });
 
   // directors with enough films in the library
@@ -118,6 +122,18 @@ async function main() {
       }
   }
 
+  // plus any directors the corpus asks for by name, whether or not it has their films (data/<db>/pinned-directors.json,
+  // e.g. written by blankcheck.mjs): the app shows them however few of their films the corpus has
+  const pinnedPath = join(DB_DIR, "pinned-directors.json");
+  const pinnedKeys = new Set();
+  if (existsSync(pinnedPath))
+    for (const { name, tmdbId: t } of JSON.parse(readFileSync(pinnedPath, "utf8"))) {
+      const already = [...tmdbId].find(([, v]) => v === t)?.[0];
+      const k = already ?? `tmdb-${t}`;
+      if (!already) tmdbId.set(k, t), names.set(k, name);
+      pinnedKeys.add(k);
+    }
+
   const directors = {};
   const ids = [...tmdbId];
   let i = 0, done = 0;
@@ -125,7 +141,7 @@ async function main() {
     Array.from({ length: 8 }, async () => {
       while (i < ids.length) {
         const [jfId, tId] = ids[i++];
-        directors[jfId] = { tmdbId: tId, name: names.get(jfId), films: await directed(tId) };
+        directors[jfId] = { tmdbId: tId, name: names.get(jfId), films: await directed(tId), ...(pinnedKeys.has(jfId) ? { pinned: true } : {}) };
         if (++done % 25 === 0 || done === ids.length) process.stdout.write(`\rdirectors ${done}/${ids.length}`);
       }
     }),
@@ -143,7 +159,7 @@ async function main() {
   const idByName = new Map();
   for (const m of lib.movies) for (const p of m.people) if (!idByName.has(p.name)) idByName.set(p.name, p.id);
   const pid = (c) => idByName.get(c.name) ?? `tmdb-${c.id}`;
-  const known = new Set(lib.movies.flatMap((m) => m.people.map((p) => p.id)));
+  const known = new Set([...lib.movies.flatMap((m) => m.people.map((p) => p.id)), ...pinnedKeys]);
 
   const films = {};
   const todo = [...missing.values()];
@@ -168,13 +184,44 @@ async function main() {
           }
           for (const x of [...c.cast].sort((a, b) => a.order - b.order)) add(x, "Actor");
         }
-        // only people who also appear in the library can have a line, so drop the rest (keeps the file small)
-        films[f.tmdb] = { ...f, people: people.filter((x) => known.has(x.id)) };
+        films[f.tmdb] = { ...f, people };
         if (++fetched % 100 === 0 || fetched === todo.length) process.stdout.write(`\rcredits ${fetched}/${todo.length}`);
       }
     }),
   );
-  writeFileSync(join(DATA, "external.json"), JSON.stringify({ syncedAt: new Date().toISOString(), directors, films }));
+  console.log();
+
+  // A pinned director's regular collaborators (3+ of their films, in any role; actors within the top 12 billed)
+  // get lines too, though they may have no films in the corpus: otherwise an uncovered director's line would
+  // meet almost no one.
+  const BILLING = 12;
+  const byTmdb = new Map(lib.movies.filter((m) => m.tmdb).map((m) => [m.tmdb, m]));
+  const extraPeople = new Set();
+  for (const key of pinnedKeys) {
+    const d = directors[key];
+    if (!d) continue;
+    const count = new Map();
+    for (const f of d.films) {
+      const people = films[f.tmdb]?.people ?? byTmdb.get(f.tmdb)?.people ?? [];
+      let billed = 0;
+      const on = new Set();
+      for (const x of people) {
+        if (x.type === "Actor" && ++billed > BILLING) continue;
+        if (x.id !== key) on.add(x.id);
+      }
+      for (const id of on) count.set(id, (count.get(id) ?? 0) + 1);
+    }
+    for (const [id, k] of count) if (k >= 3 && !known.has(id)) extraPeople.add(id);
+  }
+  for (const id of extraPeople) known.add(id);
+  // only people who can have a line are kept (keeps the file small)
+  for (const f of Object.values(films)) f.people = f.people.filter((x) => known.has(x.id));
+
+  writeFileSync(
+    join(DB_DIR, "external.json"),
+    JSON.stringify({ syncedAt: new Date().toISOString(), directors, films, pinnedPeople: [...extraPeople] }),
+  );
+  console.log(`${extraPeople.size} regular collaborators of pinned directors added`);
   console.log(`\n${ids.length} directors matched on TMDB; ${todo.length} of their films aren't in the library (credits fetched)`);
 }
 

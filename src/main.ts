@@ -39,12 +39,16 @@ const STORE_KEY = "celluloid.network.v2";
 /** Draw order per role (later = on top). Lines are told apart by color alone; dashes slid around as lines moved. */
 const STYLE: Record<Kind, { order: number }> = {
   actor: { order: 0 },
-  costume: { order: 1 },
-  composer: { order: 2 },
-  editor: { order: 3 },
-  cinematographer: { order: 4 },
-  writer: { order: 5 },
-  director: { order: 6 },
+  producer: { order: 1 },
+  casting: { order: 2 },
+  vfx: { order: 3 },
+  costume: { order: 4 },
+  production: { order: 5 },
+  composer: { order: 6 },
+  editor: { order: 7 },
+  cinematographer: { order: 8 },
+  writer: { order: 9 },
+  director: { order: 10 },
 };
 const DRAW_ORDER = [...ROLES].sort((a, b) => STYLE[a].order - STYLE[b].order);
 
@@ -55,22 +59,37 @@ const defaultRoles = (): Record<Kind, RoleParams> => ({
   cinematographer: { on: true, min: 3 },
   editor: { on: true, min: 3 },
   composer: { on: true, min: 3 },
+  production: { on: true, min: 3 },
   costume: { on: true, min: 3 },
+  // off unless switched on: producers are numerous, casting and VFX are niche
+  producer: { on: false, min: 3 },
+  casting: { on: false, min: 3 },
+  vfx: { on: false, min: 3 },
 });
+/** How the corpus words "watched" and "not in the corpus" (movies.json may override; see Library.words). */
+const words = () => ({ watched: lib?.words?.watched ?? "Watched", missing: lib?.words?.missing ?? "Not in your library" });
+
+/** Which corpus to show: data/<db>/ (?db=blankcheck); see scripts/db.mjs. */
+const DB = (() => {
+  const d = new URLSearchParams(location.search).get("db") || "jellyfin";
+  return /^[a-z0-9_-]+$/i.test(d) ? d : "jellyfin";
+})();
+
 const settings = {
   roles: defaultRoles(),
-  billing: 5,
-  billingWeight: true,
-  timeScale: 4, // extra world units per year of elapsed time
-  minDist: 12, // films at similar heights stay this far apart (world units)
-  tension: 40, // how strongly each person's consecutive films pull together (role weights are fixed in graph.ts)
-  repulsion: 12, // how strongly unrelated films (and lines) push each other apart
-  straightness: 40, // how strongly each film is pulled onto the straight path between its line neighbors
+  billing: 12, // fixed: acting credits count within the top 12 billed
+  billingWeight: true, // fixed: top billing pulls hardest
+  timeScale: 12, // fixed: extra world units per year of elapsed time (0 = purely release order)
+  minDist: 12, // fixed: films at similar heights stay this far apart (world units)
+  /** the one physics control: tight (people's films pull together) to loose (unrelated films push apart) */
+  spread: 40,
+  tension: 40, // derived from spread (see applySpread): how strongly each person's consecutive films pull together
+  repulsion: 12, // derived from spread: how strongly unrelated films push each other apart
+  straightness: 40, // fixed: how strongly each film is pulled onto the straight path between its line neighbors
   landing: 150, // people on the landing view
   glow: true, // cel-style glow on lines and drop shadows on films
   studios: true, // production-company blobs behind the graph
-  collab: 0, // person isolation: films someone must share with them to appear (0 = auto)
-  external: 200, // directors' films not in the library: minimum TMDB votes to show (-1 = hide)
+  external: 500, // fixed: directors' films not in the corpus show if they have at least this many TMDB votes
   dim: false,
 };
 
@@ -1336,7 +1355,17 @@ function assignStudios(movies: Movie[], dist: DistFile | null) {
 /** Scale of the company shapes' reference space: the graph's width mapped to a fixed 1200px, so a shape's size
  *  relative to the graph never depends on when or how the view was last fitted. */
 const refK = () => 1200 / Math.max(1, worldW);
-type StudioShape = { studio: string; path: Path2D; size: number; outline: [number, number][][]; labels: { x: number; y: number; angle: number; edge: number; len: number }[] };
+type StudioShape = { studio: string; path: Path2D; size: number; outline: [number, number][][]; labels: { x: number; y: number; angle: number; edge: number; len: number; piece: number; ring: number }[] };
+
+/** Is (x, y) inside the polygon `ring` (even-odd)? */
+function insideRing(ring: [number, number][], x: number, y: number) {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, yi] = ring[i], [xj, yj] = ring[j];
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
 let studioCache: { key: string; graph: Graph; shapes: StudioShape[] } | null = null;
 
 function studioShapes(): StudioShape[] {
@@ -1426,12 +1455,14 @@ function studioShapes(): StudioShape[] {
     const outline = around.coordinates.map((poly) => poly[0].map(toRef));
     const path = new Path2D();
     const labels: StudioShape["labels"] = [];
+    const pieces: [number, number][][] = []; // each separate piece's outer ring
     for (const poly of shape.coordinates) {
       const rings = poly.map((ring) => ring.map(([gx, gy]) => [x0 + (gx - 1.5) * CELL, y0 + (gy - 1.5) * CELL] as [number, number])); // d3 puts sample i at i + 0.5
       for (const ring of rings) {
         ring.forEach(([X, Y], k) => (k ? path.lineTo(X, Y) : path.moveTo(X, Y)));
         path.closePath();
       }
+      pieces.push(rings[0]);
     }
     // label spots: from each run's midpoint, walk "up" (perpendicular to the line) to the shape's edge
     const fieldAt = (x: number, y: number) => {
@@ -1442,7 +1473,10 @@ function studioShapes(): StudioShape[] {
       const nx = Math.sin(r.angle), ny = -Math.cos(r.angle); // unit normal pointing up-ish
       let d = 0;
       while (d < 4 * R && fieldAt(r.x + nx * d, r.y + ny * d) >= LEVEL) d += 1;
-      labels.push({ ...r, edge: d });
+      // which piece of the shape this run lies in, and which outline ring goes round it
+      const piece = pieces.findIndex((pc) => insideRing(pc, r.x, r.y));
+      const ring = outline.findIndex((o) => insideRing(o, r.x, r.y));
+      labels.push({ ...r, edge: d, piece, ring });
     }
     labels.sort((p, q) => q.len - p.len);
     shapes.push({ studio, path, labels, outline, size: g.films.size });
@@ -1502,20 +1536,44 @@ function drawStudios() {
     const text = studioLabel(sh.studio).toUpperCase();
     const widths = [...text].map((ch) => ctx.measureText(ch).width + SPACE);
     const w = widths.reduce((a, b) => a + b, 0) - SPACE;
+    const done = new Set<number>(); // pieces of this shape already labeled
     for (const lb of sh.labels) {
-      if (lb.len < w * 0.5 && lb !== sh.labels[0]) continue; // short steps only for the company's main run
-      // where the run's line leaves the shape (upward), then the nearest point on the outline
+      // one label per piece: its longest run that has room (labels are sorted longest first)
+      if (lb.piece >= 0 && done.has(lb.piece)) continue;
       const nx = Math.sin(lb.angle), ny = -Math.cos(lb.angle);
+      // where the run's line leaves the shape (upward)
       const px = lb.x + nx * lb.edge, py = lb.y + ny * lb.edge;
       if (px < vx0 - w || px > vx1 + w || py < vy0 - 30 || py > vy1 + 30) continue;
-      if (placed.some((p) => Math.hypot(p.x - px, p.y - py) < (p.studio === sh.studio ? 180 : 25))) continue;
-      let ring: [number, number][] | null = null, at = 0, bestD = Infinity;
-      for (const r of sh.outline)
-        r.forEach(([x, y], i) => {
-          const d = (x - px) ** 2 + (y - py) ** 2;
-          if (d < bestD) (bestD = d), (ring = r), (at = i);
-        });
-      if (!ring) continue;
+      if (placed.some((p) => Math.hypot(p.x - px, p.y - py) < 25)) continue;
+      // straight along the run's line, just outside the shape: for pieces too small to set the name around
+      const straight = () => {
+        const off = lb.edge + 6 + FONT / 2;
+        ctx.save();
+        ctx.translate(lb.x + nx * off, lb.y + ny * off);
+        ctx.rotate(lb.angle);
+        let d = -w / 2;
+        for (let k = 0; k < text.length; k++) {
+          ctx.fillText(text[k], d + (widths[k] - SPACE) / 2, 0);
+          d += widths[k];
+        }
+        ctx.restore();
+      };
+      const mark = () => {
+        placed.push({ x: px, y: py, studio: sh.studio });
+        if (lb.piece >= 0) done.add(lb.piece);
+      };
+      const ring = lb.ring >= 0 ? sh.outline[lb.ring] : null;
+      if (!ring || ring.length < 5) {
+        straight();
+        mark();
+        continue;
+      }
+      // the nearest point on the outline
+      let at = 0, bestD = Infinity;
+      ring.forEach(([x, y], i) => {
+        const d = (x - px) ** 2 + (y - py) ** 2;
+        if (d < bestD) (bestD = d), (at = i);
+      });
       const pts = ring as [number, number][];
       const n = pts.length - 1; // d3 rings repeat the first point at the end
       if (n < 3) continue;
@@ -1523,7 +1581,12 @@ function drawStudios() {
       const cum = [0];
       for (let i = 1; i <= n; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
       const L = cum[n];
-      if (w > L * 0.7) continue; // would wrap most of the way round
+      if (w > L * 0.6) {
+        // would wrap most of the way round: set it straight instead
+        straight();
+        mark();
+        continue;
+      }
       const pointAt = (d: number) => {
         d = ((d % L) + L) % L;
         const i = Math.min(Math.max(d3.bisectRight(cum, d) - 1, 0), n - 1);
@@ -1533,7 +1596,7 @@ function drawStudios() {
       // read left to right: walk the ring whichever way heads right at the label's middle
       const c0 = cum[at];
       const dir = pointAt(c0 + 4)[0] - pointAt(c0 - 4)[0] >= 0 ? 1 : -1;
-      placed.push({ x: px, y: py, studio: sh.studio });
+      mark();
       let d = c0 - (dir * w) / 2;
       for (let k = 0; k < text.length; k++) {
         const mid = d + (dir * (widths[k] - SPACE)) / 2;
@@ -1710,7 +1773,7 @@ function showTip(t: Target | null, cx: number, cy: number) {
       return names.length ? `<div class="tip-role">${swatch(kind)}${esc(names.join(", "))}</div>` : "";
     }).join("");
     tip.innerHTML = `<strong>${esc(m.title)}</strong>
-      <div>${fmtDate(t.n.t)}${m.runtimeMin ? ` · ${m.runtimeMin} min` : ""}${m.user.played ? ` · <b>Watched</b>` : ""}${m.external ? ` · <b>Not in library</b>` : ""}</div>${rows}`;
+      <div>${fmtDate(t.n.t)}${m.runtimeMin ? ` · ${m.runtimeMin} min` : ""}${m.user.played ? ` · <b>${words().watched}</b>` : ""}${m.external ? ` · <b>${words().missing}</b>` : ""}</div>${rows}`;
   } else {
     const l = t.line;
     const seen = l.films.filter((n) => n.m.user.played).length;
@@ -1771,7 +1834,7 @@ function filmHtml(n: FilmNode) {
     <h2>${esc(m.title)}</h2>
     ${m.originalTitle ? `<p class="orig">${esc(m.originalTitle)}</p>` : ""}
     <p class="meta">${[fmtDate(n.t), m.runtimeMin && `${m.runtimeMin} min`, m.rating].filter(Boolean).join(" · ")}</p>
-    <p class="status">${m.external ? `<span class="pill ext">Not in your library</span>` : m.user.played ? `<span class="pill on">Watched${m.user.playCount > 1 ? ` ×${m.user.playCount}` : ""}</span>` : `<span class="pill">Unwatched</span>`}${m.user.favorite ? ` <span class="pill fav">★ Favorite</span>` : ""}</p>
+    <p class="status">${m.external ? `<span class="pill ext">${words().missing}</span>` : m.user.played ? `<span class="pill on">${words().watched}${m.user.playCount > 1 ? ` ×${m.user.playCount}` : ""}</span>` : `<span class="pill">Unwatched</span>`}${m.user.favorite ? ` <span class="pill fav">★ Favorite</span>` : ""}</p>
     ${m.tagline ? `<p class="tagline">${esc(m.tagline)}</p>` : ""}
     ${m.overview ? `<p class="overview">${esc(m.overview)}</p>` : ""}
     <dl>
@@ -1780,7 +1843,11 @@ function filmHtml(n: FilmNode) {
       ${row("cinematographer", "Camera", credits("cinematographer", 3))}
       ${row("editor", "Editing", credits("editor", 3))}
       ${row("composer", "Music", credits("composer", 3))}
+      ${row("production", "Design", credits("production", 3))}
       ${row("costume", "Costumes", credits("costume", 3))}
+      ${row("producer", "Producers", credits("producer", 6))}
+      ${row("casting", "Casting", credits("casting", 3))}
+      ${row("vfx", "VFX", credits("vfx", 3))}
       ${row("actor", "Cast", credits("actor", 12))}
       ${row(null, "Genres", m.genres.map(esc).join(", "))}
       ${row(null, "Country", m.countries.map(esc).join(", "))}
@@ -1788,7 +1855,7 @@ function filmHtml(n: FilmNode) {
       ${row(null, "Audience", m.community != null ? `${m.community.toFixed(1)} / 10` : "")}
     </dl>
     <p class="hint">Click an underlined name to re-solve the graph around them.</p>
-    <p class="links">${m.external ? `<a href="https://www.themoviedb.org/movie/${m.tmdb}" target="_blank" rel="noopener">TMDB ↗</a>` : `<a href="${lib.server}/web/#/details?id=${m.id}" target="_blank" rel="noopener">Open in Jellyfin ↗</a>`}${m.imdb ? `<a href="https://www.imdb.com/title/${m.imdb}/" target="_blank" rel="noopener">IMDb ↗</a>` : ""}</p>`;
+    <p class="links">${m.external ? `<a href="https://www.themoviedb.org/movie/${m.tmdb}" target="_blank" rel="noopener">TMDB ↗</a>` : lib.server ? `<a href="${lib.server}/web/#/details?id=${m.id}" target="_blank" rel="noopener">Open in Jellyfin ↗</a>` : m.tmdb ? `<a href="https://www.themoviedb.org/movie/${m.tmdb}" target="_blank" rel="noopener">TMDB ↗</a>` : ""}${m.imdb ? `<a href="https://www.imdb.com/title/${m.imdb}/" target="_blank" rel="noopener">IMDb ↗</a>` : ""}</p>`;
 }
 
 function lineHtml(l: Line) {
@@ -1803,7 +1870,7 @@ function lineHtml(l: Line) {
       ${l.films
         .map(
           (n) => `<li><a href="#" data-film="${n.m.id}" class="${n.m.user.played ? "played" : ""}${n.m.external ? " ext" : ""}">
-            <span class="y">${n.year}</span><span class="t">${esc(n.m.title)}${multi || n.m.external ? `<small>${[multi && rolesOn(l, n), n.m.external && "not in your library"].filter(Boolean).join(" · ")}</small>` : ""}</span>
+            <span class="y">${n.year}</span><span class="t">${esc(n.m.title)}${multi || n.m.external ? `<small>${[multi && rolesOn(l, n), n.m.external && words().missing.toLowerCase()].filter(Boolean).join(" · ")}</small>` : ""}</span>
             ${n.m.user.played ? `<span class="seen" title="Watched">✓</span>` : ""}</a></li>`,
         )
         .join("")}
@@ -2004,7 +2071,7 @@ const isoName = (c: IsoCenter) => (c.type === "film" ? fullGraph.byFilm.get(c.id
 /** Display the graph for the end of the trail (or the full graph) and simulate it. */
 function showLevel(push: boolean) {
   const c = isoCenter();
-  const sub = c ? isolateGraph(fullGraph, c, { minShared: settings.collab || undefined }) : null;
+  const sub = c ? isolateGraph(fullGraph, c, { minShared: collabOf(c) }) : null;
   if (graph === landing && sub) fullView = { t: transform, aspect };
   graph = sub ?? landing;
   resetFitMargins(); // a new view's labels get measured afresh
@@ -2032,6 +2099,7 @@ function showLevel(push: boolean) {
   renderTrail();
   writeHash(push);
   updateStatus();
+  syncCollab();
   showDetails(isoCenter());
 }
 
@@ -2207,8 +2275,11 @@ function restore() {
     const s = JSON.parse(localStorage.getItem(STORE_KEY) || "{}");
     const roles = defaultRoles();
     for (const k of ROLES) Object.assign(roles[k], s.roles?.[k]);
-    Object.assign(settings, s, { roles });
+    Object.assign(settings, typeof s.spread === "number" ? { spread: s.spread } : {}, { roles });
   } catch {}
+  // everyone with 3+ credits in a role; actors within the top 5 billed
+  for (const k of ROLES) settings.roles[k].min = 3;
+  applySpread();
   // debug: ?set=repulsion:100,minDist:20 overrides numeric settings for this page load
   for (const pair of (new URLSearchParams(location.search).get("set") ?? "").split(",")) {
     const [k, v] = pair.split(":");
@@ -2217,28 +2288,46 @@ function restore() {
   }
 }
 
+/** Tension and repulsion from the one Spread control (40 = the old defaults: tension 40, repulsion 12). */
+function applySpread() {
+  settings.tension = 60 - settings.spread / 2;
+  settings.repulsion = settings.spread * 0.3;
+}
+
+/** Collaborator threshold chosen by hand for a person's view, by view (otherwise automatic: see isolateGraph). */
+const collabFor = new Map<string, number>();
+const collabOf = (c: IsoCenter | null) => (c ? collabFor.get(isoKey(c)) : undefined);
+/** The Collaborators slider shows the current person view's threshold (automatic or chosen); off elsewhere. */
+function syncCollab() {
+  const el = $<HTMLInputElement>("collab");
+  const min = (graph as Graph & { minShared?: number })?.minShared;
+  el.disabled = min === undefined;
+  if (min !== undefined) el.value = String(min);
+  $("collabValue").textContent = min === undefined ? "in a person's view" : `${min}+ shared films${collabOf(isoCenter()) === undefined ? " (auto)" : ""}`;
+}
+
 function rebuild() {
   const prevY = new Map(graph?.nodes.map((n) => [n.m.id, n.y]));
   const selKey = selected && (selected.type === "film" ? selected.n.m.id : selected.line.key);
-  fullGraph = buildGraph(allMovies(), { roles: settings.roles, billing: settings.billing, billingWeight: settings.billingWeight });
+  fullGraph = buildGraph(allMovies(), { roles: settings.roles, billing: settings.billing, billingWeight: settings.billingWeight, pinned: pinnedPeople });
   landing = landingGraph(fullGraph, settings.landing);
   trail = trail.filter(isoExists);
   const c = isoCenter();
-  graph = (c && isolateGraph(fullGraph, c, { minShared: settings.collab || undefined })) || landing;
+  graph = (c && isolateGraph(fullGraph, c, { minShared: collabOf(c) })) || landing;
   cancelHover();
   const again = selKey && (graph.byFilm.get(selKey) ?? graph.byPerson.get(selKey));
   select(again ? ("m" in again ? { type: "film", n: again } : { type: "line", line: again }) : null);
   startSimulation(prevY);
   updateRoleCounts();
   renderTrail();
+  syncCollab();
 }
 
 function updateStatus() {
   if (!graph) return;
   const settling =
     sim && sim.alpha() > sim.alphaMin() ? ` · <span class="settling">settling ${Math.round((1 - sim.alpha()) * 100)}%</span>` : "";
-  const minShared = (graph as Graph & { minShared?: number }).minShared;
-  const scope = graph === landing ? ` · the ${graph.lines.length} most prolific people; search or click to dive in` : ` · ${graph.lines.length.toLocaleString()} people${minShared ? ` · collaborators with ${minShared}+ shared films` : ""}`;
+  const scope = graph === landing ? ` · the ${graph.lines.length} most prolific people; search or click to dive in` : ` · ${graph.lines.length.toLocaleString()} people`;
   $("stats").innerHTML = `${graph.nodes.length.toLocaleString()} films${scope}${settling}`;
 }
 
@@ -2256,15 +2345,8 @@ function buildRoleRows() {
   const tbody = $("roleRows");
   tbody.innerHTML = ROLES.map(
     (k) => `<tr class="${settings.roles[k].on ? "" : "off"}" data-role="${k}">
-      <td><label class="role"><input type="checkbox" data-f="on" ${settings.roles[k].on ? "checked" : ""}>${swatch(k)}${ROLE_LABEL[k]}</label>${
-        k === "actor"
-          ? `<select data-f="billing" title="Only count acting credits within the top N billed">${[3, 5, 8, 12, 0]
-              .map((b) => `<option value="${b}" ${b === settings.billing ? "selected" : ""}>${b ? `top ${b}` : "any billing"}</option>`)
-              .join("")}</select>`
-          : ""
-      }</td>
+      <td><label class="role"><input type="checkbox" data-f="on" ${settings.roles[k].on ? "checked" : ""}>${swatch(k)}${ROLE_LABEL[k]}</label></td>
       <td class="num" data-count="${k}"></td>
-      <td><input type="number" data-f="min" min="1" max="30" value="${settings.roles[k].min}" title="Minimum credits in the library"></td>
     </tr>`,
   ).join("");
 
@@ -2283,16 +2365,6 @@ function buildRoleRows() {
         tr.classList.toggle("off", !settings.roles[k].on);
         later(rebuild);
         break;
-      case "min":
-        if (+el.value >= 1) {
-          settings.roles[k].min = +el.value;
-          later(rebuild);
-        }
-        break;
-      case "billing":
-        settings.billing = +el.value;
-        later(rebuild);
-        break;
     }
     save();
   });
@@ -2301,106 +2373,28 @@ function buildRoleRows() {
 function bindControls() {
   buildRoleRows();
 
-  // horizontal layout controls: relayout x now, keeping the same relative spot centered
-  const relayout = () => {
-    const rel = (W / 2 - transform.x) / transform.k / worldW;
-    applyLayoutX();
-    rebuildQuadtree();
-    setView(new d3.ZoomTransform(transform.k, W / 2 - rel * worldW * transform.k, transform.y));
-    reheat(0.15);
-    save();
-  };
-  // physics controls (temporary, while settling on fixed values)
-  const tensionEl = $<HTMLInputElement>("tension");
-  tensionEl.value = String(settings.tension);
-  tensionEl.addEventListener("input", () => {
-    settings.tension = +tensionEl.value;
+  const spreadEl = $<HTMLInputElement>("spread");
+  spreadEl.value = String(settings.spread);
+  spreadEl.addEventListener("input", () => {
+    settings.spread = +spreadEl.value;
+    applySpread();
     reheat(0.3);
     save();
   });
-  const repelEl = $<HTMLInputElement>("repulsion");
-  repelEl.value = String(settings.repulsion);
-  repelEl.addEventListener("input", () => {
-    settings.repulsion = +repelEl.value;
-    reheat(0.3);
-    save();
-  });
-  const straightEl = $<HTMLInputElement>("straightness");
-  straightEl.value = String(settings.straightness);
-  straightEl.addEventListener("input", () => {
-    settings.straightness = +straightEl.value;
-    reheat(0.3);
-    save();
-  });
-  for (const [id, key] of [["timeScale", "timeScale"], ["minDist", "minDist"]] as const) {
-    const el = $<HTMLInputElement>(id);
-    el.value = String(settings[key]);
-    el.addEventListener("input", () => {
-      settings[key] = +el.value;
-      relayout();
-    });
-  }
 
-  const bw = $<HTMLInputElement>("billingWeight");
-  bw.checked = settings.billingWeight;
-  bw.addEventListener("change", () => {
-    settings.billingWeight = bw.checked;
-    save();
-    rebuild();
+  // collaborators: dragging sets this view's threshold by hand
+  const collabEl = $<HTMLInputElement>("collab");
+  let collabT: number | undefined;
+  collabEl.addEventListener("input", () => {
+    const c = isoCenter();
+    if (c?.type !== "line") return;
+    collabFor.set(isoKey(c), +collabEl.value);
+    $("collabValue").textContent = `${collabEl.value}+ shared films`;
+    clearTimeout(collabT);
+    collabT = window.setTimeout(() => showLevel(false), 200);
   });
 
-  const collabEl = $<HTMLSelectElement>("collab");
-  collabEl.value = String(settings.collab);
-  collabEl.addEventListener("change", () => {
-    settings.collab = +collabEl.value;
-    save();
-    if (isoCenter()?.type === "line") showLevel(false);
-  });
-
-  const extEl = $<HTMLSelectElement>("external");
-  extEl.value = String(settings.external);
-  extEl.addEventListener("change", () => {
-    settings.external = +extEl.value;
-    save();
-    rebuild();
-  });
-
-  const glowEl = $<HTMLInputElement>("glow");
-  glowEl.checked = settings.glow;
-  glowEl.addEventListener("change", () => {
-    settings.glow = glowEl.checked;
-    save();
-    requestDraw();
-  });
-
-  const studiosEl = $<HTMLInputElement>("studios");
-  studiosEl.checked = settings.studios;
-  studiosEl.addEventListener("change", () => {
-    settings.studios = studiosEl.checked;
-    save();
-    requestDraw();
-  });
-
-  const dim = $<HTMLInputElement>("dim");
-  dim.checked = settings.dim;
-  dim.addEventListener("change", () => {
-    settings.dim = dim.checked;
-    save();
-    requestDraw();
-  });
-
-  $("shake").addEventListener("click", () => {
-    for (const n of graph.nodes) n.y += (Math.random() - 0.5) * 300;
-    userMoved = false;
-    reheat(0.8);
-  });
   $("fit").addEventListener("click", () => fitAll(500));
-  $("reset").addEventListener("click", () => {
-    try {
-      localStorage.removeItem(STORE_KEY);
-    } catch {}
-    location.reload();
-  });
   $("toggleCard").addEventListener("click", () => $("card").classList.toggle("collapsed"));
 }
 
@@ -2422,17 +2416,24 @@ function restoreSelection() {
 // Directors' complete filmographies from TMDB (scripts/tmdb-directors.mjs -> data/external.json).
 type ExternalFilm = { tmdb: string; title: string; originalTitle: string; date: string | null; overview: string | null; votes: number; rating: number };
 type ExternalFile = {
-  directors: Record<string, { name: string; films: ExternalFilm[] }>;
+  directors: Record<string, { name: string; films: ExternalFilm[]; pinned?: boolean }>;
   /** full credits per missing film (people use Jellyfin ids where the name matched, else "tmdb-<id>") */
   films?: Record<string, ExternalFilm & { people: { id: string; name: string; type: string }[] }>;
+  /** pinned directors' regular collaborators, shown like the directors themselves */
+  pinnedPeople?: string[];
 };
 let externals: Movie[] = [];
+/** people shown even though the corpus has few or none of their films: pinned directors (external.json marks them
+ *  `pinned`) and their regular collaborators (`pinnedPeople`) */
+const pinnedPeople = new Set<string>();
 
 function loadExternals(ext: ExternalFile) {
   const have = new Set(lib.movies.map((m) => m.tmdb).filter(Boolean));
   const today = new Date().toISOString().slice(0, 10);
   const byId = new Map<string, Movie>();
-  for (const [personId, d] of Object.entries(ext.directors))
+  for (const id of ext.pinnedPeople ?? []) pinnedPeople.add(id);
+  for (const [personId, d] of Object.entries(ext.directors)) {
+    if (d.pinned) pinnedPeople.add(personId);
     for (const f of d.films) {
       if (have.has(f.tmdb) || !f.date || f.date > today) continue;
       let m = byId.get(f.tmdb);
@@ -2468,6 +2469,7 @@ function loadExternals(ext: ExternalFile) {
       if (full) m.people = full.people; // full credits: connects to everyone's lines
       else if (!m.people.some((p) => p.id === personId)) m.people.push({ id: personId, name: d.name, type: "Director" });
     }
+  }
   externals = [...byId.values()];
 }
 
@@ -2483,17 +2485,20 @@ async function init() {
   readColors();
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", readColors);
   try {
-    const res = await fetch("/movies.json");
+    const res = await fetch(`/${DB}/movies.json`);
     if (!res.ok) throw new Error(`${res.status}`);
     lib = await res.json();
-    const ext = await fetch("/external.json").catch(() => null);
+    const ext = await fetch(`/${DB}/external.json`).catch(() => null);
     if (ext?.ok) loadExternals(await ext.json());
-    const dist = await fetch("/distributors.json").catch(() => null);
+    const dist = await fetch(`/${DB}/distributors.json`).catch(() => null);
     assignStudios([...lib.movies, ...externals], dist?.ok ? await dist.json() : null);
   } catch {
-    $("stats").textContent = "Couldn’t load data/movies.json — run npm run sync first.";
+    $("stats").textContent = `Couldn’t load data/${DB}/movies.json — run npm run sync first.`;
     return;
   }
+  $("legend-missing").textContent = words().missing;
+  $("legend-watched").textContent = words().watched;
+  if (lib.name) document.title = `Celluloid · ${lib.name}`;
   bindControls();
   resize();
   rebuild();
