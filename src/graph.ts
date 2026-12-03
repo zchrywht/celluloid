@@ -1,7 +1,8 @@
 import type { SimulationNodeDatum } from "d3";
 import type { Movie } from "./types";
 
-export const ROLES = ["director", "writer", "actor", "cinematographer", "editor", "composer", "production", "costume", "producer", "casting", "vfx"] as const;
+/** Roles in four families (each drawn in shades of one hue): authorship, cast, picture, craft. */
+export const ROLES = ["director", "writer", "producer", "actor", "cinematographer", "editor", "vfx", "composer", "production", "costume", "casting"] as const;
 export type Kind = (typeof ROLES)[number];
 /** Jellyfin/TMDB person type for each role. */
 export const ROLE_TYPE: Record<Kind, string> = {
@@ -377,7 +378,7 @@ export function isolateGraph(full: Graph, center: IsoCenter, opts: { minShared?:
   // at most maxPeople people
   let min = opts.minShared ?? 2;
   if (!opts.minShared) {
-    const max = opts.maxPeople ?? 30;
+    const max = opts.maxPeople ?? 20;
     while ([...shared.values()].filter((k) => k >= min).length > max && min < 20) min++;
   }
   const g = subgraph(full, [person, ...[...shared].filter(([, k]) => k >= min).map(([l]) => l)], (l) => (l === person ? films : l.films));

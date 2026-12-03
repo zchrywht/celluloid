@@ -7,61 +7,51 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,650&family=Inter:wght@400;500;600&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:opsz,wght@6..96,500;6..96,700&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+Condensed:wght@400;500;600&family=Inter:wght@400;500;600&display=swap"
       rel="stylesheet"
     />
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
-    <header class="bar">
-      <h1>Celluloid</h1>
-      <div class="search">
-        <input id="q" type="search" placeholder="Search people or films  /" autocomplete="off" spellcheck="false" />
-        <ul id="results" class="results" hidden></ul>
+    <main class="stage">
+      <canvas id="canvas"></canvas>
+    </main>
+    <!-- floating panels over the full-window canvas -->
+    <div class="hud">
+      <div class="top">
+        <section class="box search-box">
+          <h1>Celluloid</h1>
+          <div class="search">
+            <input id="q" type="search" placeholder="Search" autocomplete="off" spellcheck="false" />
+            <ul id="results" class="results" hidden></ul>
+          </div>
+          <button id="randomFilm" type="button" class="rand">Random film</button>
+          <button id="randomPerson" type="button" class="rand">Random person</button>
+        </section>
+        <nav id="trail" class="trail" aria-label="Recent films and people" hidden></nav>
       </div>
-      <nav id="trail" class="trail" aria-label="Isolation" hidden></nav>
-      <div id="stats" class="stats"></div>
-    </header>
-    <div class="layout">
-      <main class="stage">
-        <canvas id="canvas"></canvas>
-      </main>
       <aside class="sidebar">
-        <div id="panel" class="panel" aria-live="polite">
-          <button id="close" class="close" aria-label="Close">×</button>
+        <section id="panel" class="box panel" aria-live="polite">
           <div id="panelBody"></div>
-          <p class="panel-empty">Click a film or a person (or their name) to re-solve the graph around them.</p>
-        </div>
-        <section id="card" class="card">
-          <header>
-            <h2>People &amp; layout</h2>
-            <button id="toggleCard" type="button" aria-label="Collapse controls" title="Collapse"></button>
-          </header>
-          <div class="card-body">
-            <table class="roles">
-              <thead>
-                <tr><th title="People with 3 or more credits in a role get a line">Role</th><th class="num">People</th></tr>
-              </thead>
-              <tbody id="roleRows"></tbody>
-            </table>
-
-            <div class="ctl">
-              <span class="ctl-label">Collaborators</span>
-              <input id="collab" type="range" min="2" max="12" step="1" title="In a person's view, how many films someone must share with them to appear (raised automatically when there'd be more than 30 people)" />
+        </section>
+        <section class="box card">
+          <h2>Roles</h2>
+          <div id="roleRows" class="role-stack" title="People with 3 or more credits in a role get a line; the number is how many qualify"></div>
+        </section>
+        <section class="box card">
+          <h2>Layout</h2>
+          <div class="ctl" title="In a person's view, how many films someone must share with them to appear (raised automatically when there'd be more than 20 people)">
+            <span class="ctl-label">Collaborators</span>
+            <span class="stepper">
+              <button id="collabLess" type="button" aria-label="Fewer shared films (more people)">−</button>
               <span class="end" id="collabValue"></span>
-            </div>
-            <div class="ctl">
-              <span class="ctl-label">Spread</span>
-              <span class="end">tight</span>
-              <input id="spread" type="range" min="10" max="100" title="Tight: people's films pull close together. Loose: unrelated films push further apart." />
-              <span class="end">loose</span>
-            </div>
-            <div class="ctl">
-              <span class="key"><i class="dot seen"></i><span id="legend-watched">Watched</span></span>
-              <span class="key"><i class="dot"></i>Unwatched</span>
-              <span class="key"><i class="dot ext"></i><span id="legend-missing">Not in library</span></span>
-              <button id="fit" type="button" title="Fit everything (F)">Fit</button>
-            </div>
+              <button id="collabMore" type="button" aria-label="More shared films (fewer people)">+</button>
+            </span>
+          </div>
+          <div class="ctl buttons">
+            <button id="tighter" type="button" title="Pull each person's films closer together">Tighter</button>
+            <button id="looser" type="button" title="Push unrelated films further apart">Looser</button>
+            <button id="fit" type="button" title="Fit everything (F)">Fit</button>
           </div>
         </section>
       </aside>

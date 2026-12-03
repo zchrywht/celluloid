@@ -272,7 +272,7 @@ await pool(entries, 6, async (e) => {
 
 writeFileSync(
   join(DB_DIR, "movies.json"),
-  JSON.stringify({ syncedAt: new Date().toISOString(), server: "", name: "Blank Check", words: { watched: "Covered", missing: "Not covered" }, count: movies.size, movies: [...movies.values()] }),
+  JSON.stringify({ syncedAt: new Date().toISOString(), server: "", name: "Blank Check", count: movies.size, movies: [...movies.values()] }),
 );
 console.log(`movies.json: ${movies.size} films`);
 writeFileSync(join(DB_DIR, "matches-to-check.txt"), renamed.sort().join("\n") + "\n");

@@ -67,7 +67,10 @@ const defaultRoles = (): Record<Kind, RoleParams> => ({
   vfx: { on: false, min: 3 },
 });
 /** How the corpus words "watched" and "not in the corpus" (movies.json may override; see Library.words). */
-const words = () => ({ watched: lib?.words?.watched ?? "Watched", missing: lib?.words?.missing ?? "Not in your library" });
+const words = () => {
+  const allWatched = !!lib && lib.movies.every((m) => m.user.played);
+  return { watched: lib?.words?.watched ?? "Watched", missing: lib?.words?.missing ?? (allWatched ? "Unwatched" : "Not in your library") };
+};
 
 /** Which corpus to show: data/<db>/ (?db=blankcheck); see scripts/db.mjs. */
 const DB = (() => {
@@ -1793,16 +1796,11 @@ function showTip(t: Target | null, cx: number, cy: number) {
 const panel = $("panel");
 const panelBody = $("panelBody");
 
+/** Highlight a film or person on the graph. (The panel always shows the current view's film or person instead:
+ *  see showDetails.) */
 function select(t: Target | null, write = true) {
   selected = t;
   if (write) writeHash();
-  if (!t) {
-    panel.classList.remove("open");
-  } else {
-    panelBody.innerHTML = t.type === "film" ? filmHtml(t.n) : lineHtml(t.line);
-    panel.classList.add("open");
-    panel.scrollTop = 0;
-  }
   requestDraw();
 }
 
@@ -1830,11 +1828,24 @@ function filmHtml(n: FilmNode) {
       .join(", ");
   };
   const row = (kind: Kind | null, k: string, v: string) => (v ? `<dt>${kind ? swatch(kind) : ""}${k}</dt><dd>${v}</dd>` : "");
+  // the same symbols as the graph and the person panel
+  const status = m.external
+    ? `<span class="tally"><i class="dot ext"></i>${esc(words().missing)}</span>`
+    : m.user.played
+      ? `<span class="tally"><i class="dot seen"></i>${esc(words().watched)}${m.user.playCount > 1 ? ` ×${m.user.playCount}` : ""}</span>`
+      : `<span class="tally"><i class="dot"></i>Unwatched</span>`;
+  const poster = m.tmdb ? posters[m.tmdb] : undefined;
   return `
-    <h2>${esc(m.title)}</h2>
-    ${m.originalTitle ? `<p class="orig">${esc(m.originalTitle)}</p>` : ""}
-    <p class="meta">${[fmtDate(n.t), m.runtimeMin && `${m.runtimeMin} min`, m.rating].filter(Boolean).join(" · ")}</p>
-    <p class="status">${m.external ? `<span class="pill ext">${words().missing}</span>` : m.user.played ? `<span class="pill on">${words().watched}${m.user.playCount > 1 ? ` ×${m.user.playCount}` : ""}</span>` : `<span class="pill">Unwatched</span>`}${m.user.favorite ? ` <span class="pill fav">★ Favorite</span>` : ""}</p>
+    <div class="head">
+      <div>
+        <h2>${esc(m.title)}</h2>
+        ${m.originalTitle ? `<p class="orig">${esc(m.originalTitle)}</p>` : ""}
+        <p class="meta">${[fmtDate(n.t), m.runtimeMin && `${m.runtimeMin} min`, m.rating].filter(Boolean).map((x) => `<span class="nw">${esc(String(x))}</span>`).join(" · ")}</p>
+        <p class="status">${status}${m.user.favorite ? `<span class="tally">★ Favorite</span>` : ""}</p>
+      </div>
+      ${poster ? `<img class="photo" alt="" loading="lazy" src="https://image.tmdb.org/t/p/w342${poster}" />` : ""}
+    </div>
+    <div class="scroll">
     ${m.tagline ? `<p class="tagline">${esc(m.tagline)}</p>` : ""}
     ${m.overview ? `<p class="overview">${esc(m.overview)}</p>` : ""}
     <dl>
@@ -1854,51 +1865,79 @@ function filmHtml(n: FilmNode) {
       ${row(null, "Critics", m.critic != null ? `${m.critic}%` : "")}
       ${row(null, "Audience", m.community != null ? `${m.community.toFixed(1)} / 10` : "")}
     </dl>
-    <p class="hint">Click an underlined name to re-solve the graph around them.</p>
-    <p class="links">${m.external ? `<a href="https://www.themoviedb.org/movie/${m.tmdb}" target="_blank" rel="noopener">TMDB ↗</a>` : lib.server ? `<a href="${lib.server}/web/#/details?id=${m.id}" target="_blank" rel="noopener">Open in Jellyfin ↗</a>` : m.tmdb ? `<a href="https://www.themoviedb.org/movie/${m.tmdb}" target="_blank" rel="noopener">TMDB ↗</a>` : ""}${m.imdb ? `<a href="https://www.imdb.com/title/${m.imdb}/" target="_blank" rel="noopener">IMDb ↗</a>` : ""}</p>`;
+    <p class="links">${m.external ? `<a href="https://www.themoviedb.org/movie/${m.tmdb}" target="_blank" rel="noopener">TMDB ↗</a>` : lib.server ? `<a href="${lib.server}/web/#/details?id=${m.id}" target="_blank" rel="noopener">Open in Jellyfin ↗</a>` : m.tmdb ? `<a href="https://www.themoviedb.org/movie/${m.tmdb}" target="_blank" rel="noopener">TMDB ↗</a>` : ""}${m.imdb ? `<a href="https://www.imdb.com/title/${m.imdb}/" target="_blank" rel="noopener">IMDb ↗</a>` : ""}</p>
+    </div>`;
 }
 
+/** Birth/death years, biography and photo per person (scripts/people.mjs -> data/<db>/people.json). */
+type PersonInfo = { born: number | null; died: number | null; bio: string | null; photo: string | null; tmdb?: string };
+let peopleInfo: Record<string, PersonInfo> = {};
+/** TMDB poster path per film (scripts/posters.mjs -> data/<db>/posters.json). */
+let posters: Record<string, string> = {};
+
 function lineHtml(l: Line) {
-  const seen = l.films.filter((n) => n.m.user.played).length;
-  const multi = ROLES.filter((k) => l.credits[k]).length > 1;
+  const info = peopleInfo[l.key];
+  // every film they're credited on here, however low the billing (the line itself may leave some out)
+  const all = new Map<string, FilmNode>();
+  for (const n of [...l.films, ...(l.extra ?? [])]) all.set(n.m.id, n);
+  const films = [...all.values()];
+  const watched = films.filter((n) => n.m.user.played).length;
+  const missing = films.filter((n) => n.m.external).length;
+  const unwatched = films.length - watched - missing;
+  // a corpus where everything is watched (Blank Check) calls its missing films simply "unwatched"
+  const allWatched = lib.movies.every((m) => m.user.played);
+  const tally = [
+    watched && `<span class="tally"><i class="dot seen"></i>${watched} watched</span>`,
+    unwatched && `<span class="tally"><i class="dot"></i>${unwatched} unwatched</span>`,
+    missing && `<span class="tally"><i class="dot ext"></i>${missing} ${allWatched ? "unwatched" : "not in library"}</span>`,
+  ].filter(Boolean).join("");
+  const perRole = new Map<Kind, number>();
+  for (const n of films) for (const k of l.roles.get(n.m.id) ?? [l.kind]) perRole.set(k, (perRole.get(k) ?? 0) + 1);
+  const roles = [...perRole].sort((a, b) => b[1] - a[1]);
+  const life = info && (info.born || info.died) ? `${info.born ?? "?"} – ${info.died ?? ""}` : "";
+  // the biography's opening, with the rest a click away
+  const bio = info?.bio?.trim() ?? "";
+  const cut = bio.length > 420 ? bio.slice(0, 420).replace(/\s+\S*$/, "") : bio;
   return `
-    <p class="kind">${swatch(l.kind)}${roleSummary(l)}</p>
-    <h2>${esc(l.name)}</h2>
-    <p class="meta">${l.films.length} films · ${span(l)} · ${seen} watched</p>
-    <h3 class="section">Filmography</h3>
-    <ol class="filmography">
-      ${l.films
-        .map(
-          (n) => `<li><a href="#" data-film="${n.m.id}" class="${n.m.user.played ? "played" : ""}${n.m.external ? " ext" : ""}">
-            <span class="y">${n.year}</span><span class="t">${esc(n.m.title)}${multi || n.m.external ? `<small>${[multi && rolesOn(l, n), n.m.external && words().missing.toLowerCase()].filter(Boolean).join(" · ")}</small>` : ""}</span>
-            ${n.m.user.played ? `<span class="seen" title="Watched">✓</span>` : ""}</a></li>`,
-        )
-        .join("")}
-    </ol>`;
+    <div class="head">
+      <div>
+        <h2>${esc(l.name)}</h2>
+        ${life ? `<p class="life">${life}</p>` : ""}
+        <table class="sheet">
+          ${roles.map(([k, n]) => `<tr><td>${swatch(k)}${ROLE_LABEL[k]}</td><td class="n">${n}</td></tr>`).join("")}
+        </table>
+        <p class="status">${tally}</p>
+      </div>
+      ${info?.photo ? `<img class="photo" alt="" loading="lazy" src="https://image.tmdb.org/t/p/w342${info.photo}" />` : ""}
+    </div>
+    <div class="scroll">
+    ${bio ? `<p class="bio">${esc(cut)}${cut !== bio ? `… <a href="#" class="bio-more" data-full="${esc(bio)}">More</a>` : ""}</p>` : ""}
+    ${info?.tmdb ? `<p class="links"><a href="https://www.themoviedb.org/person/${info.tmdb}" target="_blank" rel="noopener">TMDB ↗</a></p>` : ""}
+    </div>`;
 }
 
 panelBody.addEventListener("click", (e) => {
+  const more = (e.target as HTMLElement).closest<HTMLAnchorElement>("a.bio-more");
+  if (more) {
+    e.preventDefault();
+    more.parentElement!.textContent = more.dataset.full!;
+    return;
+  }
   const a = (e.target as HTMLElement).closest<HTMLAnchorElement>("a[data-line], a[data-film]");
   if (!a) return;
   e.preventDefault();
   if (a.dataset.line) go({ type: "line", line: fullGraph.byPerson.get(a.dataset.line)! });
   else go({ type: "film", n: fullGraph.byFilm.get(a.dataset.film!)! });
 });
-$("close").addEventListener("click", () => closePanel());
 
 /** Panel for the isolation's center, always drawn from the full graph so it lists complete credits. */
 function showDetails(c: IsoCenter | null) {
   const n = c?.type === "film" ? fullGraph.byFilm.get(c.id) : undefined;
   const l = c?.type === "line" ? fullGraph.byPerson.get(c.key) : undefined;
-  if (!n && !l) return closePanel();
+  if (!n && !l) return; // nothing to show: keep showing the last one
   panelBody.innerHTML = n ? filmHtml(n) : lineHtml(l!);
   panel.classList.add("open");
   panel.scrollTop = 0;
-}
-function closePanel() {
-  selected = null;
-  panel.classList.remove("open");
-  requestDraw();
 }
 
 // ---------- zoom & pointer ----------
@@ -1974,10 +2013,27 @@ function yExtent(films: FilmNode[], robust = false) {
 }
 
 /** Fit the whole timeline: width sets the zoom, then vertical stretch is chosen so the height fills the screen. */
+/**
+ * The parts of the canvas covered by the floating panels (px from each edge), so fitting frames the graph in the
+ * open area: the sidebar on the right (or along the bottom on narrow screens) and the search row along the top.
+ */
+function panelInsets() {
+  const side = document.querySelector(".sidebar")!.getBoundingClientRect();
+  const top = document.querySelector(".top")!.getBoundingClientRect();
+  const beside = side.top < H / 2; // sidebar to the right (wide) or below (narrow)
+  return {
+    l: 0,
+    r: beside ? Math.max(0, W - side.left) : 0,
+    t: Math.max(0, top.bottom),
+    b: beside ? 0 : Math.max(0, H - side.top),
+  };
+}
+
 function fitAll(duration = 0, fromLabels = false) {
   if (!graph?.nodes.length) return;
-  // reserve room around the films for their labels (measured by fitLabels)
-  const { l, r, t, b } = fitMargins;
+  // reserve room around the films for their labels (measured by fitLabels), and for the panels over the canvas
+  const ins = panelInsets();
+  const l = fitMargins.l + ins.l, r = fitMargins.r + ins.r, t = fitMargins.t + ins.t, b = fitMargins.b + ins.b;
   const k = Math.max(1e-4, (W - l - r) / worldW);
   fitK = k;
   const { mid, h } = yExtent(graph.nodes, !trail.length);
@@ -2002,10 +2058,12 @@ function isolate(t: Target) {
 function zoomToFilms(films: FilmNode[], allowZoomOut = false) {
   const [x0, x1] = d3.extent(films, (n) => n.x!) as [number, number];
   const { mid, h } = yExtent(films);
-  const vw = W; // the details panel sits beside the canvas now, not over it
-  const k = Math.max(allowZoomOut ? 0 : transform.k, Math.min(12, (vw * 0.7) / Math.max(1, x1 - x0), ((H - AXIS_H) * 0.6) / (h * aspect)));
+  // frame them in the open area between the panels
+  const ins = panelInsets();
+  const vw = W - ins.l - ins.r, vh = H - ins.t - ins.b;
+  const k = Math.max(allowZoomOut ? 0 : transform.k, Math.min(12, (vw * 0.7) / Math.max(1, x1 - x0), (vh * 0.6) / (h * aspect)));
   userMoved = true;
-  setView(d3.zoomIdentity.translate(vw / 2 - (k * (x0 + x1)) / 2, AXIS_H + (H - AXIS_H) / 2 - k * aspect * mid).scale(k), 650);
+  setView(d3.zoomIdentity.translate(ins.l + vw / 2 - (k * (x0 + x1)) / 2, ins.t + vh / 2 - k * aspect * mid).scale(k), 650);
 }
 
 // shift+wheel: stretch vertically around the cursor
@@ -2049,8 +2107,8 @@ canvas.addEventListener("pointerleave", () => {
 canvas.addEventListener("click", (e) => {
   const r = canvas.getBoundingClientRect();
   const t = hitTest(e.clientX - r.left, e.clientY - r.top);
-  // clicking a film or person re-solves the graph around it; clicking empty space just closes the panel
-  t ? isolateCenter(t) : closePanel();
+  // clicking a film or person re-solves the graph around it (the panel always shows the current one)
+  if (t) isolateCenter(t);
 });
 
 // ---------- isolation ----------
@@ -2107,7 +2165,8 @@ function isolateCenter(t: Target) {
   const c = toIso(t);
   const cur = isoCenter();
   if (!cur || isoKey(cur) !== isoKey(c)) {
-    trail = [...trail, c];
+    // each film or person appears once in the recent views: going back to one moves it to the end
+    trail = [...trail.filter((x) => isoKey(x) !== isoKey(c)), c];
     showLevel(true);
   }
   showDetails(c);
@@ -2123,22 +2182,26 @@ function goToLevel(depth: number) {
 function renderTrail() {
   const el = $("trail");
   el.hidden = trail.length === 0;
-  const shown = 5; // only the most recent levels; earlier ones collapse into "…"
+  const shown = 5; // the most recent films and people, each its own little panel
   const from = Math.max(0, trail.length - shown);
-  el.innerHTML =
-    `<button type="button" data-level="0">All films</button>` +
-    (from > 0 ? `<span class="sep">›</span><button type="button" data-level="${from}" title="Back ${trail.length - from} levels">…</button>` : "") +
-    trail
-      .slice(from)
-      .map(
-        (c, j, _, i = from + j) =>
-          `<span class="sep">›</span><button type="button" data-level="${i + 1}" ${i === trail.length - 1 ? 'aria-current="true"' : ""}>${c.type === "line" ? swatch(fullGraph.byPerson.get(c.key)!.kind) : ""}${esc(isoName(c))}</button>`,
-      )
-      .join("");
+  el.innerHTML = trail
+    .slice(from)
+    .map(
+      (c, j, _, i = from + j) =>
+        `<button type="button" data-level="${i + 1}" ${i === trail.length - 1 ? 'aria-current="true"' : ""}>${c.type === "line" ? swatch(fullGraph.byPerson.get(c.key)!.kind) : ""}${esc(isoName(c))}</button>`,
+    )
+    .join("");
 }
+// clicking a recent film or person goes to it just as if chosen afresh (it moves to the end; nothing is dropped)
 $("trail").addEventListener("click", (e) => {
   const b = (e.target as HTMLElement).closest<HTMLElement>("[data-level]");
-  if (b) goToLevel(+b.dataset.level!);
+  const c = b && trail[+b.dataset.level! - 1];
+  if (!c) return;
+  const t: Target | null =
+    c.type === "film"
+      ? fullGraph.byFilm.has(c.id) ? { type: "film", n: fullGraph.byFilm.get(c.id)! } : null
+      : fullGraph.byPerson.has(c.key) ? { type: "line", line: fullGraph.byPerson.get(c.key)! } : null;
+  if (t) isolateCenter(t);
 });
 
 function go(t: Target) {
@@ -2256,7 +2319,7 @@ results.addEventListener("mousedown", (e) => {
 addEventListener("keydown", (e) => {
   const tag = document.activeElement?.tagName;
   if (tag === "INPUT" || tag === "SELECT") return;
-  if (e.key === "Escape") trail.length ? goToLevel(trail.length - 1) : closePanel();
+  if (e.key === "Escape" && trail.length > 1) goToLevel(trail.length - 1);
   if (e.key === "/") {
     e.preventDefault();
     q.focus();
@@ -2299,11 +2362,10 @@ const collabFor = new Map<string, number>();
 const collabOf = (c: IsoCenter | null) => (c ? collabFor.get(isoKey(c)) : undefined);
 /** The Collaborators slider shows the current person view's threshold (automatic or chosen); off elsewhere. */
 function syncCollab() {
-  const el = $<HTMLInputElement>("collab");
   const min = (graph as Graph & { minShared?: number })?.minShared;
-  el.disabled = min === undefined;
-  if (min !== undefined) el.value = String(min);
-  $("collabValue").textContent = min === undefined ? "in a person's view" : `${min}+ shared films${collabOf(isoCenter()) === undefined ? " (auto)" : ""}`;
+  $<HTMLButtonElement>("collabLess").disabled = min === undefined || min <= 2;
+  $<HTMLButtonElement>("collabMore").disabled = min === undefined || min >= 12;
+  $("collabValue").textContent = min === undefined ? "–" : `${min}+${collabOf(isoCenter()) === undefined ? " · auto" : ""}`;
 }
 
 function rebuild() {
@@ -2321,14 +2383,11 @@ function rebuild() {
   updateRoleCounts();
   renderTrail();
   syncCollab();
+  showDetails(isoCenter());
 }
 
 function updateStatus() {
-  if (!graph) return;
-  const settling =
-    sim && sim.alpha() > sim.alphaMin() ? ` · <span class="settling">settling ${Math.round((1 - sim.alpha()) * 100)}%</span>` : "";
-  const scope = graph === landing ? ` · the ${graph.lines.length} most prolific people; search or click to dive in` : ` · ${graph.lines.length.toLocaleString()} people`;
-  $("stats").innerHTML = `${graph.nodes.length.toLocaleString()} films${scope}${settling}`;
+  // (no status line any more)
 }
 
 const hasData = new Map<Kind, boolean>();
@@ -2342,12 +2401,12 @@ function updateRoleCounts() {
 }
 
 function buildRoleRows() {
-  const tbody = $("roleRows");
-  tbody.innerHTML = ROLES.map(
-    (k) => `<tr class="${settings.roles[k].on ? "" : "off"}" data-role="${k}">
-      <td><label class="role"><input type="checkbox" data-f="on" ${settings.roles[k].on ? "checked" : ""}>${swatch(k)}${ROLE_LABEL[k]}</label></td>
-      <td class="num" data-count="${k}"></td>
-    </tr>`,
+  // a stack of toggle buttons, one per role: pressed in when on
+  const stack = $("roleRows");
+  stack.innerHTML = ROLES.map(
+    (k) => `<button type="button" class="role-btn" data-role="${k}" aria-pressed="${settings.roles[k].on}">
+      ${swatch(k)}<span class="label">${ROLE_LABEL[k]}</span><span class="num" data-count="${k}"></span>
+    </button>`,
   ).join("");
 
   let t: number | undefined;
@@ -2355,17 +2414,13 @@ function buildRoleRows() {
     clearTimeout(t);
     t = window.setTimeout(fn, 250);
   };
-  tbody.addEventListener("input", (e) => {
-    const el = e.target as HTMLInputElement | HTMLSelectElement;
-    const tr = el.closest<HTMLElement>("tr")!;
-    const k = tr.dataset.role as Kind;
-    switch (el.dataset.f) {
-      case "on":
-        settings.roles[k].on = (el as HTMLInputElement).checked;
-        tr.classList.toggle("off", !settings.roles[k].on);
-        later(rebuild);
-        break;
-    }
+  stack.addEventListener("click", (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>("[data-role]");
+    if (!b) return;
+    const k = b.dataset.role as Kind;
+    settings.roles[k].on = !settings.roles[k].on;
+    b.setAttribute("aria-pressed", String(settings.roles[k].on));
+    later(rebuild);
     save();
   });
 }
@@ -2373,29 +2428,40 @@ function buildRoleRows() {
 function bindControls() {
   buildRoleRows();
 
-  const spreadEl = $<HTMLInputElement>("spread");
-  spreadEl.value = String(settings.spread);
-  spreadEl.addEventListener("input", () => {
-    settings.spread = +spreadEl.value;
+  // spread: tighter pulls each person's films together harder, looser pushes unrelated films further apart
+  const nudge = (d: number) => {
+    settings.spread = Math.min(100, Math.max(10, settings.spread + d));
     applySpread();
     reheat(0.3);
     save();
-  });
+  };
+  $("tighter").addEventListener("click", () => nudge(-10));
+  $("looser").addEventListener("click", () => nudge(10));
 
-  // collaborators: dragging sets this view's threshold by hand
-  const collabEl = $<HTMLInputElement>("collab");
-  let collabT: number | undefined;
-  collabEl.addEventListener("input", () => {
+  // collaborators: step this view's threshold by hand (−: fewer shared films needed, so more people)
+  const step = (d: number) => {
     const c = isoCenter();
-    if (c?.type !== "line") return;
-    collabFor.set(isoKey(c), +collabEl.value);
-    $("collabValue").textContent = `${collabEl.value}+ shared films`;
-    clearTimeout(collabT);
-    collabT = window.setTimeout(() => showLevel(false), 200);
-  });
+    const min = (graph as Graph & { minShared?: number }).minShared;
+    if (c?.type !== "line" || min === undefined) return;
+    collabFor.set(isoKey(c), Math.min(12, Math.max(2, min + d)));
+    showLevel(false);
+  };
+  $("collabLess").addEventListener("click", () => step(-1));
+  $("collabMore").addEventListener("click", () => step(1));
 
   $("fit").addEventListener("click", () => fitAll(500));
-  $("toggleCard").addEventListener("click", () => $("card").classList.toggle("collapsed"));
+  $("randomFilm").addEventListener("click", () => { const t = randomFilm(); if (t) isolateCenter(t); });
+  $("randomPerson").addEventListener("click", () => { const t = randomPerson(); if (t) isolateCenter(t); });
+}
+
+/** A film with a few people on it, or someone with a career here, at random. */
+function randomFilm(): Target | null {
+  const films = fullGraph.nodes.filter((n) => !n.m.external && n.lines.length >= 4);
+  return films.length ? { type: "film", n: films[Math.floor(Math.random() * films.length)] } : null;
+}
+function randomPerson(): Target | null {
+  const people = fullGraph.lines.filter((l) => l.total >= 5);
+  return people.length ? { type: "line", line: people[Math.floor(Math.random() * people.length)] } : null;
 }
 
 const initialHash = location.hash; // captured before the first rebuild clears the selection
@@ -2404,10 +2470,8 @@ function restoreSelection() {
   trail = h.trail.filter(isoExists);
   // nothing in the link: start somewhere at random, a film with a few people on it or someone with a career here
   if (!trail.length) {
-    const films = fullGraph.nodes.filter((n) => !n.m.external && n.lines.length >= 4);
-    const people = fullGraph.lines.filter((l) => l.total >= 5);
-    if (Math.random() < 0.5 && films.length) trail = [{ type: "film", id: films[Math.floor(Math.random() * films.length)].m.id }];
-    else if (people.length) trail = [{ type: "line", key: people[Math.floor(Math.random() * people.length)].key }];
+    const t = Math.random() < 0.5 ? randomFilm() : randomPerson();
+    if (t) trail = [toIso(t)];
   }
   if (trail.length) showLevel(false);
 }
@@ -2490,14 +2554,16 @@ async function init() {
     lib = await res.json();
     const ext = await fetch(`/${DB}/external.json`).catch(() => null);
     if (ext?.ok) loadExternals(await ext.json());
+    const pst = await fetch(`/${DB}/posters.json`).catch(() => null);
+    if (pst?.ok) posters = await pst.json();
+    const ppl = await fetch(`/${DB}/people.json`).catch(() => null);
+    if (ppl?.ok) peopleInfo = await ppl.json();
     const dist = await fetch(`/${DB}/distributors.json`).catch(() => null);
     assignStudios([...lib.movies, ...externals], dist?.ok ? await dist.json() : null);
   } catch {
-    $("stats").textContent = `Couldn’t load data/${DB}/movies.json — run npm run sync first.`;
+    $<HTMLInputElement>("q").placeholder = `Couldn’t load data/${DB}/movies.json`;
     return;
   }
-  $("legend-missing").textContent = words().missing;
-  $("legend-watched").textContent = words().watched;
   if (lib.name) document.title = `Celluloid · ${lib.name}`;
   bindControls();
   resize();
