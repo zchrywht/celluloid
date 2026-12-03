@@ -10,8 +10,8 @@
   --muted: #666666;
   --line: #d9d9d9;
   --shadow: 0 10px 40px rgba(0, 0, 0, 0.18);
-  --panel-shadow: 0 0 16px rgba(0, 0, 0, 0.3); /* soft and centered, like a cel lifted off the background */
-  --ink: #262626; /* panel borders and rules */
+  --panel-shadow: 0 0 7px rgba(0, 0, 0, 0.28); /* soft and centered, like a cel lifted just off the background */
+  --ink: #4a4a4a; /* panel borders and rules: dark gray */
   --display: "Bodoni Moda", "Didot", Georgia, serif;
   --ui: "IBM Plex Sans Condensed", "Arial Narrow", system-ui, sans-serif;
   --mono: "IBM Plex Mono", ui-monospace, monospace;
@@ -73,8 +73,8 @@
     --production: #a87a2a;
     --costume: #e2c06e;
     --casting: #8a6a25;
-    --panel-shadow: 0 0 20px rgba(0, 0, 0, 0.85);
-    --ink: #6a6a6a;
+    --panel-shadow: 0 0 9px rgba(0, 0, 0, 0.8);
+    --ink: #7a7a7a;
     --c-bg: #1c1c1c;
     --c-surface: #2a2a2a;
     --c-cutout: #212121;
@@ -108,8 +108,8 @@
   --production: #a87a2a;
   --costume: #e2c06e;
   --casting: #8a6a25;
-  --panel-shadow: 0 0 20px rgba(0, 0, 0, 0.85);
-  --ink: #6a6a6a;
+  --panel-shadow: 0 0 9px rgba(0, 0, 0, 0.8);
+  --ink: #7a7a7a;
   --c-bg: #1c1c1c;
   --c-surface: #2a2a2a;
   --c-cutout: #212121;
@@ -524,4 +524,39 @@ kbd { font: inherit; font-size: 10.5px; padding: 0 4px; border: 1px solid var(--
 .role-btn .num { font: 11.5px var(--mono); color: inherit; opacity: 0.8; }
 .role-btn .nodata { font-style: italic; }
 .card .role-stack + * { margin-top: 0; }
+
+
+/* panels as film frames: square on the outside, rounded on the inside. The frame is an overlay (::before): a
+   border plus four corner fillets, so no panel's content needs restructuring or clipping. */
+:root { --frame: 1px; --frame-r: 3px; --frame-ink: #4a4a4a; --panel-bg: rgba(250, 250, 250, 0.86); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --frame-ink: #7a7a7a; --panel-bg: rgba(36, 36, 36, 0.86); } }
+:root[data-theme="dark"] { --frame-ink: #7a7a7a; --panel-bg: rgba(36, 36, 36, 0.86); }
+.box, .trail button { position: relative; border: 0 !important; }
+.box::before, .trail button::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  border: var(--frame) solid var(--frame-ink);
+  background:
+    radial-gradient(circle at 100% 100%, transparent calc(var(--frame-r) - 0.5px), var(--frame-ink) var(--frame-r)) top left / var(--frame-r) var(--frame-r) no-repeat,
+    radial-gradient(circle at 0 100%, transparent calc(var(--frame-r) - 0.5px), var(--frame-ink) var(--frame-r)) top right / var(--frame-r) var(--frame-r) no-repeat,
+    radial-gradient(circle at 100% 0, transparent calc(var(--frame-r) - 0.5px), var(--frame-ink) var(--frame-r)) bottom left / var(--frame-r) var(--frame-r) no-repeat,
+    radial-gradient(circle at 0 0, transparent calc(var(--frame-r) - 0.5px), var(--frame-ink) var(--frame-r)) bottom right / var(--frame-r) var(--frame-r) no-repeat;
+}
+/* content clears the frame */
+.search-box { padding-left: 16px; padding-right: 10px; }
+.trail button { padding-left: 15px; padding-right: 15px; }
+.card h2 { padding-top: 10px; }
+.panel .head { padding-top: 16px; }
+.role-btn { padding-left: 14px; padding-right: 14px; }
+
+/* panels are very slightly translucent, like cels: the graph shows faintly through (softened, so text stays legible) */
+.box, .trail button, .results { background: var(--panel-bg); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); }
+.trail button[aria-current="true"] { background: color-mix(in srgb, var(--text) 90%, transparent); }
+.role-btn { background: transparent; }
+.role-btn:hover { background: color-mix(in srgb, var(--text) 5%, transparent); }
+.role-btn[aria-pressed="true"] { background: color-mix(in srgb, var(--text) 11%, transparent); }
+.ctl button, .rand, .search input { background: color-mix(in srgb, var(--surface) 55%, transparent); }
 

@@ -82,8 +82,6 @@ const settings = {
   roles: defaultRoles(),
   billing: 12, // fixed: acting credits count within the top 12 billed
   billingWeight: true, // fixed: top billing pulls hardest
-  timeScale: 12, // fixed: extra world units per year of elapsed time (0 = purely release order)
-  minDist: 12, // fixed: films at similar heights stay this far apart (world units)
   /** the one physics control: tight (people's films pull together) to loose (unrelated films push apart) */
   spread: 40,
   tension: 40, // derived from spread (see applySpread): how strongly each person's consecutive films pull together
@@ -165,11 +163,14 @@ let linePos = new Map<Line, Map<FilmNode, number>>();
  */
 let keyFilms = new Map<Line, FilmNode[]>();
 let activeFilms: FilmNode[] = [];
-const isKey = (n: FilmNode, l: Line) => n.lines.length > 1 || n === l.films[0] || n === l.films[l.films.length - 1];
+/** Lone films promoted to path points: the only film between two key films on a line (see computeKeyFilms). */
+let promoted = new Set<FilmNode>();
+const isKey = (n: FilmNode, l: Line) =>
+  n.lines.length > 1 || n === l.films[0] || n === l.films[l.films.length - 1] || promoted.has(n);
 
 /**
- * Hidden control points: wherever a line runs between two key films with at least one inactive film in
- * between, a control point sits midway (in x). It's pulled by stiffness and pushed by repulsion like a film,
+ * Hidden control points: wherever a line runs between two key films with two or more inactive films in
+ * between, a control point sits midway (in x). (A single film in between is promoted to a key film instead.) It's pulled by stiffness and pushed by repulsion like a film,
  * and the line's curve passes through it, so long stretches can bend out of the way of other lines without
  * bringing back a kink at every film.
  */
@@ -180,6 +181,16 @@ let pathPts = new Map<Line, FilmNode[]>();
 const isControl = (n: FilmNode): n is Control => "ctrlOf" in n;
 
 function computeKeyFilms() {
+  // where exactly one film lies between two key films, that film itself is the line's control point there
+  // (simulated like a key film) instead of a hidden midpoint, so the curve bends at a real film
+  promoted = new Set();
+  for (const l of graph.lines) {
+    const k = l.films.filter((n) => isKey(n, l));
+    for (let i = 1; i < k.length; i++) {
+      const a = linePos0(l, k[i - 1]), b = linePos0(l, k[i]);
+      if (b - a === 2) promoted.add(l.films[a + 1]);
+    }
+  }
   keyFilms = new Map(graph.lines.map((l) => [l, l.films.filter((n) => isKey(n, l))]));
   activeFilms = graph.nodes.filter((n) => n.lines.some((l) => isKey(n, l)));
   controls = [];
@@ -372,9 +383,24 @@ let labelRecording = false; // debug: settle before drawing
 let xOrder: FilmNode[] = []; // films in release order, for the horizontal layout
 
 /** Solve the horizontal layout against the current heights (crowded stretches widen), then keep it fixed. */
+/** World width of a year. */
+const YEAR_W = 24;
 function applyLayoutX() {
-  const lx = stretchX(xOrder, { minGap: 2, dist: settings.minDist, perYear: settings.timeScale, half });
-  years = lx.years;
+  // evenly spaced years: a film's x is just its release date (no stretching for busy periods, which crowded
+  // the timeline exactly where it was busiest, e.g. Roger Corman's eight-films-a-year late fifties)
+  const lx = stretchX(xOrder, { minGap: 0, dist: 0, perYear: YEAR_W, half });
+  // with x a pure function of date, every year starts at its own Jan 1, whether or not it has films
+  // (stretchX's slots put years without films at zero width, so empty decades vanished from the year marks)
+  if (xOrder.length) {
+    const t0 = xOrder[0].t, x0 = xOrder[0].x!;
+    const xAt = (t: number) => x0 + ((t - t0) / 3.156e10) * YEAR_W;
+    const first = xOrder[0].year - 1, last = xOrder[xOrder.length - 1].year + 1;
+    years = [];
+    for (let y = first; y <= last; y++) {
+      const a = xAt(Date.UTC(y, 0, 1)), b = xAt(Date.UTC(y + 1, 0, 1));
+      years.push({ year: y, x0: a, w: b - a });
+    }
+  } else years = lx.years;
   worldW = Math.max(1, lx.width);
   placeControlsX();
   byX.sort((a, b) => a.x! - b.x!);
@@ -715,6 +741,10 @@ class Labeler {
     }
     return false;
   }
+  /** Whether a person's name got a leader at that end of their line this frame. */
+  hasLeader(key: string, side: "start" | "end") {
+    return this.named.has(`n:${key}:${side}`);
+  }
   /** Whether a film's title has already been placed this frame. */
   hasTitle(id: string) {
     return this.titled.has(id);
@@ -804,48 +834,69 @@ class Labeler {
 }
 
 /** Draw films: a backing behind multi-person films, and one dot per person on their line, in their color. */
-function drawFilms(nodes: FilmNode[], r: number) {
-  const backing = new Path2D();
-  const filled = new Map<Kind, Path2D>();
-  const hollow = new Map<Kind, Path2D>();
-  const path = (m: Map<Kind, Path2D>, k: Kind) => m.get(k) ?? (m.set(k, new Path2D()), m.get(k)!);
-  for (const n of nodes) {
-    const x = sx(n);
-    const h = barHalf(n);
-    if (h > 0) backing.roundRect(x - r - 4, sy(n) - h - r - 4, 2 * (r + 4), 2 * (h + r + 4), r + 4);
-    for (const l of n.lines) {
-      const p = path(n.m.user.played ? filled : hollow, l.kind);
-      const y = slotY(n, l);
-      if (n.m.external) diamond(p, x, y, r * 1.25);
-      else {
-        p.moveTo(x + r, y);
-        p.arc(x, y, r, 0, Math.PI * 2);
-      }
-    }
+/** A film's plate: a square-cornered rectangle around its bundle of connection points. */
+const PLATE_PAD = 2.5;
+function plateRect(p: CanvasRenderingContext2D | Path2D, n: FilmNode, r: number, pad = PLATE_PAD) {
+  const h = barHalf(n);
+  p.rect(sx(n) - r - pad, sy(n) - h - r - pad, 2 * (r + pad), 2 * (h + r + pad));
+}
+/**
+ * Where a line leaving a film's hole at (x, y) in direction (fx, fy) (fx > 0) crosses the edge of the film's
+ * plate: its right side, or its top or bottom if the line leaves steeply.
+ */
+function plateExit(n: FilmNode, x: number, y: number, fx: number, fy: number, r: number): [number, number] {
+  const top = sy(n) - barHalf(n) - r - PLATE_PAD, bottom = sy(n) + barHalf(n) + r + PLATE_PAD;
+  let t = fx > 1e-6 ? (sx(n) + r + PLATE_PAD - x) / fx : Infinity;
+  if (fy > 1e-6) t = Math.min(t, (bottom - y) / fy);
+  else if (fy < -1e-6) t = Math.min(t, (y - top) / -fy);
+  return [x + fx * t, y + fy * t];
+}
+
+/** Plate fill: solid ink for a watched film, paper for an unwatched one (or one not in the corpus). */
+const plateFill = (n: FilmNode) => (n.m.user.played && !n.m.external ? colors.text : colors.surface);
+
+/**
+ * A sprocket hole, traced counter-clockwise so that (with nonzero filling) it cuts through the clockwise plate
+ * around it: round for films in the corpus, a diamond for films not in it.
+ */
+function sprocket(p: CanvasRenderingContext2D | Path2D, x: number, y: number, r: number, diamondShape: boolean) {
+  if (diamondShape) {
+    const d = r; // (stays clear of the next hole: slots are 2r + 1.2 apart)
+    p.moveTo(x, y - d);
+    p.lineTo(x - d, y);
+    p.lineTo(x, y + d);
+    p.lineTo(x + d, y);
+    p.closePath();
+    return;
   }
-  ctx.fillStyle = colors.surface;
+  const k = r * 0.9;
+  p.moveTo(x + k, y);
+  p.arc(x, y, k, 0, Math.PI * 2, true);
+}
+
+/**
+ * Films: each a square plate (solid when watched, paper when not), pierced by a sprocket hole wherever a
+ * person's line passes through it, so the line shows underneath. Films not in the corpus get diamond holes.
+ * No outlines: plates stand off the background by their shadow.
+ */
+function drawFilms(nodes: FilmNode[], r: number) {
+  const seen = new Path2D(), unseen = new Path2D();
+  for (const n of nodes) {
+    const p = n.m.user.played && !n.m.external ? seen : unseen;
+    plateRect(p, n, r);
+    for (const l of n.lines) sprocket(p, sx(n), slotY(n, l), r, !!n.m.external);
+  }
   if (settings.glow) {
     ctx.shadowColor = colors.shadow;
     ctx.shadowBlur = 5;
     ctx.shadowOffsetX = 1.5;
     ctx.shadowOffsetY = 2;
   }
-  ctx.fill(backing);
+  ctx.fillStyle = colors.text;
+  ctx.fill(seen, "nonzero");
+  ctx.fillStyle = colors.surface;
+  ctx.fill(unseen, "nonzero");
   noGlow();
-  ctx.strokeStyle = colors.grid;
-  ctx.lineWidth = 1;
-  ctx.stroke(backing);
-  ctx.lineWidth = 1.2;
-  for (const [k, p] of filled) {
-    ctx.fillStyle = colors[k];
-    ctx.fill(p);
-  }
-  for (const [k, p] of hollow) {
-    ctx.fillStyle = colors.bg;
-    ctx.fill(p);
-    ctx.strokeStyle = colors[k];
-    ctx.stroke(p);
-  }
 }
 
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
@@ -984,14 +1035,67 @@ function draw() {
   noGlow();
   ctx.globalAlpha = 1;
 
-  // films: one dot per person, on their line, in their color (watched = filled, unwatched = hollow,
-  // not in the library = hollow diamond); a faint backing groups a film's dots
+  // highlighted lines, under the films (they show through the films' sprocket holes); the hovered part of the
+  // set heavier, the rest lighter while something is emphasized
+  const ordered = [...focus].sort((a, b) => +emph.has(a) - +emph.has(b) || STYLE[a.kind].order - STYLE[b.kind].order);
+  for (const l of ordered) {
+    const s = lineStyle(l);
+    ctx.globalAlpha = s.alpha;
+    ctx.beginPath();
+    traceLine(l);
+    inkedStroke(colors[l.kind], s.width, s.strength);
+  }
+  ctx.globalAlpha = 1;
+
+  // films: plates with a sprocket hole where each person's line passes underneath (see drawFilms)
   const dimmed = (n: FilmNode) => (anyFocus && !inFocus(n)) || (settings.dim && !n.m.user.played);
   for (const faded of [true, false]) {
     ctx.globalAlpha = faded ? lerp(1, 0.14, hf) : 1;
     drawFilms(graph.nodes.filter((n) => dimmed(n) === faded && inView(n)), r);
   }
   ctx.globalAlpha = 1;
+  /**
+   * Each line comes up through its film's hole: it runs under the left half of the plate and over the right half.
+   * This redraws the piece from the hole to the plate's right edge, on top, in the line's own style.
+   */
+  const drawExits = (nodes: FilmNode[], afterLeaders = false) => {
+    const reach = r + PLATE_PAD;
+    for (const n of nodes) {
+      const x0 = sx(n);
+      for (const l of n.lines) {
+        const c = screenCurve(l);
+        const m = c.xs.length;
+        if (m < 2) continue;
+        // where the line ends, its name's leader (if it has one) carries on, leaving along the line's direction
+        const atEnd = x0 >= c.xs[m - 1] - 0.5;
+        // (leaders are placed after the first pass, which runs before the labels exist)
+        if (atEnd && (!afterLeaders || !labels.hasLeader(l.key, "end"))) continue;
+        const y0 = c.ys[m - 1], slope = c.ms[m - 1];
+        const st = lineStyle(l);
+        if (st.alpha <= 0.01) continue;
+        ctx.globalAlpha = st.alpha;
+        ctx.strokeStyle = colors[l.kind];
+        ctx.lineWidth = st.width;
+        ctx.lineCap = "butt";
+        ctx.beginPath();
+        if (atEnd) {
+          // straight out along the line's last direction to the plate's edge, where the name's leader picks up
+          const len = Math.hypot(1, slope);
+          const [ex, ey] = plateExit(n, x0, y0, 1 / len, slope / len, r);
+          ctx.moveTo(x0, y0);
+          ctx.lineTo(ex, ey);
+        } else
+          for (let i = 0; i <= 4; i++) {
+            const x = x0 + (reach * i) / 4;
+            const y = evalAt(c.xs, c.ys, c.ms, x);
+            i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+          }
+        ctx.stroke();
+      }
+    }
+    ctx.globalAlpha = 1;
+  };
+  drawExits(graph.nodes.filter(inView));
 
   const labels = new Labeler();
   // labels stay hidden while the layout is moving fast and fade in as it settles
@@ -1041,7 +1145,9 @@ function draw() {
     const placed = labels.placeAlong(l.name, c.xs[0] - (n > 1 ? 0 : r), c.ys[0], f0x, f0y, "start", color, font, asLine(l), lead, cost, l.films[0], lAlpha, lWidth, lStyle);
     if (n > 1) {
       const [f1x, f1y] = dir(c.ms[n - 1]);
-      labels.placeAlong(l.name, c.xs[n - 1], c.ys[n - 1], f1x, f1y, "end", color, font, asLine(l), lead, cost, l.films[l.films.length - 1], lAlpha, lWidth, lStyle);
+      // the leader starts where the line comes out from over its last film's plate (see drawExits)
+      const [ex, ey] = plateExit(l.films[l.films.length - 1], c.xs[n - 1], c.ys[n - 1], f1x, f1y, r);
+      labels.placeAlong(l.name, ex, ey, f1x, f1y, "end", color, font, asLine(l), lead, cost, l.films[l.films.length - 1], lAlpha, lWidth, lStyle);
     }
     return placed;
   };
@@ -1134,30 +1240,6 @@ function draw() {
   if (centerLine && hovLine && hovLine !== centerLine) titleFilter = (n) => n.lines.includes(centerLine) && n.lines.includes(hovLine);
 
   if (anyFocus) {
-    // highlighted lines on top; the hovered part of the set heavier, the rest lighter while something is emphasized
-    const ordered = [...focus].sort((a, b) => +emph.has(a) - +emph.has(b) || STYLE[a.kind].order - STYLE[b.kind].order);
-    for (const l of ordered) {
-      const s = lineStyle(l);
-      ctx.globalAlpha = s.alpha;
-      ctx.beginPath();
-      traceLine(l);
-      inkedStroke(colors[l.kind], s.width, s.strength);
-    }
-    ctx.globalAlpha = hf;
-    ctx.lineWidth = 1.5;
-    for (const l of ordered)
-      for (const n of l.films) {
-        ctx.strokeStyle = colors[l.kind];
-        ctx.fillStyle = n.m.user.played ? colors[l.kind] : colors.bg;
-        ctx.beginPath();
-        // this person's connection point on the film
-        if (n.m.external) diamond(ctx, sx(n), slotY(n, l), (r + 1) * 1.25);
-        else ctx.arc(sx(n), slotY(n, l), r + 1, 0, Math.PI * 2);
-        ctx.fill();
-        if (!n.m.user.played) ctx.stroke();
-      }
-
-    ctx.globalAlpha = 1;
     // rings first so labels avoid them
     for (const t of [selected, hover]) if (t?.type === "film") ring(t.n, r);
 
@@ -1201,13 +1283,16 @@ function draw() {
     traceLine(centerLine);
     const s = lineStyle(centerLine);
     inkedStroke(colors[centerLine.kind], s.width, s.strength); // dark ink outline and drop shadow, like an inked cel
-    for (const n of centerLine.films) if (inView(n)) highlightCluster(n, centerLine, r);
+    const mine = centerLine.films.filter(inView);
+    for (const n of mine) highlightCluster(n, centerLine, r);
+    drawExits(mine, true);
   }, (ends) => {
     for (const faded of [true, false]) {
       ctx.globalAlpha = faded ? lerp(1, 0.14, hf) : 1;
       drawFilms(ends.filter((n) => dimmed(n) === faded && inView(n)), r);
     }
     ctx.globalAlpha = 1;
+    drawExits(ends.filter(inView), true);
   });
   if (labelFitSteps > 0) fitLabels(labels);
   if (hoverAnimating()) requestDraw();
@@ -1240,37 +1325,20 @@ function rankedLines(): Line[] {
 }
 
 /** Highlight one of an isolated person's films: an outline in their color around the film's dots. */
-function highlightCluster(n: FilmNode, l: Line, r: number) {
-  const h = barHalf(n);
-  ctx.fillStyle = colors.surface;
-  ctx.strokeStyle = colors[l.kind];
-  ctx.lineWidth = 1.6;
+function highlightCluster(n: FilmNode, _l: Line, r: number) {
+  // the film's plate again, above the isolated person's line, which shows through its sprocket holes
+  ctx.fillStyle = plateFill(n);
   ctx.beginPath();
-  ctx.roundRect(sx(n) - r - 3, sy(n) - h - r - 3, 2 * (r + 3), 2 * (h + r + 3), r + 3);
-  ctx.fill();
-  ctx.stroke();
-  // redraw the film's dots on top of the highlight
-  for (const p of n.lines) {
-    const y = slotY(n, p);
-    ctx.beginPath();
-    if (n.m.external) diamond(ctx, sx(n), y, r * 1.25);
-    else ctx.arc(sx(n), y, r, 0, Math.PI * 2);
-    ctx.fillStyle = n.m.user.played ? colors[p.kind] : colors.surface;
-    ctx.fill();
-    if (!n.m.user.played) {
-      ctx.strokeStyle = colors[p.kind];
-      ctx.lineWidth = 1.2;
-      ctx.stroke();
-    }
-  }
+  plateRect(ctx, n, r);
+  for (const p of n.lines) sprocket(ctx, sx(n), slotY(n, p), r, !!n.m.external);
+  ctx.fill("nonzero");
 }
 
 function ring(n: FilmNode, r: number) {
   ctx.strokeStyle = colors.text;
-  ctx.lineWidth = 2;
+  ctx.lineWidth = 1.5;
   ctx.beginPath();
-  const h = barHalf(n);
-  ctx.roundRect(sx(n) - r - 4, sy(n) - h - r - 4, 2 * (r + 4), 2 * (h + r + 4), r + 4);
+  plateRect(ctx, n, r, PLATE_PAD + 2.5);
   ctx.stroke();
 }
 
@@ -1281,14 +1349,14 @@ function ring(n: FilmNode, r: number) {
  * Sets the canvas text style; returns the opacity (0 = don't draw).
  */
 const PRINT_SIZE = 7, PRINT_SPACING = 2.6; // reference px
-function printStyle(size: number, z: number) {
-  const alpha = 0.3 * Math.min(1, Math.max(0, (PRINT_SIZE * z - 8) / 2));
+function printStyle(size: number, z: number, color = colors.muted, strength = 0.3) {
+  const alpha = strength * Math.min(1, Math.max(0, (PRINT_SIZE * z - 8) / 2));
   ctx.font = `600 ${size}px Inter, system-ui, sans-serif`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillStyle = colors.muted;
+  ctx.fillStyle = color;
   ctx.globalAlpha = alpha;
-  ctx.shadowColor = colors.muted;
+  ctx.shadowColor = color;
   ctx.shadowBlur = 1 * z; // shadows are in screen px: scale with the text
   ctx.shadowOffsetX = 0;
   ctx.shadowOffsetY = 0;
@@ -1651,11 +1719,13 @@ function drawYearGrid() {
 
   const FONT = PRINT_SIZE * z;
   // a line at the start of each year (where there's room)
+  // lines close enough to fit their numbers between them (two digits, letter-spaced), and never under 12px
+  const minGap = Math.max(12, FONT * 1.4 + PRINT_SPACING * z * 2 + 6);
   const yearX = new Map<number, number>();
   let last = -Infinity;
   for (const y of years) {
     const x = sxw(y.x0);
-    if (x < -20 || x > W + 20 || x - last < 12) continue;
+    if (x < -20 || x > W + 20 || x - last < minGap) continue;
     last = x;
     yearX.set(y.year, x);
   }
@@ -1664,22 +1734,16 @@ function drawYearGrid() {
     const st = stretches(x);
     if (st.length) spans.set(year, st);
   }
-  // years labeled greedily by importance (decades, then fives, then the rest) wherever there's room
-  const placed = new Set<number>();
-  const GAP = FONT * 4;
-  for (const rank of [10, 5, 1])
-    for (const [year, x] of yearX) {
-      if (year % rank !== 0 || !spans.has(year) || [...placed].some((p) => Math.abs(yearX.get(p)! - x) < GAP)) continue;
-      placed.add(year);
-    }
+  // every year line carries its number
+  const placed = new Set(spans.keys());
   // slightly thick and blurred, so a line looks the same wherever it falls between pixels
   ctx.strokeStyle = colors.grid;
-  ctx.lineWidth = Math.max(1, 1.6 * z);
+  ctx.lineWidth = Math.max(0.6, 0.8 * z);
   ctx.shadowColor = colors.grid;
-  ctx.shadowBlur = 2 * Math.max(1, z);
+  ctx.shadowBlur = 1.2 * Math.max(1, z);
   for (const [year, st] of spans) {
     const x = yearX.get(year)!;
-    ctx.globalAlpha = placed.has(year) ? 0.5 : 0.35;
+    ctx.globalAlpha = 0.5;
     ctx.beginPath();
     for (const [a, b] of st) {
       ctx.moveTo(x, a);
@@ -1687,8 +1751,8 @@ function drawYearGrid() {
     }
     ctx.stroke();
   }
-  // the numbers: printed like the company names
-  if (printStyle(FONT, z) > 0.01) {
+  // the numbers: printed like the company names, in the year lines' own color
+  if (printStyle(FONT, z, colors.grid, 1) > 0.01) {
     ctx.letterSpacing = `${PRINT_SPACING * z}px`;
     for (const year of placed) {
       const x = yearX.get(year)!, st = spans.get(year)!;
