@@ -1,5 +1,6 @@
-// TMDB poster paths for every film in a corpus, in it or missing from it (movies.json and external.json).
-// Writes data/<db>/posters.json: { "<tmdb id>": "/abc123.jpg" }; the app loads the images from TMDB's image CDN
+// TMDB poster paths and runtimes for every film in a corpus, in it or missing from it (movies.json and
+// external.json). Writes data/<db>/posters.json: { "<tmdb id>": "/abc123.jpg" } and data/<db>/runtimes.json:
+// { "<tmdb id>": minutes } (the app leaves shorts out of the graph); the app loads the images from TMDB's image CDN
 // (https://image.tmdb.org/t/p/w342<path>). TMDB answers are cached in data/tmdb-movie/ (shared with
 // blankcheck.mjs, which stores more of each film's details there).
 // Usage: node scripts/posters.mjs [--db jellyfin]
@@ -70,6 +71,7 @@ const ids = new Set(lib.movies.map((m) => m.tmdb).filter(Boolean));
 for (const d of Object.values(ext.directors ?? {})) for (const f of d.films) ids.add(f.tmdb);
 
 const out = {};
+const runtimes = {};
 const todo = [...ids];
 let i = 0, done = 0;
 await Promise.all(
@@ -78,9 +80,11 @@ await Promise.all(
       const id = todo[i++];
       const d = await details(id);
       if (d?.poster) out[id] = d.poster;
+      if (d?.runtime) runtimes[id] = d.runtime;
       if (++done % 1000 === 0 || done === todo.length) console.log(`posters ${done}/${todo.length}`);
     }
   }),
 );
 writeFileSync(join(DB_DIR, "posters.json"), JSON.stringify(out));
+writeFileSync(join(DB_DIR, "runtimes.json"), JSON.stringify(runtimes));
 console.log(`posters.json: ${Object.keys(out).length} of ${todo.length} films have a poster`);

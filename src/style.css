@@ -29,6 +29,7 @@
   --casting: #7d5a14; /* craft */
 
   /* canvas palette (read by main.ts) */
+  --c-panel: var(--panel-bg);
   --c-bg: #f2f2f2;
   --c-surface: #ffffff;
   --c-cutout: #f6f6f6; /* production-company cut-outs: just lighter than the background */
@@ -560,3 +561,40 @@ kbd { font: inherit; font-size: 10.5px; padding: 0 4px; border: 1px solid var(--
 .role-btn[aria-pressed="true"] { background: color-mix(in srgb, var(--text) 11%, transparent); }
 .ctl button, .rand, .search input { background: color-mix(in srgb, var(--surface) 55%, transparent); }
 
+
+/* the watched / unwatched key: one-hole strips of film, like the graph's plates (no outline, a tight shadow) */
+.strip { flex: none; margin-right: 7px; filter: drop-shadow(0 0.5px 1px rgba(0, 0, 0, 0.35)); }
+.strip.seen path { fill: var(--text); }
+.strip.unseen path, .strip.missing path { fill: var(--surface); }
+.tally { align-items: center; }
+
+/* stripped down: panels are just translucent paper with a shadow, no frame (like the film labels) */
+.box::before, .trail button::before { display: none; }
+
+/* the top row: the wordmark as plain type, then search and the random picks as separate boxes */
+.top { align-items: center; }
+.wordmark {
+  height: var(--top-h);
+  display: flex;
+  align-items: center;
+  margin: 0 10px 0 4px;
+  font: 700 18px/1 var(--display);
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  pointer-events: none;
+}
+.box.search { height: var(--top-h); display: flex; align-items: center; padding: 0 12px; }
+.box.search input { width: 240px; border: 0; background: transparent; padding: 0; font: 14px var(--ui); color: var(--text); }
+.box.search input:focus { outline: none; }
+.box.rand {
+  height: var(--top-h);
+  padding: 0 16px;
+  border: 0;
+  background: var(--panel-bg);
+  color: var(--text);
+  font: 600 11px var(--ui);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+.box.rand:hover { background: var(--text); color: var(--surface); }
+.results { top: calc(100% + 10px); }

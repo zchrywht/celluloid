@@ -135,7 +135,7 @@ function resize() {
 const colors: Record<string, string> = {};
 function readColors() {
   const cs = getComputedStyle(document.documentElement);
-  for (const k of ["bg", "surface", "cutout", "shadow", "ink", "text", "muted", "grid", "grid-faint", "axis", "unseen", ...ROLES])
+  for (const k of ["bg", "surface", "panel", "cutout", "shadow", "ink", "text", "muted", "grid", "grid-faint", "axis", "unseen", ...ROLES])
     colors[k] = cs.getPropertyValue(`--c-${k}`).trim();
   requestDraw();
 }
@@ -648,6 +648,14 @@ const inRect = (r: Rect, x: number, y: number, m = 0) => {
   return Math.abs(dx * r.c + dy * r.s) <= r.hw + m && Math.abs(-dx * r.s + dy * r.c) <= r.hh + m;
 };
 const SQ = Math.SQRT1_2;
+/** Film titles are set in small capitals, letter-spaced like the panels' headings (font set by the caller). */
+const TITLE_TRACK = "1px";
+function titleWidth(text: string) {
+  ctx.letterSpacing = TITLE_TRACK;
+  const w = ctx.measureText(text.toUpperCase()).width;
+  ctx.letterSpacing = "0px";
+  return w;
+}
 /** Screen point -> frame aligned with diagonal text (up-right or down-right): u along the text, v across it. */
 const toDiag = (x: number, y: number, dir: "up" | "down" = "up") =>
   dir === "up" ? ([(x - y) * SQ, (x + y) * SQ] as const) : ([(x + y) * SQ, (y - x) * SQ] as const);
@@ -780,13 +788,14 @@ class Labeler {
    * A film title at 45° from (x, y), running up-right or down-right. Checked against other titles going the
    * same way (titles going opposite ways only ever cross at a point).
    */
-  placeDiag(text: string, x: number, y: number, color: string, font: string, target?: Target, dir: "up" | "down" = "up", onTop = false, force = false) {
+  placeDiag(text: string, x: number, y: number, color: string, font: string, target?: Target, dir: "up" | "down" = "up", onTop = false, force = false, inverted = false) {
     ctx.font = font;
-    const w = ctx.measureText(text).width;
+    const w = titleWidth(text);
     const dy = dir === "up" ? -1 : 1;
     if (x > W || x + w * SQ < 0 || Math.max(y, y + dy * w * SQ) < AXIS_H || Math.min(y, y + dy * w * SQ) > H) return false;
     const [u, v] = toDiag(x, y, dir);
-    const box: [number, number, number, number] = [u - 1, v - 6, u + w + 2, v + 6];
+    // (the size of the title's paper label, which is drawn padded around the text)
+    const box: [number, number, number, number] = [u - 5, v - 9, u + w + 6, v + 9];
     const boxes = dir === "up" ? this.diagBoxes : this.downBoxes;
     if (!force) {
       if (boxes.some((b) => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1])) return false;
@@ -794,7 +803,7 @@ class Labeler {
       for (let t = 0; t <= w; t += 5)
         if (this.nameRects.some((r) => inRect(r, x + t * SQ, y + dy * t * SQ, 5))) return false;
     }
-    this.titleRects.push({ cx: x + (w / 2) * SQ, cy: y + (dy * w * SQ) / 2, c: SQ, s: dy * SQ, hw: w / 2 + 1, hh: 6 });
+    this.titleRects.push({ cx: x + (w / 2) * SQ, cy: y + (dy * w * SQ) / 2, c: SQ, s: dy * SQ, hw: w / 2 + 5, hh: 9 });
     boxes.push(box);
     if (target?.type === "film") this.titled.add(target.n.m.id);
     if (target) labelHits.push({ box, target, diag: dir });
@@ -805,7 +814,36 @@ class Labeler {
       ctx.rotate((dy * Math.PI) / 4);
       ctx.textAlign = "left";
       ctx.textBaseline = "middle";
-      haloText(text, 0, 0, color);
+      // a label, set at the title's angle: small capitals like the panels' headings, on the panels' translucent
+      // fill, with a tight shadow
+      ctx.letterSpacing = TITLE_TRACK;
+      const shown = text.toUpperCase();
+      const mt = ctx.measureText(shown);
+      const asc = mt.fontBoundingBoxAscent || 9, desc = mt.fontBoundingBoxDescent || 3;
+      const padX = 5, padY = 2.5;
+      const top = -(asc + desc) / 2 - padY, h = asc + desc + 2 * padY;
+      const lw = mt.width + 2 * padX;
+      // the shadow only around the label, not under it (it would show through the translucent fill)
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(-1e4, -1e4, 2e4, 2e4);
+      ctx.rect(-padX, top, lw, h);
+      ctx.clip("evenodd");
+      ctx.fillStyle = colors.surface;
+      ctx.shadowColor = colors.shadow;
+      ctx.shadowBlur = 2.5;
+      ctx.shadowOffsetX = 0.5;
+      ctx.shadowOffsetY = 1;
+      ctx.fillRect(-padX, top, lw, h);
+      ctx.restore();
+      // translucent like the UI panels; the current film's label is inverted, like the current box at the top
+      ctx.fillStyle = inverted ? colors.text : colors.panel;
+      if (inverted) ctx.globalAlpha *= 0.9;
+      ctx.fillRect(-padX, top, lw, h);
+      if (inverted) ctx.globalAlpha /= 0.9;
+      ctx.fillStyle = inverted ? colors.surface : color;
+      ctx.fillText(shown, 0, 0);
+      ctx.letterSpacing = "0px";
       ctx.restore();
     });
     return true;
@@ -833,19 +871,33 @@ class Labeler {
   }
 }
 
-/** Draw films: a backing behind multi-person films, and one dot per person on their line, in their color. */
-/** A film's plate: a square-cornered rectangle around its bundle of connection points. */
+/**
+ * A film's plate: a square-cornered strip around its connection points, cut like a piece of film. It runs one
+ * hole-spacing past the first and last holes, so its top and bottom edges cut through the next holes, leaving
+ * a half hole at each end.
+ */
 const PLATE_PAD = 2.5;
+/** Half the plate's height (screen px). */
+const plateHalfH = (n: FilmNode) => barHalf(n) + slotGap();
 function plateRect(p: CanvasRenderingContext2D | Path2D, n: FilmNode, r: number, pad = PLATE_PAD) {
-  const h = barHalf(n);
-  p.rect(sx(n) - r - pad, sy(n) - h - r - pad, 2 * (r + pad), 2 * (h + r + pad));
+  const h = plateHalfH(n) + (pad - PLATE_PAD);
+  p.rect(sx(n) - r - pad, sy(n) - h, 2 * (r + pad), 2 * h);
+}
+/** The plate with its sprocket holes, and the half holes where it's cut at top and bottom. */
+function platePath(p: CanvasRenderingContext2D | Path2D, n: FilmNode, r: number) {
+  plateRect(p, n, r);
+  const x = sx(n), ext = !!n.m.external;
+  for (const l of n.lines) sprocket(p, x, slotY(n, l), r, ext);
+  const h = plateHalfH(n);
+  halfSprocket(p, x, sy(n) - h, r, ext, 1);
+  halfSprocket(p, x, sy(n) + h, r, ext, -1);
 }
 /**
  * Where a line leaving a film's hole at (x, y) in direction (fx, fy) (fx > 0) crosses the edge of the film's
  * plate: its right side, or its top or bottom if the line leaves steeply.
  */
 function plateExit(n: FilmNode, x: number, y: number, fx: number, fy: number, r: number): [number, number] {
-  const top = sy(n) - barHalf(n) - r - PLATE_PAD, bottom = sy(n) + barHalf(n) + r + PLATE_PAD;
+  const top = sy(n) - plateHalfH(n), bottom = sy(n) + plateHalfH(n);
   let t = fx > 1e-6 ? (sx(n) + r + PLATE_PAD - x) / fx : Infinity;
   if (fy > 1e-6) t = Math.min(t, (bottom - y) / fy);
   else if (fy < -1e-6) t = Math.min(t, (y - top) / -fy);
@@ -873,6 +925,23 @@ function sprocket(p: CanvasRenderingContext2D | Path2D, x: number, y: number, r:
   p.moveTo(x + k, y);
   p.arc(x, y, k, 0, Math.PI * 2, true);
 }
+/**
+ * Half a sprocket hole cut into the plate's edge at (x, y): the half inside the plate (below for the top edge,
+ * side = 1; above for the bottom edge, side = -1), counter-clockwise like the full holes.
+ */
+function halfSprocket(p: CanvasRenderingContext2D | Path2D, x: number, y: number, r: number, diamondShape: boolean, side: 1 | -1) {
+  if (diamondShape) {
+    const d = r;
+    if (side === 1) { p.moveTo(x - d, y); p.lineTo(x, y + d); p.lineTo(x + d, y); }
+    else { p.moveTo(x + d, y); p.lineTo(x, y - d); p.lineTo(x - d, y); }
+    p.closePath();
+    return;
+  }
+  const k = r * 0.9;
+  if (side === 1) { p.moveTo(x - k, y); p.arc(x, y, k, Math.PI, 0, true); }
+  else { p.moveTo(x + k, y); p.arc(x, y, k, 0, Math.PI, true); }
+  p.closePath();
+}
 
 /**
  * Films: each a square plate (solid when watched, paper when not), pierced by a sprocket hole wherever a
@@ -882,9 +951,7 @@ function sprocket(p: CanvasRenderingContext2D | Path2D, x: number, y: number, r:
 function drawFilms(nodes: FilmNode[], r: number) {
   const seen = new Path2D(), unseen = new Path2D();
   for (const n of nodes) {
-    const p = n.m.user.played && !n.m.external ? seen : unseen;
-    plateRect(p, n, r);
-    for (const l of n.lines) sprocket(p, sx(n), slotY(n, l), r, !!n.m.external);
+    platePath(n.m.user.played && !n.m.external ? seen : unseen, n, r);
   }
   if (settings.glow) {
     ctx.shadowColor = colors.shadow;
@@ -1110,7 +1177,9 @@ function draw() {
   }
   const nameFont = "500 11px Inter, system-ui, sans-serif";
   const boldName = "650 12px Inter, system-ui, sans-serif";
-  const titleFont = "500 10.5px Inter, system-ui, sans-serif";
+  // film titles are set in the panels' button face (condensed, so a size larger than the names)
+  const TF = `"IBM Plex Sans Condensed", "Arial Narrow", system-ui, sans-serif`;
+  const titleFont = `600 10px ${TF}`;
   const asLine = (line: Line): Target => ({ type: "line", line });
   // a person's name at the start of their line and again at the end, where there's usually more room
   // A person's name at both ends of their line, each on a leader continuing the line's direction (up to 45°).
@@ -1162,29 +1231,29 @@ function draw() {
     return l ? [l] : [];
   })();
   let titleFilter: ((n: FilmNode) => boolean) | null = null;
-  const placeTitle = (n: FilmNode, color: string, font = titleFont, onTop = false) => {
+  const placeTitle = (n: FilmNode, color: string, font = titleFont, onTop = false, inverted = false) => {
     if (titleFilter && !titleFilter(n)) return false;
     if (labels.hasTitle(n.m.id)) return true;
     const gap = 7; // clear of the film's backing
-    const at = (dir: "up" | "down") => [sx(n) + gap * 0.6, dir === "up" ? sy(n) - barHalf(n) - r - gap : sy(n) + barHalf(n) + r + gap] as const;
+    const at = (dir: "up" | "down") => [sx(n) + gap * 0.6, dir === "up" ? sy(n) - plateHalfH(n) - gap : sy(n) + plateHalfH(n) + gap] as const;
     // while the layout is solving, reuse the decision made when it started (see labelPlan)
     const key = `t:${n.m.id}`;
     const planned = labels.noPlan ? undefined : labelPlan?.get(key);
     if (planned === false) return false;
     if (planned === "up" || planned === "down") {
       const [x, y] = at(planned);
-      labels.placeDiag(n.m.title, x, y, color, font, asFilm(n), planned, onTop, true);
+      labels.placeDiag(n.m.title, x, y, color, font, asFilm(n), planned, onTop, true, inverted);
       return true;
     }
     ctx.font = font;
-    const w = ctx.measureText(n.m.title).width;
+    const w = titleWidth(n.m.title);
     const pref: "up" | "down" = worldSlope(n) < 0 ? "down" : "up";
     const other: "up" | "down" = pref === "up" ? "down" : "up";
     const [a, b]: ("up" | "down")[] =
       titleCrossings(...at(other), w, other, centerLines) < titleCrossings(...at(pref), w, pref, centerLines) ? [other, pref] : [pref, other];
     for (const dir of [a, b]) {
       const [x, y] = at(dir);
-      if (labels.placeDiag(n.m.title, x, y, color, font, asFilm(n), dir, onTop)) {
+      if (labels.placeDiag(n.m.title, x, y, color, font, asFilm(n), dir, onTop, false, inverted)) {
         if (labelRecording) labelPlan!.set(key, dir);
         return true;
       }
@@ -1199,8 +1268,7 @@ function draw() {
   if (iso?.type === "film") {
     const n = graph.byFilm.get(iso.id);
     if (n && inView(n)) {
-      ring(n, r + 1);
-      placeTitle(n, colors.text, "650 12.5px Inter, system-ui, sans-serif");
+      placeTitle(n, colors.text, `600 11.5px ${TF}`, false, true);
     }
   } else if (iso) {
     const l = graph.byPerson.get(iso.key);
@@ -1229,7 +1297,7 @@ function draw() {
         ? graph.nodes.filter((n) => n !== center && n.lines.filter((l) => center.lines.includes(l)).length >= 2)
         : (person?.films ?? []);
       for (const n of titled)
-        if (inView(n)) person ? placeTitle(n, colors.text, "650 11px Inter, system-ui, sans-serif", true) : placeTitle(n, colors.muted);
+        if (inView(n)) person ? placeTitle(n, colors.text, `600 10.5px ${TF}`, true) : placeTitle(n, colors.muted);
     }
     if (transform.k >= 4 * fitK)
       for (const n of graph.nodes) if (inView(n)) placeTitle(n, colors.muted);
@@ -1240,8 +1308,6 @@ function draw() {
   if (centerLine && hovLine && hovLine !== centerLine) titleFilter = (n) => n.lines.includes(centerLine) && n.lines.includes(hovLine);
 
   if (anyFocus) {
-    // rings first so labels avoid them
-    for (const t of [selected, hover]) if (t?.type === "film") ring(t.n, r);
 
     if (iso && hover && !selected) {
       // In an isolation, labels already showing stay exactly where they were; the hover only adds to them:
@@ -1251,16 +1317,16 @@ function draw() {
       placeBaseLabels();
       nameFilter = null;
       labels.noPlan = true;
-      const hoverFont = "500 10.5px Inter, system-ui, sans-serif";
-      if (hover.type === "film") placeTitle(hover.n, colors.text, "600 11px Inter, system-ui, sans-serif");
+      const hoverFont = `600 10px ${TF}`;
+      if (hover.type === "film") placeTitle(hover.n, colors.text, `600 10.5px ${TF}`);
       for (const l of [...ordered].reverse()) if (l !== centerLine) placeName(l, nameFont, colors.text, 6);
       if (hover.type === "line") for (const n of hover.line.films) if (inView(n)) placeTitle(n, colors.text, hoverFont);
     } else {
     // an isolated person's own line keeps its labels while you hover: their titles first, unchanged
-    if (centerLine) for (const n of centerLine.films) if (inView(n)) placeTitle(n, colors.text, "650 11px Inter, system-ui, sans-serif", true);
+    if (centerLine) for (const n of centerLine.films) if (inView(n)) placeTitle(n, colors.text, `600 10.5px ${TF}`, true);
     // labels, most important first: the hovered film, people's names, then titles along a single hovered line
     const anchor = hover?.type === "film" ? hover.n : null;
-    if (anchor) placeTitle(anchor, colors.text, "650 12px Inter, system-ui, sans-serif");
+    if (anchor) placeTitle(anchor, colors.text, `600 11px ${TF}`);
     const byEmph = [...ordered].reverse().filter((l) => l !== centerLine);
     for (const l of byEmph) placeName(l, nameFont, colors.text, 6);
     // titles along a single hovered line (in a film's isolation, the hovered person's films)
@@ -1329,18 +1395,10 @@ function highlightCluster(n: FilmNode, _l: Line, r: number) {
   // the film's plate again, above the isolated person's line, which shows through its sprocket holes
   ctx.fillStyle = plateFill(n);
   ctx.beginPath();
-  plateRect(ctx, n, r);
-  for (const p of n.lines) sprocket(ctx, sx(n), slotY(n, p), r, !!n.m.external);
+  platePath(ctx, n, r);
   ctx.fill("nonzero");
 }
 
-function ring(n: FilmNode, r: number) {
-  ctx.strokeStyle = colors.text;
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  plateRect(ctx, n, r, PLATE_PAD + 2.5);
-  ctx.stroke();
-}
 
 /**
  * "Printed" type on the background (company names, year numbers): small light-gray capitals with a little bloom,
@@ -1894,10 +1952,10 @@ function filmHtml(n: FilmNode) {
   const row = (kind: Kind | null, k: string, v: string) => (v ? `<dt>${kind ? swatch(kind) : ""}${k}</dt><dd>${v}</dd>` : "");
   // the same symbols as the graph and the person panel
   const status = m.external
-    ? `<span class="tally"><i class="dot ext"></i>${esc(words().missing)}</span>`
+    ? `<span class="tally">${strip("missing")}${esc(words().missing)}</span>`
     : m.user.played
-      ? `<span class="tally"><i class="dot seen"></i>${esc(words().watched)}${m.user.playCount > 1 ? ` ×${m.user.playCount}` : ""}</span>`
-      : `<span class="tally"><i class="dot"></i>Unwatched</span>`;
+      ? `<span class="tally">${strip("seen")}${esc(words().watched)}${m.user.playCount > 1 ? ` ×${m.user.playCount}` : ""}</span>`
+      : `<span class="tally">${strip("unseen")}Unwatched</span>`;
   const poster = m.tmdb ? posters[m.tmdb] : undefined;
   return `
     <div class="head">
@@ -1933,6 +1991,17 @@ function filmHtml(n: FilmNode) {
     </div>`;
 }
 
+/**
+ * The key for watched / unwatched / not in the corpus: a one-hole strip of film like the graph's plates (solid
+ * when watched, paper when not, a diamond hole when not in the corpus), half holes where it's cut.
+ */
+function strip(kind: "seen" | "unseen" | "missing") {
+  const hole = kind === "missing" ? "M4 5.6 L6.4 8 L4 10.4 L1.6 8 Z" : "M4 5.8 a2.2 2.2 0 1 0 0.001 0 Z";
+  const top = kind === "missing" ? "M1.6 0 L4 2.4 L6.4 0 Z" : "M1.8 0 a2.2 2.2 0 0 0 4.4 0 Z";
+  const bottom = kind === "missing" ? "M1.6 16 L4 13.6 L6.4 16 Z" : "M1.8 16 a2.2 2.2 0 0 1 4.4 0 Z";
+  return `<svg class="strip ${kind}" viewBox="0 0 8 16" width="8" height="16" aria-hidden="true"><path fill-rule="evenodd" d="M0 0 H8 V16 H0 Z ${hole} ${top} ${bottom}"/></svg>`;
+}
+
 /** Birth/death years, biography and photo per person (scripts/people.mjs -> data/<db>/people.json). */
 type PersonInfo = { born: number | null; died: number | null; bio: string | null; photo: string | null; tmdb?: string };
 let peopleInfo: Record<string, PersonInfo> = {};
@@ -1951,9 +2020,9 @@ function lineHtml(l: Line) {
   // a corpus where everything is watched (Blank Check) calls its missing films simply "unwatched"
   const allWatched = lib.movies.every((m) => m.user.played);
   const tally = [
-    watched && `<span class="tally"><i class="dot seen"></i>${watched} watched</span>`,
-    unwatched && `<span class="tally"><i class="dot"></i>${unwatched} unwatched</span>`,
-    missing && `<span class="tally"><i class="dot ext"></i>${missing} ${allWatched ? "unwatched" : "not in library"}</span>`,
+    watched && `<span class="tally">${strip("seen")}${watched} watched</span>`,
+    unwatched && `<span class="tally">${strip("unseen")}${unwatched} unwatched</span>`,
+    missing && `<span class="tally">${strip("missing")}${missing} ${allWatched ? "unwatched" : "not in library"}</span>`,
   ].filter(Boolean).join("");
   const perRole = new Map<Kind, number>();
   for (const n of films) for (const k of l.roles.get(n.m.id) ?? [l.kind]) perRole.set(k, (perRole.get(k) ?? 0) + 1);
@@ -2601,10 +2670,18 @@ function loadExternals(ext: ExternalFile) {
   externals = [...byId.values()];
 }
 
-/** The library plus, if enabled, directors' other films with at least the chosen number of TMDB votes. */
+/** Shorts (40 minutes or less, the Academy's line) stay out of the graph. */
+let runtimes: Record<string, number> = {};
+const SHORT_MAX = 40;
+const isShort = (m: Movie) => {
+  const min = m.runtimeMin ?? (m.tmdb ? runtimes[m.tmdb] : undefined);
+  return !!min && min <= SHORT_MAX;
+};
+
+/** The corpus plus directors' other films with at least the chosen number of TMDB votes, without shorts. */
 function allMovies(): Movie[] {
-  if (settings.external < 0) return lib.movies;
-  return [...lib.movies, ...externals.filter((m) => (m.votes ?? 0) >= settings.external)];
+  const ext = settings.external < 0 ? [] : externals.filter((m) => (m.votes ?? 0) >= settings.external);
+  return [...lib.movies, ...ext].filter((m) => !isShort(m));
 }
 
 // ---------- boot ----------
@@ -2618,6 +2695,8 @@ async function init() {
     lib = await res.json();
     const ext = await fetch(`/${DB}/external.json`).catch(() => null);
     if (ext?.ok) loadExternals(await ext.json());
+    const rt = await fetch(`/${DB}/runtimes.json`).catch(() => null);
+    if (rt?.ok) runtimes = await rt.json();
     const pst = await fetch(`/${DB}/posters.json`).catch(() => null);
     if (pst?.ok) posters = await pst.json();
     const ppl = await fetch(`/${DB}/people.json`).catch(() => null);

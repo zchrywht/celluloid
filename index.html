@@ -19,15 +19,13 @@
     <!-- floating panels over the full-window canvas -->
     <div class="hud">
       <div class="top">
-        <section class="box search-box">
-          <h1>Celluloid</h1>
-          <div class="search">
-            <input id="q" type="search" placeholder="Search" autocomplete="off" spellcheck="false" />
-            <ul id="results" class="results" hidden></ul>
-          </div>
-          <button id="randomFilm" type="button" class="rand">Random film</button>
-          <button id="randomPerson" type="button" class="rand">Random person</button>
-        </section>
+        <h1 class="wordmark">Celluloid</h1>
+        <div class="box search">
+          <input id="q" type="search" placeholder="Search" autocomplete="off" spellcheck="false" />
+          <ul id="results" class="results" hidden></ul>
+        </div>
+        <button id="randomFilm" type="button" class="box rand">Random film</button>
+        <button id="randomPerson" type="button" class="box rand">Random person</button>
         <nav id="trail" class="trail" aria-label="Recent films and people" hidden></nav>
       </div>
       <aside class="sidebar">
