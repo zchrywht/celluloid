@@ -648,6 +648,27 @@ const inRect = (r: Rect, x: number, y: number, m = 0) => {
   return Math.abs(dx * r.c + dy * r.s) <= r.hw + m && Math.abs(-dx * r.s + dy * r.c) <= r.hh + m;
 };
 const SQ = Math.SQRT1_2;
+/** Horizontal padding inside a name tag, and the length of its point. */
+const NAME_PAD = 8;
+const NAME_TIP = 6;
+/**
+ * A role color darkened as needed so white text on it has at least 4.5:1 contrast (WCAG AA). Lines keep the
+ * original shade; only the name tags use this.
+ */
+const tagColors = new Map<string, string>();
+function tagColor(c: string) {
+  let t = tagColors.get(c);
+  if (t) return t;
+  const lum = (col: d3.RGBColor) => {
+    const f = (v: number) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+    return 0.2126 * f(col.r) + 0.7152 * f(col.g) + 0.0722 * f(col.b);
+  };
+  const hsl = d3.hsl(c);
+  while (1.05 / (lum(d3.rgb(hsl)) + 0.05) < 4.5 && hsl.l > 0.05) hsl.l -= 0.02;
+  t = d3.rgb(hsl).formatHex();
+  tagColors.set(c, t);
+  return t;
+}
 /** Film titles are set in small capitals, letter-spaced like the panels' headings (font set by the caller). */
 const TITLE_TRACK = "1px";
 function titleWidth(text: string) {
@@ -679,6 +700,7 @@ class Labeler {
     text: string, ax: number, ay: number, fx: number, fy: number, side: "start" | "end",
     color: string, font: string, target: Target, leaderColor: string, lineCost: (pts: [number, number][]) => number,
     endFilm?: FilmNode, leaderAlpha = 1, leaderWidth = 1, leaderStyle: "bg" | number = "bg", // "bg": soft glow; a number: ink strength
+    highlight = false, // a highlighted person: a bigger tag with a border and a deeper shadow
   ): boolean {
     // while the layout is solving, reuse the decision made when it started (see labelPlan)
     const key = `n:${(target as { line: Line }).line.key}:${side}`;
@@ -698,16 +720,16 @@ class Labeler {
       const d = L * 0.5;
       const bx = ax + out * L, by = ay + uy * d;
       const pts: [number, number][] = [];
-      for (let t = 3; t <= w + 3; t += 5) pts.push([bx + out * t, by]);
+      for (let t = 0; t <= w + 2 * NAME_PAD + NAME_TIP; t += 5) pts.push([bx + out * t, by]);
       if (forced !== undefined) {
-        best = { bx, by, L, cost: 0, rect: { cx: bx + out * (w / 2 + 3), cy: by, c: 1, s: 0, hw: w / 2 + 3, hh: 6 } };
+        best = { bx, by, L, cost: 0, rect: { cx: bx + out * (w / 2 + NAME_PAD + NAME_TIP / 2), cy: by, c: 1, s: 0, hw: w / 2 + NAME_PAD + NAME_TIP / 2, hh: 9 } };
         break;
       }
       // names may run off the edge of the view; only text overlaps rule a leader out
       if (pts.some(([x, y]) => this.nameRects.some((r) => inRect(r, x, y, 6)) || this.titleRects.some((r) => inRect(r, x, y, 5)))) continue;
       const cost = lineCost(pts) + L * 0.02;
       if (!best || cost < best.cost)
-        best = { bx, by, L, cost, rect: { cx: bx + out * (w / 2 + 3), cy: by, c: 1, s: 0, hw: w / 2 + 3, hh: 6 } };
+        best = { bx, by, L, cost, rect: { cx: bx + out * (w / 2 + NAME_PAD + NAME_TIP / 2), cy: by, c: 1, s: 0, hw: w / 2 + NAME_PAD + NAME_TIP / 2, hh: 9 } };
       if (cost < 0.8) break; // clear already: keep it short
     }
     if (labelRecording) labelPlan!.set(key, best ? best.L : false);
@@ -730,10 +752,33 @@ class Labeler {
       ctx.globalAlpha = 1;
     });
     this.nameOps.push(() => {
+      // an opaque tag in the person's role color, their name in white; a highlighted person's tag grows a border
+      // (as thick as a highlighted line) and casts a deeper shadow, like their line
       ctx.font = font;
-      ctx.textAlign = side === "start" ? "right" : "left";
+      const a = ctx.globalAlpha;
+      ctx.globalAlpha = 1;
+      // the tag tapers to a point where the leader meets it (its right side at a line's start, left at the end)
+      const B = highlight ? 2.6 : 0;
+      const W = w + 2 * NAME_PAD + B, hh = 8.5 + B, T = NAME_TIP + B / 2;
+      ctx.beginPath();
+      ctx.moveTo(bx, by);
+      ctx.lineTo(bx + out * T, by - hh);
+      ctx.lineTo(bx + out * (T + W), by - hh);
+      ctx.lineTo(bx + out * (T + W), by + hh);
+      ctx.lineTo(bx + out * T, by + hh);
+      ctx.closePath();
+      ctx.fillStyle = tagColor(leaderColor);
+      ctx.shadowColor = colors.shadow;
+      ctx.shadowBlur = highlight ? 7 : 2.5;
+      ctx.shadowOffsetX = highlight ? 1.5 : 0.5;
+      ctx.shadowOffsetY = highlight ? 2.5 : 1;
+      ctx.fill();
+      noGlow();
+      ctx.fillStyle = "#fff";
+      ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      haloText(text, bx + out * 3, by, color);
+      ctx.fillText(text, bx + out * (T + W / 2), by + 0.5);
+      ctx.globalAlpha = a;
     });
     return true;
   }
@@ -777,9 +822,9 @@ class Labeler {
       for (const op of ops) op();
       ctx.globalAlpha = 1;
     };
-    run(this.titleOps, this.alpha);
     run(this.leaderOps, this.alpha);
     redrawEnds?.([...this.leaderFilms]);
+    run(this.titleOps, this.alpha); // titles above the films' plates and leaders (names still go on top)
     run(this.nameOps, this.alpha);
     between?.();
     run(this.topOps, this.topAlpha);
@@ -830,10 +875,11 @@ class Labeler {
       ctx.rect(-padX, top, lw, h);
       ctx.clip("evenodd");
       ctx.fillStyle = colors.surface;
+      // the same shadow as the films' plates (shadow offsets ignore the rotation, so it falls the same way)
       ctx.shadowColor = colors.shadow;
-      ctx.shadowBlur = 2.5;
-      ctx.shadowOffsetX = 0.5;
-      ctx.shadowOffsetY = 1;
+      ctx.shadowBlur = 5;
+      ctx.shadowOffsetX = 1.5;
+      ctx.shadowOffsetY = 2;
       ctx.fillRect(-padX, top, lw, h);
       ctx.restore();
       // translucent like the UI panels; the current film's label is inverted, like the current box at the top
@@ -1084,10 +1130,10 @@ function draw() {
   // One style per line, shared by the line and the leaders at its ends so they always match.
   const isoNow = isoCenter();
   const lineStyle = (l: Line): { width: number; alpha: number; strength: number; style: "bg" | "ink" } => {
-    if (isoNow?.type === "line" && isoNow.key === l.key) return { width: CENTER_W, alpha: 1, strength: 1.2, style: "ink" };
+    if (isoNow?.type === "line" && isoNow.key === l.key) return { width: CENTER_W, alpha: 1, strength: 1.6, style: "ink" };
     if (!focus.has(l)) return { width: LINE_W, alpha: lerp(0.55, 0.07, hf), strength: 0, style: "bg" };
     const e = emph.has(l);
-    return { width: e ? 2.6 : emph.size ? 1.2 : 1.8, alpha: (emph.size && !e ? 0.55 : 1) * hf, strength: e ? 1 : 0.7, style: "ink" };
+    return { width: e ? 2.6 : emph.size ? 1.2 : 1.8, alpha: (emph.size && !e ? 0.55 : 1) * hf, strength: e ? 1.6 : 0.7, style: "ink" };
   };
 
   // background lines: thin, colored by main role, batched per role
@@ -1175,8 +1221,9 @@ function draw() {
     labelPlan = new Map(); // placed fresh, and remembered for the next hover
     labelRecording = true;
   }
-  const nameFont = "500 11px Inter, system-ui, sans-serif";
-  const boldName = "650 12px Inter, system-ui, sans-serif";
+  // names: condensed semibold, white on their role's color (see placeAlong)
+  const nameFont = `400 11.5px "IBM Plex Sans Condensed", "Arial Narrow", system-ui, sans-serif`;
+  const boldName = `700 12px "IBM Plex Sans Condensed", "Arial Narrow", system-ui, sans-serif`;
   // film titles are set in the panels' button face (condensed, so a size larger than the names)
   const TF = `"IBM Plex Sans Condensed", "Arial Narrow", system-ui, sans-serif`;
   const titleFont = `600 10px ${TF}`;
@@ -1198,6 +1245,7 @@ function draw() {
     const ls = lineStyle(l);
     const lAlpha = ls.alpha, lWidth = ls.width;
     const lStyle = ls.style === "bg" ? "bg" : ls.strength;
+    const lHigh = (isoNow?.type === "line" && isoNow.key === l.key) || emph.has(l);
     const cost = (pts: [number, number][]) => {
       let hits = 0;
       for (const [x, y] of pts)
@@ -1211,12 +1259,12 @@ function draw() {
     };
     const lead = colors[l.kind];
     const [f0x, f0y] = dir(n > 1 ? c.ms[0] : 0);
-    const placed = labels.placeAlong(l.name, c.xs[0] - (n > 1 ? 0 : r), c.ys[0], f0x, f0y, "start", color, font, asLine(l), lead, cost, l.films[0], lAlpha, lWidth, lStyle);
+    const placed = labels.placeAlong(l.name, c.xs[0] - (n > 1 ? 0 : r), c.ys[0], f0x, f0y, "start", color, font, asLine(l), lead, cost, l.films[0], lAlpha, lWidth, lStyle, lHigh);
     if (n > 1) {
       const [f1x, f1y] = dir(c.ms[n - 1]);
       // the leader starts where the line comes out from over its last film's plate (see drawExits)
       const [ex, ey] = plateExit(l.films[l.films.length - 1], c.xs[n - 1], c.ys[n - 1], f1x, f1y, r);
-      labels.placeAlong(l.name, ex, ey, f1x, f1y, "end", color, font, asLine(l), lead, cost, l.films[l.films.length - 1], lAlpha, lWidth, lStyle);
+      labels.placeAlong(l.name, ex, ey, f1x, f1y, "end", color, font, asLine(l), lead, cost, l.films[l.films.length - 1], lAlpha, lWidth, lStyle, lHigh);
     }
     return placed;
   };
@@ -1285,7 +1333,7 @@ function draw() {
     for (const l of rankedLines()) {
       if (budget <= 0) break;
       if (l === centerLine || l.films.length < 2 || !lineInView(l)) continue;
-      if (placeName(l, iso ? nameFont : titleFont, centerLine ? colors.muted : colors.text)) budget--;
+      if (placeName(l, nameFont, centerLine ? colors.muted : colors.text)) budget--;
     }
     // titles: a film's isolation titles films sharing 2+ of its people; a person's isolation, their own films
     if (iso) {
@@ -2321,7 +2369,10 @@ function renderTrail() {
     .slice(from)
     .map(
       (c, j, _, i = from + j) =>
-        `<button type="button" data-level="${i + 1}" ${i === trail.length - 1 ? 'aria-current="true"' : ""}>${c.type === "line" ? swatch(fullGraph.byPerson.get(c.key)!.kind) : ""}${esc(isoName(c))}</button>`,
+        // styled like their labels on the graph: films as title labels, people as name tags in their role color
+        c.type === "line"
+          ? `<button type="button" class="person" style="--tag:${tagColor(colors[fullGraph.byPerson.get(c.key)!.kind])}" data-level="${i + 1}" ${i === trail.length - 1 ? 'aria-current="true"' : ""}>${esc(isoName(c))}</button>`
+          : `<button type="button" class="film" data-level="${i + 1}" ${i === trail.length - 1 ? 'aria-current="true"' : ""}>${esc(isoName(c))}</button>`,
     )
     .join("");
 }

@@ -598,3 +598,11 @@ kbd { font: inherit; font-size: 10.5px; padding: 0 4px; border: 1px solid var(--
 }
 .box.rand:hover { background: var(--text); color: var(--surface); }
 .results { top: calc(100% + 10px); }
+
+/* recent films and people, styled like their labels on the graph (a size up) */
+.trail button.film { font: 600 12px var(--ui); letter-spacing: 1.2px; text-transform: uppercase; color: var(--text); }
+.trail button.film[aria-current="true"] { background: var(--text); color: var(--surface); }
+.trail button.person { background: var(--tag); color: #fff; font: 600 13.5px var(--ui); letter-spacing: 0; }
+.trail button.person:hover { color: #fff; filter: brightness(1.1); }
+/* the current person: bordered and lifted like a highlighted name tag */
+.trail button.person[aria-current="true"] { background: var(--tag); color: #fff; box-shadow: 0 0 0 3px var(--tag), 2px 3px 9px rgba(0, 0, 0, 0.45); }
