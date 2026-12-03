@@ -25,7 +25,11 @@
           <ul id="results" class="results" hidden></ul>
         </div>
         <button id="randomFilm" type="button" class="box rand">Random film</button>
-        <button id="randomPerson" type="button" class="box rand">Random person</button>
+        <div class="box rand rand-person">
+          <button id="randomPerson" type="button">Random</button>
+          <button id="randomRole" type="button" class="role-pick" aria-haspopup="true" aria-expanded="false" aria-label="Role of the random person"></button>
+          <ul id="roleMenu" class="role-menu" hidden></ul>
+        </div>
         <nav id="trail" class="trail" aria-label="Recent films and people" hidden></nav>
       </div>
       <aside class="sidebar">

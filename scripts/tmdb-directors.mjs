@@ -211,7 +211,8 @@ async function main() {
       }
       for (const id of on) count.set(id, (count.get(id) ?? 0) + 1);
     }
-    for (const [id, k] of count) if (k >= 3 && !known.has(id)) extraPeople.add(id);
+    // (including people who appear in the corpus but with too few films there to get a line of their own)
+    for (const [id, k] of count) if (k >= 3) extraPeople.add(id);
   }
   for (const id of extraPeople) known.add(id);
   // only people who can have a line are kept (keeps the file small)

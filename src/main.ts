@@ -62,9 +62,9 @@ const defaultRoles = (): Record<Kind, RoleParams> => ({
   production: { on: true, min: 3 },
   costume: { on: true, min: 3 },
   // off unless switched on: producers are numerous, casting and VFX are niche
-  producer: { on: false, min: 3 },
-  casting: { on: false, min: 3 },
-  vfx: { on: false, min: 3 },
+  producer: { on: false, min: 5 }, // producers are numerous: only those with 5+ films
+  casting: { on: false, min: 5 }, // casting directors too: 5+ films
+  vfx: { on: false, min: 5 }, // VFX supervisors are numerous too: 5+ films
 });
 /** How the corpus words "watched" and "not in the corpus" (movies.json may override; see Library.words). */
 const words = () => {
@@ -92,6 +92,7 @@ const settings = {
   studios: true, // production-company blobs behind the graph
   external: 500, // fixed: directors' films not in the corpus show if they have at least this many TMDB votes
   dim: false,
+  randomRole: "", // the role "Random person" picks from ("" = anyone)
 };
 
 type Target = { type: "film"; n: FilmNode } | { type: "line"; line: Line };
@@ -650,7 +651,7 @@ const inRect = (r: Rect, x: number, y: number, m = 0) => {
 const SQ = Math.SQRT1_2;
 /** Horizontal padding inside a name tag, and the length of its point. */
 const NAME_PAD = 8;
-const NAME_TIP = 6;
+const NAME_TIP = 11; // long, so the point is acute
 /**
  * A role color darkened as needed so white text on it has at least 4.5:1 contrast (WCAG AA). Lines keep the
  * original shade; only the name tags use this.
@@ -760,24 +761,45 @@ class Labeler {
       // the tag tapers to a point where the leader meets it (its right side at a line's start, left at the end)
       const B = highlight ? 2.6 : 0;
       const W = w + 2 * NAME_PAD + B, hh = 8.5 + B, T = NAME_TIP + B / 2;
-      ctx.beginPath();
-      ctx.moveTo(bx, by);
-      ctx.lineTo(bx + out * T, by - hh);
-      ctx.lineTo(bx + out * (T + W), by - hh);
-      ctx.lineTo(bx + out * (T + W), by + hh);
-      ctx.lineTo(bx + out * T, by + hh);
-      ctx.closePath();
-      ctx.fillStyle = tagColor(leaderColor);
+      const tag = new Path2D();
+      tag.moveTo(bx, by);
+      tag.lineTo(bx + out * T, by - hh);
+      tag.lineTo(bx + out * (T + W), by - hh);
+      tag.lineTo(bx + out * (T + W), by + hh);
+      tag.lineTo(bx + out * T, by + hh);
+      tag.closePath();
+      const ink = tagColor(leaderColor);
+      // translucent paper like the other labels, outlined and lettered in the role's color; the shadow only
+      // outside the tag (it would show through the translucent fill)
+      ctx.save();
+      const outside = new Path2D();
+      outside.rect(-1e5, -1e5, 2e5, 2e5);
+      outside.addPath(tag);
+      ctx.clip(outside, "evenodd");
+      ctx.fillStyle = colors.surface;
       ctx.shadowColor = colors.shadow;
-      ctx.shadowBlur = highlight ? 7 : 2.5;
-      ctx.shadowOffsetX = highlight ? 1.5 : 0.5;
-      ctx.shadowOffsetY = highlight ? 2.5 : 1;
-      ctx.fill();
-      noGlow();
-      ctx.fillStyle = "#fff";
+      ctx.shadowBlur = highlight ? 7 : 5;
+      ctx.shadowOffsetX = 1.5;
+      ctx.shadowOffsetY = highlight ? 2.5 : 2;
+      ctx.fill(tag);
+      ctx.restore();
+      ctx.fillStyle = colors.panel;
+      ctx.fill(tag);
+      // the outline is the line itself: its exact color and width (background, highlighted, emphasized or the
+      // isolated person's); the lettering uses the contrast-safe shade. Both get the timelines' soft bloom.
+      glow(leaderColor, settings.glow ? 2.5 : 0, 0.45);
+      ctx.strokeStyle = leaderColor;
+      ctx.lineWidth = leaderWidth;
+      ctx.lineJoin = "miter";
+      ctx.globalAlpha = leaderAlpha; // and its opacity (background lines are drawn faint)
+      ctx.stroke(tag);
+      ctx.globalAlpha = 1;
+      glow(ink, settings.glow ? 2.5 : 0, 0.45);
+      ctx.fillStyle = ink;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText(text, bx + out * (T + W / 2), by + 0.5);
+      noGlow();
       ctx.globalAlpha = a;
     });
     return true;
@@ -1133,7 +1155,8 @@ function draw() {
     if (isoNow?.type === "line" && isoNow.key === l.key) return { width: CENTER_W, alpha: 1, strength: 1.6, style: "ink" };
     if (!focus.has(l)) return { width: LINE_W, alpha: lerp(0.55, 0.07, hf), strength: 0, style: "bg" };
     const e = emph.has(l);
-    return { width: e ? 2.6 : emph.size ? 1.2 : 1.8, alpha: (emph.size && !e ? 0.55 : 1) * hf, strength: e ? 1.6 : 0.7, style: "ink" };
+    // everything still highlighted stays at full strength (its shadow too); emphasis shows by width alone
+    return { width: e ? 2.6 : emph.size ? 1.2 : 1.8, alpha: hf, strength: e ? 1.6 : 0.7, style: "ink" };
   };
 
   // background lines: thin, colored by main role, batched per role
@@ -1222,8 +1245,8 @@ function draw() {
     labelRecording = true;
   }
   // names: condensed semibold, white on their role's color (see placeAlong)
-  const nameFont = `400 11.5px "IBM Plex Sans Condensed", "Arial Narrow", system-ui, sans-serif`;
-  const boldName = `700 12px "IBM Plex Sans Condensed", "Arial Narrow", system-ui, sans-serif`;
+  const nameFont = `400 10.5px "IBM Plex Mono", ui-monospace, monospace`;
+  const boldName = `600 11px "IBM Plex Mono", ui-monospace, monospace`;
   // film titles are set in the panels' button face (condensed, so a size larger than the names)
   const TF = `"IBM Plex Sans Condensed", "Arial Narrow", system-ui, sans-serif`;
   const titleFont = `600 10px ${TF}`;
@@ -1440,11 +1463,19 @@ function rankedLines(): Line[] {
 
 /** Highlight one of an isolated person's films: an outline in their color around the film's dots. */
 function highlightCluster(n: FilmNode, _l: Line, r: number) {
-  // the film's plate again, above the isolated person's line, which shows through its sprocket holes
+  // the film's plate again, above the isolated person's line, which shows through its sprocket holes, with the
+  // same shadow as every other plate
   ctx.fillStyle = plateFill(n);
+  if (settings.glow) {
+    ctx.shadowColor = colors.shadow;
+    ctx.shadowBlur = 5;
+    ctx.shadowOffsetX = 1.5;
+    ctx.shadowOffsetY = 2;
+  }
   ctx.beginPath();
   platePath(ctx, n, r);
   ctx.fill("nonzero");
+  noGlow();
 }
 
 
@@ -1882,6 +1913,7 @@ function haloText(s: string, x: number, y: number, color: string) {
 
 // ---------- hit testing ----------
 function hitTest(mx: number, my: number): Target | null {
+  if (!graph) return null; // still loading
   if (my < AXIS_H) return null;
   // names and titles are clickable too
   const label = labelHits.find(({ box, diag, rect }) => {
@@ -2013,7 +2045,7 @@ function filmHtml(n: FilmNode) {
         <p class="meta">${[fmtDate(n.t), m.runtimeMin && `${m.runtimeMin} min`, m.rating].filter(Boolean).map((x) => `<span class="nw">${esc(String(x))}</span>`).join(" · ")}</p>
         <p class="status">${status}${m.user.favorite ? `<span class="tally">★ Favorite</span>` : ""}</p>
       </div>
-      ${poster ? `<img class="photo" alt="" loading="lazy" src="https://image.tmdb.org/t/p/w342${poster}" />` : ""}
+      ${poster ? `<span class="photo-frame" style="--src:url(https://image.tmdb.org/t/p/w342${poster})"><img class="photo" alt="" loading="lazy" src="https://image.tmdb.org/t/p/w342${poster}" /></span>` : ""}
     </div>
     <div class="scroll">
     ${m.tagline ? `<p class="tagline">${esc(m.tagline)}</p>` : ""}
@@ -2089,7 +2121,7 @@ function lineHtml(l: Line) {
         </table>
         <p class="status">${tally}</p>
       </div>
-      ${info?.photo ? `<img class="photo" alt="" loading="lazy" src="https://image.tmdb.org/t/p/w342${info.photo}" />` : ""}
+      ${info?.photo ? `<span class="photo-frame" style="--src:url(https://image.tmdb.org/t/p/w342${info.photo})"><img class="photo" alt="" loading="lazy" src="https://image.tmdb.org/t/p/w342${info.photo}" /></span>` : ""}
     </div>
     <div class="scroll">
     ${bio ? `<p class="bio">${esc(cut)}${cut !== bio ? `… <a href="#" class="bio-more" data-full="${esc(bio)}">More</a>` : ""}</p>` : ""}
@@ -2371,7 +2403,7 @@ function renderTrail() {
       (c, j, _, i = from + j) =>
         // styled like their labels on the graph: films as title labels, people as name tags in their role color
         c.type === "line"
-          ? `<button type="button" class="person" style="--tag:${tagColor(colors[fullGraph.byPerson.get(c.key)!.kind])}" data-level="${i + 1}" ${i === trail.length - 1 ? 'aria-current="true"' : ""}>${esc(isoName(c))}</button>`
+          ? `<button type="button" class="person" style="--tag:${tagColor(colors[fullGraph.byPerson.get(c.key)!.kind])};--line-c:${colors[fullGraph.byPerson.get(c.key)!.kind]}" data-level="${i + 1}" ${i === trail.length - 1 ? 'aria-current="true"' : ""}>${esc(isoName(c))}</button>`
           : `<button type="button" class="film" data-level="${i + 1}" ${i === trail.length - 1 ? 'aria-current="true"' : ""}>${esc(isoName(c))}</button>`,
     )
     .join("");
@@ -2480,6 +2512,7 @@ function choose(i: number) {
   const m = matches[i];
   if (!m) return;
   results.hidden = true;
+  q.value = ""; // chosen: clear the box for the next search
   q.blur();
   go(m);
 }
@@ -2522,10 +2555,10 @@ function restore() {
     const s = JSON.parse(localStorage.getItem(STORE_KEY) || "{}");
     const roles = defaultRoles();
     for (const k of ROLES) Object.assign(roles[k], s.roles?.[k]);
-    Object.assign(settings, typeof s.spread === "number" ? { spread: s.spread } : {}, { roles });
+    Object.assign(settings, typeof s.spread === "number" ? { spread: s.spread } : {}, typeof s.randomRole === "string" ? { randomRole: s.randomRole } : {}, { roles });
   } catch {}
   // everyone with 3+ credits in a role; actors within the top 5 billed
-  for (const k of ROLES) settings.roles[k].min = 3;
+  for (const k of ROLES) settings.roles[k].min = defaultRoles()[k].min;
   applySpread();
   // debug: ?set=repulsion:100,minDist:20 overrides numeric settings for this page load
   for (const pair of (new URLSearchParams(location.search).get("set") ?? "").split(",")) {
@@ -2635,16 +2668,62 @@ function bindControls() {
 
   $("fit").addEventListener("click", () => fitAll(500));
   $("randomFilm").addEventListener("click", () => { const t = randomFilm(); if (t) isolateCenter(t); });
-  $("randomPerson").addEventListener("click", () => { const t = randomPerson(); if (t) isolateCenter(t); });
+  // random person, optionally of a chosen role: "Random [person ▾]"
+  // "Random [person ▾]": the button picks someone (of the chosen role); the menu, in the button's own style,
+  // picks a role and immediately someone with it
+  const roleBtn = $<HTMLButtonElement>("randomRole");
+  const roleMenu = $("roleMenu");
+  const roleName = (k: string) => (k ? ROLE_LABEL[k as Kind].toLowerCase() : "person");
+  const showRole = () => (roleBtn.textContent = roleName(settings.randomRole));
+  showRole();
+  roleMenu.innerHTML = ["", ...ROLES].map((k) => `<li><button type="button" data-role="${k}">${roleName(k)}</button></li>`).join("");
+  const pick = () => {
+    const role = (settings.randomRole || undefined) as Kind | undefined;
+    // a role that's switched off has no one on the chart: switch it on first (as if pressed in the Roles panel)
+    if (role && !settings.roles[role].on) {
+      settings.roles[role].on = true;
+      document.querySelector(`#roleRows [data-role="${role}"]`)?.setAttribute("aria-pressed", "true");
+      save();
+      rebuild();
+    }
+    const t = randomPerson(role);
+    if (t) isolateCenter(t);
+  };
+  const closeMenu = () => {
+    roleMenu.hidden = true;
+    roleBtn.setAttribute("aria-expanded", "false");
+  };
+  roleBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    roleMenu.hidden = !roleMenu.hidden;
+    roleBtn.setAttribute("aria-expanded", String(!roleMenu.hidden));
+  });
+  roleMenu.addEventListener("click", (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>("[data-role]");
+    if (!b) return;
+    settings.randomRole = b.dataset.role!;
+    save();
+    showRole();
+    closeMenu();
+    pick();
+  });
+  addEventListener("click", (e) => {
+    if (!roleMenu.hidden && !(e.target as HTMLElement).closest(".rand-person")) closeMenu();
+  });
+  $("randomPerson").addEventListener("click", pick);
 }
 
 /** A film with a few people on it, or someone with a career here, at random. */
 function randomFilm(): Target | null {
-  const films = fullGraph.nodes.filter((n) => !n.m.external && n.lines.length >= 4);
+  const cur = isoCenter();
+  const films = fullGraph.nodes.filter((n) => !n.m.external && n.lines.length >= 4 && !(cur?.type === "film" && cur.id === n.m.id));
   return films.length ? { type: "film", n: films[Math.floor(Math.random() * films.length)] } : null;
 }
-function randomPerson(): Target | null {
-  const people = fullGraph.lines.filter((l) => l.total >= 5);
+/** Someone with a career here; with a role, someone with 3+ credits in it. */
+function randomPerson(role?: Kind): Target | null {
+  const cur = isoCenter();
+  // (never the person already showing: picking them again would look like nothing happened)
+  const people = fullGraph.lines.filter((l) => (role ? l.credits[role] >= 3 : l.total >= 5) && !(cur?.type === "line" && cur.key === l.key));
   return people.length ? { type: "line", line: people[Math.floor(Math.random() * people.length)] } : null;
 }
 
@@ -2754,7 +2833,8 @@ async function init() {
     if (ppl?.ok) peopleInfo = await ppl.json();
     const dist = await fetch(`/${DB}/distributors.json`).catch(() => null);
     assignStudios([...lib.movies, ...externals], dist?.ok ? await dist.json() : null);
-  } catch {
+  } catch (e) {
+    console.error(e); // (don't swallow it: a failure here leaves the page without a graph or working controls)
     $<HTMLInputElement>("q").placeholder = `Couldn’t load data/${DB}/movies.json`;
     return;
   }

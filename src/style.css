@@ -10,7 +10,7 @@
   --muted: #666666;
   --line: #d9d9d9;
   --shadow: 0 10px 40px rgba(0, 0, 0, 0.18);
-  --panel-shadow: 0 0 7px rgba(0, 0, 0, 0.28); /* soft and centered, like a cel lifted just off the background */
+  --panel-shadow: 0 0 8px rgba(0, 0, 0, 0.36); /* soft and centered, like a cel lifted just off the background (a touch deeper: panels are faded as a whole, shadow too) */
   --ink: #4a4a4a; /* panel borders and rules: dark gray */
   --display: "Bodoni Moda", "Didot", Georgia, serif;
   --ui: "IBM Plex Sans Condensed", "Arial Narrow", system-ui, sans-serif;
@@ -74,7 +74,7 @@
     --production: #a87a2a;
     --costume: #e2c06e;
     --casting: #8a6a25;
-    --panel-shadow: 0 0 9px rgba(0, 0, 0, 0.8);
+    --panel-shadow: 0 0 10px rgba(0, 0, 0, 0.9);
     --ink: #7a7a7a;
     --c-bg: #1c1c1c;
     --c-surface: #2a2a2a;
@@ -109,7 +109,7 @@
   --production: #a87a2a;
   --costume: #e2c06e;
   --casting: #8a6a25;
-  --panel-shadow: 0 0 9px rgba(0, 0, 0, 0.8);
+  --panel-shadow: 0 0 10px rgba(0, 0, 0, 0.9);
   --ink: #7a7a7a;
   --c-bg: #1c1c1c;
   --c-surface: #2a2a2a;
@@ -529,9 +529,9 @@ kbd { font: inherit; font-size: 10.5px; padding: 0 4px; border: 1px solid var(--
 
 /* panels as film frames: square on the outside, rounded on the inside. The frame is an overlay (::before): a
    border plus four corner fillets, so no panel's content needs restructuring or clipping. */
-:root { --frame: 1px; --frame-r: 3px; --frame-ink: #4a4a4a; --panel-bg: rgba(250, 250, 250, 0.86); }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --frame-ink: #7a7a7a; --panel-bg: rgba(36, 36, 36, 0.86); } }
-:root[data-theme="dark"] { --frame-ink: #7a7a7a; --panel-bg: rgba(36, 36, 36, 0.86); }
+:root { --frame: 1px; --frame-r: 3px; --frame-ink: #4a4a4a; --panel-bg: rgba(250, 250, 250, 0.86); --panel-solid: rgb(250, 250, 250); --panel-alpha: 0.86; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --frame-ink: #7a7a7a; --panel-bg: rgba(36, 36, 36, 0.86); --panel-solid: rgb(36, 36, 36); } }
+:root[data-theme="dark"] { --frame-ink: #7a7a7a; --panel-bg: rgba(36, 36, 36, 0.86); --panel-solid: rgb(36, 36, 36); }
 .box, .trail button { position: relative; border: 0 !important; }
 .box::before, .trail button::before {
   content: "";
@@ -554,7 +554,7 @@ kbd { font: inherit; font-size: 10.5px; padding: 0 4px; border: 1px solid var(--
 .role-btn { padding-left: 14px; padding-right: 14px; }
 
 /* panels are very slightly translucent, like cels: the graph shows faintly through (softened, so text stays legible) */
-.box, .trail button, .results { background: var(--panel-bg); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); }
+.box, .trail button, .results { background: var(--panel-solid); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); }
 .trail button[aria-current="true"] { background: color-mix(in srgb, var(--text) 90%, transparent); }
 .role-btn { background: transparent; }
 .role-btn:hover { background: color-mix(in srgb, var(--text) 5%, transparent); }
@@ -590,7 +590,7 @@ kbd { font: inherit; font-size: 10.5px; padding: 0 4px; border: 1px solid var(--
   height: var(--top-h);
   padding: 0 16px;
   border: 0;
-  background: var(--panel-bg);
+  background: var(--panel-solid);
   color: var(--text);
   font: 600 11px var(--ui);
   letter-spacing: 0.14em;
@@ -602,7 +602,77 @@ kbd { font: inherit; font-size: 10.5px; padding: 0 4px; border: 1px solid var(--
 /* recent films and people, styled like their labels on the graph (a size up) */
 .trail button.film { font: 600 12px var(--ui); letter-spacing: 1.2px; text-transform: uppercase; color: var(--text); }
 .trail button.film[aria-current="true"] { background: var(--text); color: var(--surface); }
-.trail button.person { background: var(--tag); color: #fff; font: 600 13.5px var(--ui); letter-spacing: 0; }
-.trail button.person:hover { color: #fff; filter: brightness(1.1); }
-/* the current person: bordered and lifted like a highlighted name tag */
-.trail button.person[aria-current="true"] { background: var(--tag); color: #fff; box-shadow: 0 0 0 3px var(--tag), 2px 3px 9px rgba(0, 0, 0, 0.45); }
+/* outlined in the person's line color at their line's width: 1px like a background line, 3.2px for the
+   isolated person (the current one) */
+.trail button.person { color: var(--tag); font: 400 12.5px var(--mono); letter-spacing: 0; box-shadow: inset 0 0 0 1px var(--line-c), var(--panel-shadow); }
+.trail button.person:hover { color: var(--tag); background: color-mix(in srgb, var(--tag) 8%, var(--panel-solid)); }
+/* the current person: a heavier outline and bold name, like a highlighted name tag */
+.trail button.person[aria-current="true"] { background: var(--panel-solid); color: var(--tag); font-weight: 700; box-shadow: inset 0 0 0 3.2px var(--line-c), 2px 3px 9px rgba(0, 0, 0, 0.35); }
+
+/* search: a rounded well pressed into the background, like the company cut-outs */
+.box.search { border-radius: 999px; background: var(--c-cutout); box-shadow: inset 1.5px 2.5px 5px rgba(0, 0, 0, 0.28); padding: 0 18px; }
+/* the random picks: inverted */
+.box.rand, .box.rand:hover { background: var(--text); color: var(--surface); }
+.box.rand:hover { background: color-mix(in srgb, var(--text) 85%, var(--surface)); }
+.rand-person { display: flex; align-items: center; gap: 0; padding: 0 6px 0 16px; }
+.rand-person { position: relative; display: flex; align-items: center; padding: 0 14px 0 16px; }
+.rand-person > button {
+  height: 100%;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  cursor: pointer;
+  padding: 0 4px 0 0;
+}
+.rand-person .role-pick { padding: 0 0 0 4px; text-decoration: underline; text-underline-offset: 3px; }
+.rand-person .role-pick::after { content: ""; display: inline-block; margin-left: 7px; vertical-align: 2px; border: 4px solid transparent; border-top-color: currentColor; border-bottom: 0; }
+/* the role menu: the button's own black panel and type */
+.role-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 100%;
+  margin: 0;
+  padding: 4px 0;
+  list-style: none;
+  background: var(--text);
+  box-shadow: var(--panel-shadow);
+  z-index: 40;
+}
+.role-menu[hidden] { display: none; }
+.role-menu button {
+  display: block;
+  width: 100%;
+  padding: 7px 16px;
+  border: 0;
+  background: transparent;
+  color: var(--surface);
+  font: 600 11px var(--ui);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  text-align: left;
+  cursor: pointer;
+}
+.role-menu button:hover { background: color-mix(in srgb, var(--surface) 14%, transparent); }
+
+/* translucency applies to whole panels, everything in them (photos, posters, text, controls): each panel is drawn
+   solid and then faded as one, to the same opacity as the graph's labels (--panel-bg, used by the canvas) */
+.box, .trail button, .results { opacity: var(--panel-alpha); }
+
+/* photos and posters get a little bloom, like the timelines: a blurred copy of the image laid over it,
+   translucent and cropped to the image (so no halo outside it), and a soft white edge */
+.photo-frame { position: relative; display: block; align-self: start; overflow: hidden; }
+.photo-frame .photo { display: block; }
+.photo-frame::before {
+  content: "";
+  position: absolute;
+  inset: -8px; /* overscan, so the blur doesn't fade out at the image's edges */
+  background: var(--src) center / cover no-repeat;
+  filter: blur(4px);
+  opacity: 0.35;
+  pointer-events: none;
+}
+.photo-frame::after { content: ""; position: absolute; inset: 0; box-shadow: inset 0 0 5px 1px rgba(255, 255, 255, 0.55); pointer-events: none; }
