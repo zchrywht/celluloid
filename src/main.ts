@@ -68,6 +68,7 @@ const settings = {
   straightness: 40, // how strongly each film is pulled onto the straight path between its line neighbors
   landing: 150, // people on the landing view
   glow: true, // cel-style glow on lines and drop shadows on films
+  studios: true, // production-company blobs behind the graph
   collab: 0, // person isolation: films someone must share with them to appear (0 = auto)
   external: 200, // directors' films not in the library: minimum TMDB votes to show (-1 = hide)
   dim: false,
@@ -114,7 +115,7 @@ function resize() {
 const colors: Record<string, string> = {};
 function readColors() {
   const cs = getComputedStyle(document.documentElement);
-  for (const k of ["bg", "surface", "shadow", "ink", "text", "muted", "grid", "grid-faint", "axis", "unseen", ...ROLES])
+  for (const k of ["bg", "surface", "cutout", "shadow", "ink", "text", "muted", "grid", "grid-faint", "axis", "unseen", ...ROLES])
     colors[k] = cs.getPropertyValue(`--c-${k}`).trim();
   requestDraw();
 }
@@ -668,13 +669,8 @@ class Labeler {
       ctx.moveTo(ax, ay);
       ctx.bezierCurveTo(ax + ux * d, ay + uy * d, bx - out * L * 0.25, by, bx, by);
       // drawn exactly like the line it continues (glow, or ink outline and shadow when highlighted)
-      if (leaderStyle === "bg") {
-        ctx.strokeStyle = leaderColor;
-        ctx.lineWidth = leaderWidth;
-        glow(leaderColor, settings.glow ? 3 : 0, 0.35);
-        ctx.stroke();
-        noGlow();
-      } else inkedStroke(leaderColor, leaderWidth, leaderStyle);
+      if (leaderStyle === "bg") softStroke(leaderColor, leaderWidth);
+      else inkedStroke(leaderColor, leaderWidth, leaderStyle);
       ctx.globalAlpha = 1;
     });
     this.nameOps.push(() => {
@@ -870,15 +866,33 @@ function glow(color: string, blur: number, alpha: number) {
   ctx.shadowOffsetY = 0;
 }
 /**
+ * Stroke the current path like a background line: a soft grey drop shadow beneath, then the line with a glow
+ * of its own color (when glow is on).
+ */
+function softStroke(color: string, width: number) {
+  ctx.strokeStyle = color;
+  ctx.lineWidth = width;
+  if (settings.glow) {
+    ctx.shadowColor = colors.shadow;
+    ctx.shadowBlur = 4;
+    ctx.shadowOffsetX = 1;
+    ctx.shadowOffsetY = 1.5;
+    ctx.stroke();
+    glow(color, 3, 0.35);
+  }
+  ctx.stroke();
+  noGlow();
+}
+/**
  * Stroke the current path like an inked cel line: a thin dark ink outline, a soft grey-black drop shadow
  * (when glow is on), then the color on top. `strength` scales the shadow.
  */
 function inkedStroke(color: string, width: number, strength = 1) {
   if (settings.glow) {
     ctx.shadowColor = colors.shadow;
-    ctx.shadowBlur = 6 * strength;
-    ctx.shadowOffsetX = 1.5 * strength;
-    ctx.shadowOffsetY = 2 * strength;
+    ctx.shadowBlur = 8 * strength;
+    ctx.shadowOffsetX = 2 * strength;
+    ctx.shadowOffsetY = 3 * strength;
   }
   const a = ctx.globalAlpha;
   ctx.strokeStyle = colors.ink;
@@ -911,7 +925,8 @@ function draw() {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.fillStyle = colors.bg;
   ctx.fillRect(0, 0, W, H);
-  drawYearGrid();
+  drawYearGrid(); // printed on the background, so the company cut-outs knock it out
+  if (settings.studios) drawStudios();
 
   const { focus, emph } = focusState();
   const anyFocus = focus.size > 0;
@@ -942,8 +957,7 @@ function draw() {
     ctx.globalAlpha = lerp(0.55, 0.07, hf);
     ctx.beginPath();
     for (const l of graph.lines) if (l.kind === kind && l.films.length > 1 && !focus.has(l) && lineInView(l)) traceLine(l);
-    glow(colors[kind], settings.glow ? 3 : 0, 0.35);
-    ctx.stroke();
+    softStroke(colors[kind], LINE_W);
   }
   noGlow();
   ctx.globalAlpha = 1;
@@ -1158,16 +1172,6 @@ function draw() {
     }
   } else placeBaseLabels();
 
-  // remember where the labels are (in world units, so they follow pans and zooms) for the year lines' outline
-  // next frame; not while hovering, so the outline doesn't twitch with hover extras
-  if (!hover) {
-    const kx = transform.k, ky = transform.k * aspect;
-    labelBounds = [...labels.nameRects, ...labels.titleRects].map((r) => {
-      const ex = Math.abs(r.hw * r.c) + Math.abs(r.hh * r.s), ey = Math.abs(r.hw * r.s) + Math.abs(r.hh * r.c);
-      return [(r.cx - ex - transform.x) / kx, (r.cy - ey - transform.y) / ky, (r.cx + ex - transform.x) / kx, (r.cy + ey - transform.y) / ky];
-    });
-  }
-
   labels.flush(() => {
     // an isolated person's line and films go above everyone's names (their titles go above that)
     if (!centerLine) return;
@@ -1249,114 +1253,386 @@ function ring(n: FilmNode, r: number) {
 }
 
 /**
+ * "Printed" type on the background (company names, year numbers): small light-gray capitals with a little bloom,
+ * like ink on paper or a transparency. Sized in reference units so it scales with zoom (`z` = screen px per
+ * reference px), and only shown once zoomed in a little: it fades in as the text grows from 8 to 10px on screen.
+ * Sets the canvas text style; returns the opacity (0 = don't draw).
+ */
+const PRINT_SIZE = 7, PRINT_SPACING = 2.6; // reference px
+function printStyle(size: number, z: number) {
+  const alpha = 0.3 * Math.min(1, Math.max(0, (PRINT_SIZE * z - 8) / 2));
+  ctx.font = `600 ${size}px Inter, system-ui, sans-serif`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = colors.muted;
+  ctx.globalAlpha = alpha;
+  ctx.shadowColor = colors.muted;
+  ctx.shadowBlur = 1 * z; // shadows are in screen px: scale with the text
+  ctx.shadowOffsetX = 0;
+  ctx.shadowOffsetY = 0;
+  return alpha;
+}
+
+/**
  * Year marks behind the graph: a faint vertical line at the start of each year (fainter ones at each quarter)
  * that reaches only a little beyond the graph and its labels there, so together their ends trace a soft outline
  * around it, with the year at both ends of labeled lines. The outline is the vertical extent of the lines and
  * labels at each x, widened and smoothed so it reads as one blob.
  */
-/** Label boxes from the last (non-hover) frame, in world units: [x0, y0, x1, y1]. */
-let labelBounds: [number, number, number, number][] = [];
+// ---------- production companies ----------
+/**
+ * One company per film: its distributor (from Wikidata, see scripts/distributors.mjs), or failing that, of the
+ * production companies it lists, the one with the most films in the library.
+ */
+type DistFile = { byImdb: Record<string, { name: string }>; byTmdb: Record<string, { name: string }> };
+const studioOf = new Map<string, string>();
+function assignStudios(movies: Movie[], dist: DistFile | null) {
+  const count = new Map<string, number>();
+  for (const m of movies) for (const s of new Set(m.studios ?? [])) count.set(s, (count.get(s) ?? 0) + 1);
+  const distOf = (m: Movie) => (m.imdb && dist?.byImdb[m.imdb]) || (m.tmdb && dist?.byTmdb[m.tmdb]) || null;
+  // a fallback production company takes the name of a distributor it matches, so films land together
+  // ("Warner Bros. Pictures" -> "Warner Bros. Entertainment", "TOHO" -> "Toho", "20th Century Fox" -> "20th Century Studios")
+  const STOP = new Set(["pictures", "picture", "films", "film", "entertainment", "studios", "studio", "distribution", "corporation", "company", "productions", "the", "international", "motion", "releasing", "inc", "ltd"]);
+  const words = (n: string) => n.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 1 && !STOP.has(w));
+  const distCount = new Map<string, number>();
+  for (const m of movies) {
+    const d = distOf(m);
+    if (d) distCount.set(d.name, (distCount.get(d.name) ?? 0) + 1);
+  }
+  const dists = [...distCount].sort((a, b) => b[1] - a[1]).map(([n]) => ({ n, w: words(n) })).filter((d) => d.w.length);
+  const alias = new Map<string, string>();
+  const canonical = (studio: string) => {
+    let a = alias.get(studio);
+    if (a === undefined) {
+      const w = new Set(words(studio));
+      a = dists.find((d) => d.w.every((x) => w.has(x)))?.n ?? studio;
+      alias.set(studio, a);
+    }
+    return a;
+  };
+  for (const m of movies) {
+    let best: string | undefined = distOf(m)?.name;
+    if (!best) {
+      for (const s of m.studios ?? []) if (!best || count.get(s)! > count.get(best)!) best = s;
+      if (best) best = canonical(best);
+    }
+    if (best) studioOf.set(m.id, best);
+  }
+}
+
+/**
+ * Production companies, only where they matter to a career: wherever someone made consecutive films with the
+ * same company, those films get a soft round blob, joined by a band along that person's line, and blobs of the
+ * same company melt together like metaballs. They look cut out of the background: a lighter surface with an
+ * inner shadow, labeled inside in background-colored text that casts its own shadow.
+ *
+ * Shapes are built in "reference space" (world units scaled so the graph is 1200px wide, see refK), so they scale with the view instead of
+ * changing shape as you zoom; they're rebuilt only while the layout moves or the fit changes. Each company's
+ * field is a sum of compact bumps (one per film, stretched over its bundle of dots) plus a thinner tube along
+ * each run (max, not sum, so the band doesn't swell where samples pile up), contoured on a coarse grid.
+ */
+/** A company's shape, and label spots beside it: on a run's line (x, y), its direction, and how far the shape
+ *  extends above the line there (all in reference units). `len` ranks runs (longest first). */
+/** Scale of the company shapes' reference space: the graph's width mapped to a fixed 1200px, so a shape's size
+ *  relative to the graph never depends on when or how the view was last fitted. */
+const refK = () => 1200 / Math.max(1, worldW);
+type StudioShape = { studio: string; path: Path2D; size: number; outline: [number, number][][]; labels: { x: number; y: number; angle: number; edge: number; len: number }[] };
+let studioCache: { key: string; graph: Graph; shapes: StudioShape[] } | null = null;
+
+function studioShapes(): StudioShape[] {
+  const g0 = graph!;
+  const solving = !!sim && sim.alpha() > sim.alphaMin();
+  const key = `${refK()}|${aspect}`;
+  if (!solving && studioCache && studioCache.graph === g0 && studioCache.key === key) return studioCache.shapes;
+
+  const R = 15, CELL = 4, REACH = 2 * R; // a lone film's blob radius (reference px); bumps reach 2R
+  const LEVEL = (1 - 1 / 4) ** 2; // a bump's value at distance R: the contour level
+  const TUBE = LEVEL / (1 - 0.55 ** 2 / 4) ** 2; // tube weight giving a band ~0.55R wide each side
+  const OUTLINE = (1 - ((R + 9) / REACH) ** 2) ** 2; // a lone film's field 9px beyond its edge
+  const K = refK();
+  const rx = (n: FilmNode) => n.x! * K, ry = (n: FilmNode) => n.y * K * aspect;
+
+  // runs: consecutive films on someone's line with the same company
+  type Group = { films: Set<FilmNode>; tube: [number, number][]; runs: { x: number; y: number; angle: number; len: number }[] };
+  const groups = new Map<string, Group>();
+  for (const l of g0.lines) {
+    let curve: { xs: number[]; ys: number[]; ms: number[] } | null = null;
+    for (let i = 0; i + 1 < l.films.length; i++) {
+      const a = l.films[i], b = l.films[i + 1];
+      const s = studioOf.get(a.m.id);
+      if (!s || s !== studioOf.get(b.m.id)) continue;
+      let g = groups.get(s);
+      if (!g) groups.set(s, (g = { films: new Set(), tube: [], runs: [] }));
+      g.films.add(a).add(b);
+      // sample the person's line between the two films
+      if (!curve) {
+        const k = pathPts.get(l) ?? l.films;
+        const xs = k.map(rx), ys = k.map(ry);
+        curve = { xs, ys, ms: tangents(xs, ys) };
+      }
+      const ax = rx(a), bx = rx(b);
+      // label spot for this step of the run: its midpoint on the line, along the line's direction
+      {
+        const mx = (ax + bx) / 2;
+        const one = curve.xs.length < 2;
+        const my = one ? curve.ys[0] : evalAt(curve.xs, curve.ys, curve.ms, mx);
+        const my2 = one ? my : evalAt(curve.xs, curve.ys, curve.ms, mx + 1);
+        g.runs.push({ x: mx, y: my, angle: Math.atan2(my2 - my, 1), len: Math.abs(bx - ax) });
+      }
+      const steps = Math.max(1, Math.ceil(Math.abs(bx - ax) / (R * 0.15)));
+      for (let k = 1; k < steps; k++) {
+        const x = ax + ((bx - ax) * k) / steps;
+        g.tube.push([x, curve.xs.length > 1 ? evalAt(curve.xs, curve.ys, curve.ms, x) : curve.ys[0]]);
+      }
+    }
+  }
+
+  const shapes: StudioShape[] = [];
+  for (const [studio, g] of groups) {
+    const pts = [...g.films].map((n) => ({ x: rx(n), y: ry(n), h: barHalf(n) }));
+    const xs = [...pts.map((p) => p.x), ...g.tube.map((t) => t[0])];
+    const ys0 = [...pts.map((p) => p.y - p.h), ...g.tube.map((t) => t[1])];
+    const ys1 = [...pts.map((p) => p.y + p.h), ...g.tube.map((t) => t[1])];
+    const x0 = Math.min(...xs) - REACH, x1 = Math.max(...xs) + REACH;
+    const y0 = Math.min(...ys0) - REACH, y1 = Math.max(...ys1) + REACH;
+    // sample (i, j) sits at (x0 + (i - 1) * CELL, y0 + (j - 1) * CELL): a one-cell empty border keeps contours closed
+    const gw = Math.ceil((x1 - x0) / CELL) + 3, gh = Math.ceil((y1 - y0) / CELL) + 3;
+    if (gw * gh > 1500000) continue;
+    const sum = new Float32Array(gw * gh), tube = new Float32Array(gw * gh);
+    const splat = (field: Float32Array, px: number, py: number, h: number, w: number, max: boolean) => {
+      const i0 = Math.max(0, Math.floor((px - REACH - x0) / CELL) + 1), i1 = Math.min(gw - 1, Math.ceil((px + REACH - x0) / CELL) + 1);
+      const j0 = Math.max(0, Math.floor((py - h - REACH - y0) / CELL) + 1), j1 = Math.min(gh - 1, Math.ceil((py + h + REACH - y0) / CELL) + 1);
+      for (let j = j0; j <= j1; j++) {
+        const cy = y0 + (j - 1) * CELL;
+        // distance to the film's vertical bundle (a segment), so tall bundles get capsule-shaped bumps
+        const dy = cy < py - h ? cy - (py - h) : cy > py + h ? cy - (py + h) : 0;
+        for (let i = i0; i <= i1; i++) {
+          const dx = x0 + (i - 1) * CELL - px;
+          const q = (dx * dx + dy * dy) / (REACH * REACH);
+          if (q >= 1) continue;
+          const v = w * (1 - q) * (1 - q), k = j * gw + i;
+          if (max) { if (v > field[k]) field[k] = v; } else field[k] += v;
+        }
+      }
+    };
+    for (const p of pts) splat(sum, p.x, p.y, p.h, 1, false);
+    for (const [x, y] of g.tube) splat(tube, x, y, 0, TUBE, true);
+    for (let k = 0; k < sum.length; k++) sum[k] += tube[k];
+    // the shape, and an outline offset ~9 reference px outside it (a lower level of the same field) for its label
+    const levels = d3.contours().size([gw, gh]).thresholds([LEVEL, OUTLINE])(sum as unknown as number[]);
+    // (d3 returns the levels sorted, not in the order given: pick them by value)
+    const shape = levels.find((c) => c.value === LEVEL)!, around = levels.find((c) => c.value === OUTLINE)!;
+    const toRef = ([gx, gy]: number[]) => [x0 + (gx - 1.5) * CELL, y0 + (gy - 1.5) * CELL] as [number, number]; // d3 puts sample i at i + 0.5
+    const outline = around.coordinates.map((poly) => poly[0].map(toRef));
+    const path = new Path2D();
+    const labels: StudioShape["labels"] = [];
+    for (const poly of shape.coordinates) {
+      const rings = poly.map((ring) => ring.map(([gx, gy]) => [x0 + (gx - 1.5) * CELL, y0 + (gy - 1.5) * CELL] as [number, number])); // d3 puts sample i at i + 0.5
+      for (const ring of rings) {
+        ring.forEach(([X, Y], k) => (k ? path.lineTo(X, Y) : path.moveTo(X, Y)));
+        path.closePath();
+      }
+    }
+    // label spots: from each run's midpoint, walk "up" (perpendicular to the line) to the shape's edge
+    const fieldAt = (x: number, y: number) => {
+      const i = Math.round((x - x0) / CELL) + 1, j = Math.round((y - y0) / CELL) + 1;
+      return i < 0 || j < 0 || i >= gw || j >= gh ? 0 : sum[j * gw + i];
+    };
+    for (const r of g.runs) {
+      const nx = Math.sin(r.angle), ny = -Math.cos(r.angle); // unit normal pointing up-ish
+      let d = 0;
+      while (d < 4 * R && fieldAt(r.x + nx * d, r.y + ny * d) >= LEVEL) d += 1;
+      labels.push({ ...r, edge: d });
+    }
+    labels.sort((p, q) => q.len - p.len);
+    shapes.push({ studio, path, labels, outline, size: g.films.size });
+  }
+  studioCache = { key, graph: g0, shapes };
+  return shapes;
+}
+
+/** A company's name without the generic words ("Warner Bros. Entertainment" -> "Warner Bros."). */
+const STUDIO_WORDS = /\b(motion pictures?|pictures?|studios?|entertainment|films?|distribution|distributors?|releasing|corporation|corp\.?|company|co\.|productions?|international|inc\.?|ltd\.?|llc)(?=\W|$)/gi;
+function studioLabel(name: string) {
+  const short = name.replace(STUDIO_WORDS, " ").replace(/\s*[,&]\s*$/, "").replace(/\s+/g, " ").trim();
+  return short.length >= 2 ? short : name;
+}
+
+function drawStudios() {
+  if (!graph?.nodes.length) return;
+  // biggest companies first, so smaller shapes lie on top of them where they overlap
+  const shapes = [...studioShapes()].sort((a, b) => b.size - a.size);
+  const s = transform.k / refK();
+  const big = new Path2D();
+  big.rect(-1e6, -1e6, 2e6, 2e6);
+  ctx.save();
+  ctx.translate(transform.x, transform.y);
+  ctx.scale(s, s);
+  for (const sh of shapes) {
+    // the cut-out: off-white, with an inner shadow (clip to the shape, then fill everything outside it with a
+    // shadow that falls inward). Each shape is drawn whole, covering whatever it overlaps.
+    ctx.fillStyle = colors.cutout;
+    ctx.fill(sh.path);
+    ctx.save();
+    ctx.clip(sh.path);
+    const rim = new Path2D(big);
+    rim.addPath(sh.path);
+    ctx.shadowColor = colors.shadow;
+    ctx.shadowBlur = 5;
+    ctx.shadowOffsetX = 1;
+    ctx.shadowOffsetY = 1.5;
+    ctx.fillStyle = colors.bg;
+    ctx.globalAlpha = 0.5; // a faint inner shadow
+    ctx.fill(rim, "evenodd");
+    ctx.globalAlpha = 1;
+    ctx.restore();
+  }
+  ctx.restore();
+
+  // labels: gray capitals set along an outline a little outside the shape, near the run that made it. Laid out
+  // in reference space, so they scale with the shapes as you zoom. One per company nearby.
+  const FONT = PRINT_SIZE, SPACE = PRINT_SPACING; // reference px
+  ctx.save();
+  ctx.translate(transform.x, transform.y);
+  ctx.scale(s, s);
+  if (printStyle(FONT, s) <= 0.01) shapes.length = 0;
+  const placed: { x: number; y: number; studio: string }[] = [];
+  const vx0 = -transform.x / s, vy0 = -transform.y / s, vx1 = (W - transform.x) / s, vy1 = (H - transform.y) / s; // view, in reference px
+  for (const sh of shapes) {
+    const text = studioLabel(sh.studio).toUpperCase();
+    const widths = [...text].map((ch) => ctx.measureText(ch).width + SPACE);
+    const w = widths.reduce((a, b) => a + b, 0) - SPACE;
+    for (const lb of sh.labels) {
+      if (lb.len < w * 0.5 && lb !== sh.labels[0]) continue; // short steps only for the company's main run
+      // where the run's line leaves the shape (upward), then the nearest point on the outline
+      const nx = Math.sin(lb.angle), ny = -Math.cos(lb.angle);
+      const px = lb.x + nx * lb.edge, py = lb.y + ny * lb.edge;
+      if (px < vx0 - w || px > vx1 + w || py < vy0 - 30 || py > vy1 + 30) continue;
+      if (placed.some((p) => Math.hypot(p.x - px, p.y - py) < (p.studio === sh.studio ? 180 : 25))) continue;
+      let ring: [number, number][] | null = null, at = 0, bestD = Infinity;
+      for (const r of sh.outline)
+        r.forEach(([x, y], i) => {
+          const d = (x - px) ** 2 + (y - py) ** 2;
+          if (d < bestD) (bestD = d), (ring = r), (at = i);
+        });
+      if (!ring) continue;
+      const pts = ring as [number, number][];
+      const n = pts.length - 1; // d3 rings repeat the first point at the end
+      if (n < 3) continue;
+      // arc length along the (closed) ring
+      const cum = [0];
+      for (let i = 1; i <= n; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+      const L = cum[n];
+      if (w > L * 0.7) continue; // would wrap most of the way round
+      const pointAt = (d: number) => {
+        d = ((d % L) + L) % L;
+        const i = Math.min(Math.max(d3.bisectRight(cum, d) - 1, 0), n - 1);
+        const t = (d - cum[i]) / (cum[i + 1] - cum[i] || 1);
+        return [pts[i][0] + (pts[i + 1][0] - pts[i][0]) * t, pts[i][1] + (pts[i + 1][1] - pts[i][1]) * t] as [number, number];
+      };
+      // read left to right: walk the ring whichever way heads right at the label's middle
+      const c0 = cum[at];
+      const dir = pointAt(c0 + 4)[0] - pointAt(c0 - 4)[0] >= 0 ? 1 : -1;
+      placed.push({ x: px, y: py, studio: sh.studio });
+      let d = c0 - (dir * w) / 2;
+      for (let k = 0; k < text.length; k++) {
+        const mid = d + (dir * (widths[k] - SPACE)) / 2;
+        const [x, y] = pointAt(mid);
+        const [x1, y1] = pointAt(mid - dir * 4), [x2, y2] = pointAt(mid + dir * 4);
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(Math.atan2(y2 - y1, x2 - x1));
+        ctx.fillText(text[k], 0, 0);
+        ctx.restore();
+        d += dir * widths[k];
+      }
+    }
+  }
+  ctx.restore();
+  ctx.letterSpacing = "0px";
+}
+
+/**
+ * Year marks behind the graph: at the start of each year (where there's room), a faint vertical line that shows
+ * only near the timelines it crosses: a short stretch either side of each crossing, merged where crossings are
+ * close and broken where there are large gaps. Labeled years carry the number at the top and bottom ends.
+ */
 function drawYearGrid() {
   if (!graph) return;
-  // the graph's vertical extent, sampled across the screen
-  const STEP = 10;
-  const n = Math.ceil(W / STEP) + 1;
-  const top = new Array<number>(n).fill(Infinity), bot = new Array<number>(n).fill(-Infinity);
-  for (const l of graph.lines) {
-    const c = screenCurve(l);
-    const m = c.xs.length;
-    if (!m) continue;
-    const a = Math.max(0, Math.ceil((c.xs[0] - 6) / STEP)), b = Math.min(n - 1, Math.floor((c.xs[m - 1] + 6) / STEP));
-    for (let i = a; i <= b; i++) {
-      const y = m === 1 ? c.ys[0] : evalAt(c.xs, c.ys, c.ms, i * STEP);
-      if (y < top[i]) top[i] = y;
-      if (y > bot[i]) bot[i] = y;
+  // printed on the background: lengths and type are in the same reference units as the company shapes, so the
+  // marks scale as you zoom
+  const z = transform.k / refK();
+  const EXT = 26 * z; // how far a year line reaches either side of a timeline it crosses
+  const MERGE = 14 * z; // stretches closer than this join up
+  /** The stretches of a vertical line at x that lie near timelines. */
+  const stretches = (x: number) => {
+    const ys: number[] = [];
+    for (const l of graph!.lines) {
+      const c = screenCurve(l);
+      const m = c.xs.length;
+      if (m < 2 || x < c.xs[0] || x > c.xs[m - 1]) continue;
+      ys.push(evalAt(c.xs, c.ys, c.ms, x));
     }
-  }
-  // and the labels (names on leaders, titles), as placed last frame
-  const kx = transform.k, ky = transform.k * aspect;
-  for (const [x0, y0, x1, y1] of labelBounds) {
-    const a = Math.max(0, Math.ceil((transform.x + kx * x0) / STEP)), b = Math.min(n - 1, Math.floor((transform.x + kx * x1) / STEP));
-    const t = transform.y + ky * y0, u = transform.y + ky * y1;
-    for (let i = a; i <= b; i++) {
-      if (t < top[i]) top[i] = t;
-      if (u > bot[i]) bot[i] = u;
+    ys.sort((a, b) => a - b);
+    const out: [number, number][] = [];
+    for (const y of ys) {
+      const last = out[out.length - 1];
+      if (last && y - EXT <= last[1] + MERGE) last[1] = y + EXT;
+      else out.push([y - EXT, y + EXT]);
     }
-  }
-  // widen (running max over ±R samples), then soften (running mean), so the outline is a smooth blob
-  const smooth = (v: number[], pick: (a: number, b: number) => number, R: number) =>
-    v.map((_, i) => {
-      let r = NaN;
-      for (let j = Math.max(0, i - R); j <= Math.min(n - 1, i + R); j++) if (isFinite(v[j])) r = isNaN(r) ? v[j] : pick(r, v[j]);
-      return r;
-    });
-  const mean = (v: number[], R: number) =>
-    v.map((x, i) => {
-      if (isNaN(x)) return x;
-      let s = 0, k = 0;
-      for (let j = Math.max(0, i - R); j <= Math.min(n - 1, i + R); j++) if (!isNaN(v[j])) (s += v[j]), k++;
-      return s / k;
-    });
-  const T = mean(smooth(top, Math.min, 4), 4), B = mean(smooth(bot, Math.max, 4), 4);
-  const at = (v: number[], x: number) => {
-    const f = x / STEP, i = Math.floor(f);
-    if (i < 0 || i + 1 >= n || isNaN(v[i]) || isNaN(v[i + 1])) return NaN;
-    return v[i] + (v[i + 1] - v[i]) * (f - i);
+    return out;
   };
 
-  ctx.font = "500 10px Inter, system-ui, sans-serif";
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  const EXT = 10; // how far a year line reaches beyond the graph and its labels
-  const span = (x: number) => {
-    const y0 = at(T, x), y1 = at(B, x);
-    return isNaN(y0) || isNaN(y1) ? null : ([y0 - EXT, y1 + EXT] as const);
-  };
-  const vline = (x: number, a: number, b: number, alpha: number) => {
-    ctx.globalAlpha = alpha;
-    ctx.beginPath();
-    ctx.moveTo(Math.round(x) + 0.5, a);
-    ctx.lineTo(Math.round(x) + 0.5, b);
-    ctx.stroke();
-  };
-  ctx.strokeStyle = colors.grid;
-  ctx.lineWidth = 1;
-  // a line at the start of each year (where there's room), quarter lines fainter still when a year is wide
+  const FONT = PRINT_SIZE * z;
+  // a line at the start of each year (where there's room)
   const yearX = new Map<number, number>();
   let last = -Infinity;
   for (const y of years) {
     const x = sxw(y.x0);
-    const wpx = y.w * transform.k;
-    if (x + wpx < -20 || x > W + 20) continue;
-    if (wpx >= 40)
-      for (const q of [0.25, 0.5, 0.75]) {
-        const qx = x + wpx * q, s = span(qx);
-        if (s) vline(qx, s[0], s[1], 0.3);
-      }
-    if (x - last < 12) continue;
+    if (x < -20 || x > W + 20 || x - last < 12) continue;
     last = x;
     yearX.set(y.year, x);
   }
+  const spans = new Map<number, [number, number][]>();
+  for (const [year, x] of yearX) {
+    const st = stretches(x);
+    if (st.length) spans.set(year, st);
+  }
   // years labeled greedily by importance (decades, then fives, then the rest) wherever there's room
   const placed = new Set<number>();
-  const GAP = 44;
+  const GAP = FONT * 4;
   for (const rank of [10, 5, 1])
     for (const [year, x] of yearX) {
-      if (year % rank !== 0 || !span(x) || [...placed].some((p) => Math.abs(yearX.get(p)! - x) < GAP)) continue;
+      if (year % rank !== 0 || !spans.has(year) || [...placed].some((p) => Math.abs(yearX.get(p)! - x) < GAP)) continue;
       placed.add(year);
     }
-  for (const [year, x] of yearX) {
-    const s = span(x);
-    if (!s) continue;
-    vline(x, s[0], s[1], placed.has(year) ? 0.6 : 0.42);
-    if (!placed.has(year)) continue;
-    const decade = year % 10 === 0;
-    const label = decade ? String(year) : `’${String(year).slice(2)}`;
-    ctx.globalAlpha = decade ? 0.75 : 0.5;
-    ctx.fillStyle = colors.muted;
-    ctx.fillText(label, x, s[0] - 7);
-    ctx.fillText(label, x, s[1] + 7);
+  // slightly thick and blurred, so a line looks the same wherever it falls between pixels
+  ctx.strokeStyle = colors.grid;
+  ctx.lineWidth = Math.max(1, 1.6 * z);
+  ctx.shadowColor = colors.grid;
+  ctx.shadowBlur = 2 * Math.max(1, z);
+  for (const [year, st] of spans) {
+    const x = yearX.get(year)!;
+    ctx.globalAlpha = placed.has(year) ? 0.5 : 0.35;
+    ctx.beginPath();
+    for (const [a, b] of st) {
+      ctx.moveTo(x, a);
+      ctx.lineTo(x, b);
+    }
+    ctx.stroke();
   }
+  // the numbers: printed like the company names
+  if (printStyle(FONT, z) > 0.01) {
+    ctx.letterSpacing = `${PRINT_SPACING * z}px`;
+    for (const year of placed) {
+      const x = yearX.get(year)!, st = spans.get(year)!;
+      const label = String(year % 100).padStart(2, "0"); // just the last two digits
+      ctx.fillText(label, x + (PRINT_SPACING * z) / 2, st[0][0] - FONT * 0.9); // (centered: offset the trailing spacing)
+      ctx.fillText(label, x + (PRINT_SPACING * z) / 2, st[st.length - 1][1] + FONT * 0.9);
+    }
+    ctx.letterSpacing = "0px";
+  }
+  noGlow();
   ctx.globalAlpha = 1;
 }
 
@@ -2097,6 +2373,14 @@ function bindControls() {
     requestDraw();
   });
 
+  const studiosEl = $<HTMLInputElement>("studios");
+  studiosEl.checked = settings.studios;
+  studiosEl.addEventListener("change", () => {
+    settings.studios = studiosEl.checked;
+    save();
+    requestDraw();
+  });
+
   const dim = $<HTMLInputElement>("dim");
   dim.checked = settings.dim;
   dim.addEventListener("change", () => {
@@ -2124,6 +2408,13 @@ const initialHash = location.hash; // captured before the first rebuild clears t
 function restoreSelection() {
   const h = parseHash(initialHash);
   trail = h.trail.filter(isoExists);
+  // nothing in the link: start somewhere at random, a film with a few people on it or someone with a career here
+  if (!trail.length) {
+    const films = fullGraph.nodes.filter((n) => !n.m.external && n.lines.length >= 4);
+    const people = fullGraph.lines.filter((l) => l.total >= 5);
+    if (Math.random() < 0.5 && films.length) trail = [{ type: "film", id: films[Math.floor(Math.random() * films.length)].m.id }];
+    else if (people.length) trail = [{ type: "line", key: people[Math.floor(Math.random() * people.length)].key }];
+  }
   if (trail.length) showLevel(false);
 }
 
@@ -2197,6 +2488,8 @@ async function init() {
     lib = await res.json();
     const ext = await fetch("/external.json").catch(() => null);
     if (ext?.ok) loadExternals(await ext.json());
+    const dist = await fetch("/distributors.json").catch(() => null);
+    assignStudios([...lib.movies, ...externals], dist?.ok ? await dist.json() : null);
   } catch {
     $("stats").textContent = "Couldn’t load data/movies.json — run npm run sync first.";
     return;

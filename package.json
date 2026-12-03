@@ -7,7 +7,8 @@
     "build": "tsc --noEmit && vite build",
     "sync": "node scripts/sync.mjs && node scripts/tmdb.mjs",
     "sync:meta": "node scripts/sync.mjs --no-images && node scripts/tmdb.mjs",
-    "sync:tmdb": "node scripts/tmdb.mjs"
+    "sync:tmdb": "node scripts/tmdb.mjs",
+    "sync:dist": "node scripts/distributors.mjs"
   },
   "devDependencies": {
     "@types/d3": "^7.4.3",

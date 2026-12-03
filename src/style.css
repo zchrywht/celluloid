@@ -1,14 +1,14 @@
-/* Palette: 1940s studio gouache (warm off-white paper, vermilion, sage, prussian blue, teal, ochre, plum, dusty rose),
-   validated as a categorical set in both modes. Seven hues can't all be told apart by every viewer, so the
-   role is also named in tooltips, the panel and the role table. Text and outlines use a warm brown-black ink. */
+/* Palette: 1940s studio gouache hues (vermilion, sage, prussian blue, teal, ochre, plum, dusty rose) on neutral
+   grays, validated as a categorical set in both modes. Seven hues can't all be told apart by every viewer, so the
+   role is also named in tooltips, the panel and the role table. */
 :root {
-  --bg: #f4f1eb;
-  --surface: #fbf9f5;
-  --surface-2: #e9e4da;
-  --text: #2a1f17;
-  --muted: #6e6152;
-  --line: #dcd6cb;
-  --shadow: 0 10px 40px rgba(60, 40, 20, 0.2);
+  --bg: #f2f2f2;
+  --surface: #fafafa;
+  --surface-2: #e6e6e6;
+  --text: #222222;
+  --muted: #666666;
+  --line: #d9d9d9;
+  --shadow: 0 10px 40px rgba(0, 0, 0, 0.18);
 
   --director: #c4452c; /* vermilion */
   --writer: #6e8a32; /* sage */
@@ -19,16 +19,17 @@
   --costume: #c76a86; /* dusty rose */
 
   /* canvas palette (read by main.ts) */
-  --c-bg: #f4f1eb;
-  --c-surface: #fffdf9;
-  --c-shadow: rgba(40, 30, 20, 0.38);
-  --c-ink: #2a1f17;
-  --c-text: #2a1f17;
-  --c-muted: #6e6152;
-  --c-grid: #ddd7cc;
-  --c-grid-faint: #ebe7df;
-  --c-axis: #f4f1eb;
-  --c-unseen: #9b8e78;
+  --c-bg: #f2f2f2;
+  --c-surface: #ffffff;
+  --c-cutout: #f6f6f6; /* production-company cut-outs: just lighter than the background */
+  --c-shadow: rgba(0, 0, 0, 0.3);
+  --c-ink: #1a1a1a;
+  --c-text: #222222;
+  --c-muted: #666666;
+  --c-grid: #dadada;
+  --c-grid-faint: #e9e9e9;
+  --c-axis: #f2f2f2;
+  --c-unseen: #999999;
   --c-director: var(--director);
   --c-writer: var(--writer);
   --c-actor: var(--actor);
@@ -40,12 +41,12 @@
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #1c1a20;
-    --surface: #24212a;
-    --surface-2: #2f2b35;
-    --text: #efe6d3;
-    --muted: #a89f8e;
-    --line: #3a3541;
+    --bg: #1c1c1c;
+    --surface: #242424;
+    --surface-2: #2e2e2e;
+    --text: #ececec;
+    --muted: #a0a0a0;
+    --line: #383838;
     --shadow: 0 10px 40px rgba(0, 0, 0, 0.55);
     --director: #e0603f;
     --writer: #83a043;
@@ -54,26 +55,27 @@
     --composer: #b88426;
     --editor: #b07ad0;
     --costume: #c46a86;
-    --c-bg: #1c1a20;
-    --c-surface: #2a2630;
+    --c-bg: #1c1c1c;
+    --c-surface: #2a2a2a;
+    --c-cutout: #212121;
     --c-shadow: rgba(0, 0, 0, 0.7);
-    --c-ink: #0c0a0e;
-    --c-text: #efe6d3;
-    --c-muted: #a89f8e;
-    --c-grid: #36313d;
-    --c-grid-faint: #24212a;
-    --c-axis: #1c1a20;
-    --c-unseen: #7a7266;
+    --c-ink: #0a0a0a;
+    --c-text: #ececec;
+    --c-muted: #a0a0a0;
+    --c-grid: #353535;
+    --c-grid-faint: #242424;
+    --c-axis: #1c1c1c;
+    --c-unseen: #777777;
     color-scheme: dark;
   }
 }
 :root[data-theme="dark"] {
-  --bg: #1c1a20;
-  --surface: #24212a;
-  --surface-2: #2f2b35;
-  --text: #efe6d3;
-  --muted: #a89f8e;
-  --line: #3a3541;
+  --bg: #1c1c1c;
+  --surface: #242424;
+  --surface-2: #2e2e2e;
+  --text: #ececec;
+  --muted: #a0a0a0;
+  --line: #383838;
   --shadow: 0 10px 40px rgba(0, 0, 0, 0.55);
   --director: #e0603f;
   --writer: #83a043;
@@ -82,16 +84,17 @@
   --composer: #b88426;
   --editor: #b07ad0;
   --costume: #c46a86;
-  --c-bg: #1c1a20;
-  --c-surface: #2a2630;
+  --c-bg: #1c1c1c;
+  --c-surface: #2a2a2a;
+    --c-cutout: #212121;
   --c-shadow: rgba(0, 0, 0, 0.7);
-  --c-ink: #0c0a0e;
-  --c-text: #efe6d3;
-  --c-muted: #a89f8e;
-  --c-grid: #36313d;
-  --c-grid-faint: #24212a;
-  --c-axis: #1c1a20;
-  --c-unseen: #7a7266;
+  --c-ink: #0a0a0a;
+  --c-text: #ececec;
+  --c-muted: #a0a0a0;
+  --c-grid: #353535;
+  --c-grid-faint: #242424;
+  --c-axis: #1c1c1c;
+  --c-unseen: #777777;
   color-scheme: dark;
 }
 

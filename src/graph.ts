@@ -55,6 +55,8 @@ export interface Line {
   films: FilmNode[]; // in release order (may include films not in the library)
   roles: Map<string, Kind[]>; // film id -> their role(s) on it
   weights: Map<string, number>; // film id -> tension weight
+  /** acting credits billed below the cutoff (not part of the line, except when this person is isolated) */
+  extra?: FilmNode[];
 }
 
 export interface Link {
@@ -112,6 +114,8 @@ export function buildGraph(movies: Movie[], p: GraphParams): Graph {
   const dated = movies.filter((m) => m.year);
   type Person = { id: string; name: string; credits: Record<Kind, number>; films: Map<string, { m: Movie; roles: Kind[]; billing?: number }> };
   const people = new Map<string, Person>();
+  // acting credits below the billing cutoff, per person: kept aside for when that person is isolated
+  const deep = new Map<string, Map<string, { m: Movie; pos: number }>>();
   const zero = () => Object.fromEntries(ROLES.map((k) => [k, 0])) as Record<Kind, number>;
 
   for (const m of dated)
@@ -119,7 +123,14 @@ export function buildGraph(movies: Movie[], p: GraphParams): Graph {
       if (!p.roles[kind].on) continue;
       const seen = new Set<string>();
       let credited = m.people.filter((x) => x.type === ROLE_TYPE[kind] && !seen.has(x.id) && seen.add(x.id));
-      if (kind === "actor" && p.billing > 0) credited = credited.slice(0, p.billing);
+      if (kind === "actor" && p.billing > 0) {
+        credited.slice(p.billing).forEach((person, i) => {
+          let d = deep.get(person.id);
+          if (!d) deep.set(person.id, (d = new Map()));
+          if (!d.has(m.id)) d.set(m.id, { m, pos: p.billing + i });
+        });
+        credited = credited.slice(0, p.billing);
+      }
       credited.forEach((person, pos) => {
         let c = people.get(person.id);
         if (!c) people.set(person.id, (c = { id: person.id, name: person.name, credits: zero(), films: new Map() }));
@@ -175,6 +186,27 @@ export function buildGraph(movies: Movie[], p: GraphParams): Graph {
     lines.push(line);
     byPerson.set(line.key, line);
     for (const n of films) n.lines.push(line);
+  }
+
+  // each person's low-billed films (shared nodes where the film is already in the graph, so isolating them
+  // still meets everyone else on it)
+  const loose = new Map<string, FilmNode>();
+  for (const line of lines) {
+    const d = deep.get(line.key);
+    if (!d) continue;
+    const extra: FilmNode[] = [];
+    for (const [id, { m }] of d) {
+      if (line.roles.has(id)) continue;
+      let n = byFilm.get(id) ?? loose.get(id);
+      if (!n) {
+        const t = releaseTime(m);
+        loose.set(id, (n = { m, t, year: new Date(t).getUTCFullYear(), y: 0, lines: [] }));
+      }
+      extra.push(n);
+      line.roles.set(id, ["actor"]);
+      line.weights.set(id, 0.1);
+    }
+    if (extra.length) line.extra = extra.sort((a, b) => a.t - b.t);
   }
 
   return { nodes: [...byFilm.values()], lines, links: lines.flatMap(linksFor), byFilm, byPerson, qualifying };
@@ -304,8 +336,10 @@ export function isolateGraph(full: Graph, center: IsoCenter, opts: { minShared?:
   }
   const person = full.byPerson.get(center.key);
   if (!person) return null;
+  // an isolated person gets every film they're credited on, however low the billing
+  const films = person.extra ? [...person.films, ...person.extra].sort((a, b) => a.t - b.t) : person.films;
   const shared = new Map<Line, number>();
-  for (const f of person.films) for (const l of f.lines) if (l !== person) shared.set(l, (shared.get(l) ?? 0) + 1);
+  for (const f of films) for (const l of f.lines) if (l !== person) shared.set(l, (shared.get(l) ?? 0) + 1);
   // threshold: fixed, or (auto) the smallest number of shared films, from 2 up, that keeps the isolation to
   // at most maxPeople people
   let min = opts.minShared ?? 2;
@@ -313,6 +347,6 @@ export function isolateGraph(full: Graph, center: IsoCenter, opts: { minShared?:
     const max = opts.maxPeople ?? 30;
     while ([...shared.values()].filter((k) => k >= min).length > max && min < 20) min++;
   }
-  const g = subgraph(full, [person, ...[...shared].filter(([, k]) => k >= min).map(([l]) => l)]);
+  const g = subgraph(full, [person, ...[...shared].filter(([, k]) => k >= min).map(([l]) => l)], (l) => (l === person ? films : l.films));
   return Object.assign(g, { minShared: min });
 }
