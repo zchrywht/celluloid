@@ -1177,6 +1177,7 @@ function draw() {
   ctx.fillRect(0, 0, W, H);
   drawYearGrid(); // printed on the background, so the company cut-outs knock it out
   if (settings.studios) drawStudios();
+  drawStudioTitle();
 
   const { focus, emph, thick } = focusState();
   const anyFocus = focus.size > 0;
@@ -1746,7 +1747,11 @@ function studioAt(mx: number, my: number): string | null {
   if (!settings.studios || !graph) return null;
   const s = transform.k / refK();
   const x = (mx - transform.x) / s, y = (my - transform.y) / s;
-  for (let i = drawnStudios.length - 1; i >= 0; i--) if (hitCtx.isPointInPath(drawnStudios[i].path, x, y)) return drawnStudios[i].studio;
+  for (let i = drawnStudios.length - 1; i >= 0; i--) {
+    const st = drawnStudios[i].studio;
+    if (studioPinned && st !== studioPinned) continue; // (faded out while another is clicked)
+    if (hitCtx.isPointInPath(drawnStudios[i].path, x, y)) return st;
+  }
   return null;
 }
 
@@ -1782,7 +1787,7 @@ function studioShapes(): StudioShape[] {
     for (let i = 0; i + 1 < l.films.length; i++) {
       const a = l.films[i];
       const s = studioOf.get(a.m.id);
-      if (!s || (own && !own.has(a.m.id)) || (studioPinned && s !== studioPinned)) continue;
+      if (!s || (own && !own.has(a.m.id))) continue; // (all companies' zones, even with one clicked: the others fade)
       let b: FilmNode | undefined;
       for (let j = i + 1; j <= Math.min(l.films.length - 1, i + 1 + GAP); j++)
         if (studioOf.get(l.films[j].m.id) === s && (!own || own.has(l.films[j].m.id))) {
@@ -1933,15 +1938,21 @@ function studioLabel(name: string) {
 const press = new Map<string, number>();
 let pressStep = 0.016; // seconds since the last frame (set once per frame in drawStudios)
 let pressAt = 0;
-function pressOf(studio: string, pressed: boolean) {
-  const target = pressed ? 1 : 0;
-  const cur = press.get(studio) ?? 0;
-  let next = cur + (target - cur) * Math.min(1, pressStep * 12); // eases in over ~0.25s
+/** One frame of easing toward a target (over ~0.25s), asking for another frame until it gets there. */
+function easeToward(cur: number, target: number) {
+  let next = cur + (target - cur) * Math.min(1, pressStep * 12);
   if (Math.abs(next - target) <= 0.01) next = target;
   else requestDraw();
+  return next;
+}
+function pressOf(studio: string, pressed: boolean) {
+  const next = easeToward(press.get(studio) ?? 0, pressed ? 1 : 0);
   press.set(studio, next);
   return next;
 }
+
+/** How visible each company's zones (and their names) are, 0-1: the others fade while one is hovered or clicked. */
+const zoneVis = new Map<string, number>();
 
 function drawStudios() {
   const now = performance.now();
@@ -1961,6 +1972,10 @@ function drawStudios() {
   if (c?.type === "company") mine.add(c.name);
   const shapes = [...studioShapes()].sort((a, b) => +mine.has(a.studio) - +mine.has(b.studio) || +(a.studio === studioHover) - +(b.studio === studioHover) || b.size - a.size);
   drawnStudios = shapes;
+  const focusCo = studioPinned ?? studioHover;
+  for (const st of new Set(shapes.map((sh) => sh.studio)))
+    zoneVis.set(st, easeToward(zoneVis.get(st) ?? 1, !focusCo || st === focusCo ? 1 : 0));
+  const vis = (st: string) => zoneVis.get(st) ?? 1;
   const s = transform.k / refK();
   const big = new Path2D();
   big.rect(-1e6, -1e6, 2e6, 2e6);
@@ -1968,8 +1983,11 @@ function drawStudios() {
   ctx.translate(transform.x, transform.y);
   ctx.scale(s, s);
   for (const sh of shapes) {
+    const v = vis(sh.studio);
+    if (v <= 0.01) continue;
     // the cut-out: off-white, with an inner shadow (clip to the shape, then fill everything outside it with a
     // shadow that falls inward). Each shape is drawn whole, covering whatever it overlaps.
+    ctx.globalAlpha = v;
     ctx.fillStyle = colors.cutout;
     ctx.fill(sh.path);
     ctx.save();
@@ -1983,11 +2001,12 @@ function drawStudios() {
     ctx.shadowOffsetX = lerp(1, 2, p);
     ctx.shadowOffsetY = lerp(1.5, 3, p);
     ctx.fillStyle = colors.bg;
-    ctx.globalAlpha = lerp(0.5, 0.85, p);
+    ctx.globalAlpha = lerp(0.5, 0.85, p) * v;
     ctx.fill(rim, "evenodd");
     ctx.globalAlpha = 1;
     ctx.restore();
   }
+  ctx.globalAlpha = 1;
   ctx.restore();
 
   // labels: gray capitals set along an outline a little outside the shape, near the run that made it. Laid out
@@ -1997,9 +2016,15 @@ function drawStudios() {
   ctx.translate(transform.x, transform.y);
   ctx.scale(s, s);
   if (printStyle(FONT, s) <= 0.01) shapes.length = 0;
+  ctx.font = `500 ${FONT}px ${STUDIO_FACE}`;
+  ctx.globalAlpha *= studioNamesAlpha(); // (fading out while a company's large name fades in: see drawStudioTitle)
+  const nameAlpha = ctx.globalAlpha;
+  const titled = nameAlpha <= 0.01;
   const placed: { x: number; y: number; studio: string }[] = [];
   const vx0 = -transform.x / s, vy0 = -transform.y / s, vx1 = (W - transform.x) / s, vy1 = (H - transform.y) / s; // view, in reference px
-  for (const sh of shapes) {
+  for (const sh of titled ? [] : shapes) {
+    if (vis(sh.studio) <= 0.01) continue;
+    ctx.globalAlpha = nameAlpha * vis(sh.studio); // (fading with its zones)
     const text = studioLabel(sh.studio).toUpperCase();
     const widths = [...text].map((ch) => ctx.measureText(ch).width + SPACE);
     const w = widths.reduce((a, b) => a + b, 0) - SPACE;
@@ -2080,6 +2105,100 @@ function drawStudios() {
   }
   ctx.restore();
   ctx.letterSpacing = "0px";
+}
+
+/**
+ * The active distributor (a clicked zone, or the studio whose view this is) named large on the background, like a
+ * region on an old map: widely spaced capitals along a gentle curve fitted through its films, spanning them, so
+ * it still reads when zoomed out. Drawn behind the timelines.
+ */
+const activeStudio = () => {
+  const iso = isoCenter();
+  return studioPinned ?? (iso?.type === "company" ? iso.name : null);
+};
+/** The face for type printed on the background by company (the zones' names and the active one's title). */
+const STUDIO_FACE = `"Bodoni Moda", Didot, Georgia, serif`;
+/** How visible each company's large name is (0-1), eased like the zones' press (see pressOf). */
+const titleFade = new Map<string, number>();
+/** Where each company's large name goes, chosen at random each time it's shown (kept until it has faded out). */
+const titleSpot = new Map<string, { top: boolean; frac: number; pos: number }>();
+
+function drawStudioTitle() {
+  const active = activeStudio();
+  if (active && !titleFade.has(active)) titleFade.set(active, 0);
+  for (const [name, f] of titleFade) {
+    const next = easeToward(f, name === active ? 1 : 0);
+    if (next <= 0 && name !== active) {
+      titleFade.delete(name);
+      titleSpot.delete(name);
+      continue;
+    }
+    titleFade.set(name, next);
+    drawStudioName(name, next);
+  }
+}
+
+/** How faded the zones' own names are: they give way to a large name while one shows. */
+const studioNamesAlpha = () => 1 - Math.max(0, ...titleFade.values());
+
+function drawStudioName(name: string, fade: number) {
+  if (!graph?.nodes.length || fade <= 0.01) return;
+  const fam = companyFamily(name);
+  const iso = isoCenter();
+  const own = iso?.type === "company" && companyFamily(iso.name) === fam ? new Set(companyFilms(fam).map((n) => n.m.id)) : null;
+  const films = graph.nodes.filter((n) => (own ? own.has(n.m.id) : studioOf.get(n.m.id) === name));
+  if (!films.length) return;
+  let spot = titleSpot.get(name);
+  // chosen at random each time: above or below, how wide, and where along the films
+  if (!spot) titleSpot.set(name, (spot = { top: Math.random() < 0.5, frac: 0.5 + Math.random() * 0.4, pos: Math.random() }));
+  // A gentle arc of a large circle just above or below the company's films (its knockouts), bowed around them.
+  const pts = films.map((n) => [sx(n), sy(n)] as [number, number]);
+  const fx0 = d3.min(pts, (p) => p[0])!, fx1 = d3.max(pts, (p) => p[0])!;
+  const chars = [...studioLabel(name).toUpperCase()];
+  const MIN = 12, MAX = 40; // screen px
+  let arc = (fx1 - fx0) * spot.frac;
+  const size = Math.max(MIN, Math.min(MAX, arc / (chars.length * 2)));
+  arc = Math.max(arc, chars.length * size * 1.4);
+  const mid = fx0 + arc / 2 + (fx1 - fx0 - arc) * spot.pos; // (the arc's middle)
+  const R = Math.max(300, arc * 1.2); // a large circle: a gentle bow
+  // the circle's center, below the arc when it's above the films (arched over them) and above it when below
+  // (cupped under them), set so the arc just clears the films near it
+  const near = pts.filter(([x]) => Math.abs(x - mid) <= arc / 2 + size);
+  const gap = size * 1.2 + dotR() * 3; // (clear of the knockouts around the films)
+  const rise = (x: number) => Math.sqrt(Math.max(0, R * R - (x - mid) ** 2));
+  const centerFor = (top: boolean) =>
+    top ? d3.min(near, ([x, y]) => y - gap + rise(x))! : d3.max(near, ([x, y]) => y + gap - rise(x))!;
+  // (the other side if this one would leave the screen)
+  const fits = (top: boolean) => {
+    const apex = top ? centerFor(true) - R : centerFor(false) + R;
+    return apex > AXIS_H + size && apex < H - size;
+  };
+  const top = fits(spot.top) || !fits(!spot.top) ? spot.top : !spot.top;
+  const cy = centerFor(top);
+  const span = arc / R;
+  ctx.save();
+  // the same ink as the zones' own names (see printStyle), only larger
+  ctx.font = `500 ${size}px ${STUDIO_FACE}`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = colors.muted;
+  ctx.globalAlpha = 0.3 * fade;
+  ctx.shadowColor = colors.muted;
+  ctx.shadowBlur = size / PRINT_SIZE;
+  // letters evenly spaced along the arc, left to right (tops away from the circle's center above, toward it below)
+  const n = chars.length;
+  const step = n > 1 ? (span - size / R) / (n - 1) : 0;
+  chars.forEach((ch, k) => {
+    if (ch === " ") return;
+    const off = n > 1 ? -span / 2 + size / R / 2 + k * step : 0; // left to right
+    const a = top ? -Math.PI / 2 + off : Math.PI / 2 - off;
+    ctx.save();
+    ctx.translate(mid + R * Math.cos(a), cy + R * Math.sin(a));
+    ctx.rotate(top ? a + Math.PI / 2 : a - Math.PI / 2);
+    ctx.fillText(ch, 0, 0);
+    ctx.restore();
+  });
+  ctx.restore();
 }
 
 /**
