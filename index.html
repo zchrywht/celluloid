@@ -4,12 +4,8 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Celluloid</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:opsz,wght@6..96,500;6..96,700&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@400;500;600&family=Inter:wght@400;500;600&display=swap"
-      rel="stylesheet"
-    />
+    <!-- Adobe Fonts: Bodega Serif (display, print), Courier Std (tags, as in screenplays), Futura PT (text and titles) -->
+    <link rel="stylesheet" href="https://use.typekit.net/zcy3rbt.css" />
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
@@ -25,9 +21,9 @@
           <ul id="results" class="results" hidden></ul>
         </div>
         <div class="box rand rand-person">
-          <button id="randomPerson" type="button">Random</button>
+          <button id="randomPerson" type="button">Random:</button>
           <button id="randomRole" type="button" class="role-pick" aria-haspopup="true" aria-expanded="false" aria-label="Role of the random person"></button>
-          <ul id="roleMenu" class="role-menu" hidden></ul>
+          <ul id="roleMenu" class="role-menu company-menu" hidden></ul>
         </div>
         <nav id="trail" class="trail" aria-label="Recent films and people" hidden></nav>
       </div>
@@ -36,27 +32,38 @@
           <div id="panelBody"></div>
         </section>
         <section class="roles-free" aria-label="Roles">
-          <div id="roleRows" class="role-stack" title="People with 3 or more credits in a role get a line; the number is how many qualify"></div>
           <div class="company-pick">
-            <button id="companyBtn" type="button" class="role-btn tag" style="--line-c:var(--muted);--tag:var(--text)" aria-haspopup="true" aria-expanded="false"><span class="label">Studio</span><span class="num" id="companyCount"></span><span class="caret"></span></button>
+            <button id="companyBtn" type="button" class="role-btn tag" style="--line-c:var(--muted);--tag:var(--text)" aria-haspopup="true" aria-expanded="false"><span class="label" id="companyLabel">Studio</span><span class="caret"></span><span class="num" id="companyCount"></span></button>
             <ul id="companyMenu" class="role-menu company-menu" hidden></ul>
           </div>
+          <div id="roleRows" class="role-stack" title="People with 3 or more credits in a role get a line; the number is how many qualify"></div>
         </section>
-        <section class="box card">
-          <h2>Layout</h2>
-          <div class="ctl" title="In a person's view, how many films someone must share with them to appear (raised automatically when there'd be more than 20 people)">
-            <span class="ctl-label">Collaborators</span>
+        <section class="roles-free layout" aria-label="Layout">
+          <div class="role-btn tag ctl-tag" style="--line-c:var(--muted);--tag:var(--text)" title="In a person's or studio's view, how many films someone must share with it to appear (raised automatically when there'd be more than 20 people)">
+            <span class="label">Collaborators</span>
             <span class="stepper">
               <button id="collabLess" type="button" aria-label="Fewer shared films (more people)">−</button>
               <span class="end" id="collabValue"></span>
               <button id="collabMore" type="button" aria-label="More shared films (fewer people)">+</button>
             </span>
           </div>
-          <div class="ctl buttons">
-            <button id="tighter" type="button" title="Pull each person's films closer together">Tighter</button>
-            <button id="looser" type="button" title="Push unrelated films further apart">Looser</button>
-            <button id="fit" type="button" title="Fit everything (F)">Fit</button>
+          <div class="role-btn tag ctl-tag" style="--line-c:var(--muted);--tag:var(--text)" title="How strongly each person's films pull together, against unrelated films pushing apart">
+            <span class="label">Tension</span>
+            <span class="stepper">
+              <button id="looser" type="button" aria-label="Less tension (unrelated films further apart)">−</button>
+              <span class="end track" aria-hidden="true"><span class="fill" id="tensionFill"></span></span>
+              <button id="tighter" type="button" aria-label="More tension (each person's films closer together)">+</button>
+            </span>
           </div>
+          <div class="role-btn tag ctl-tag" style="--line-c:var(--muted);--tag:var(--text)" title="How strongly lines resist bending">
+            <span class="label">Stiffness</span>
+            <span class="stepper">
+              <button id="stiffLess" type="button" aria-label="Less stiff (lines bend more)">−</button>
+              <span class="end track" aria-hidden="true"><span class="fill" id="stiffFill"></span></span>
+              <button id="stiffMore" type="button" aria-label="Stiffer (lines straighter)">+</button>
+            </span>
+          </div>
+          <button id="fit" type="button" class="role-btn tag" style="--line-c:var(--muted);--tag:var(--text)" title="Fit everything (F)"><span class="label">Fit</span></button>
         </section>
       </aside>
     </div>

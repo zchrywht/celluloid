@@ -12,9 +12,11 @@
   --shadow: 0 10px 40px rgba(0, 0, 0, 0.18);
   --panel-shadow: 0 0 8px rgba(0, 0, 0, 0.36); /* soft and centered, like a cel lifted just off the background (a touch deeper: panels are faded as a whole, shadow too) */
   --ink: #4a4a4a; /* panel borders and rules: dark gray */
-  --display: "Bodoni Moda", "Didot", Georgia, serif;
-  --ui: "IBM Plex Sans Condensed", "Arial Narrow", system-ui, sans-serif;
-  --mono: "IBM Plex Mono", ui-monospace, monospace;
+  --display: "bodega-serif", Georgia, serif;
+  --ui: "futura-pt", Futura, "Century Gothic", system-ui, sans-serif;
+  --mono: "courier-std", "Courier New", ui-monospace, monospace;
+  --title: "futura-pt", Futura, "Century Gothic", system-ui, sans-serif; /* film titles, on the graph and in the history */
+  --print: "bodega-serif", Georgia, serif; /* type printed on the background: the year numbers */
 
   --director: #c4452c; /* authorship */
   --writer: #e07a52; /* authorship */
@@ -176,7 +178,7 @@ canvas:active { cursor: grabbing; }
 }
 .top { align-self: flex-start; flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: flex-start; align-content: flex-start; gap: 10px; }
 .search-box { display: flex; align-items: center; gap: 14px; padding: 8px 10px 8px 14px; }
-.search-box h1 { font: 650 20px/1 Fraunces, Georgia, serif; letter-spacing: -0.01em; margin: 0; }
+.search-box h1 { font: 650 20px/1 var(--display); letter-spacing: -0.01em; margin: 0; }
 .search { position: relative; }
 .search input {
   width: 240px;
@@ -328,7 +330,7 @@ kbd { font: inherit; font-size: 10.5px; padding: 0 4px; border: 1px solid var(--
   line-height: 1;
   cursor: pointer;
 }
-.panel h2 { font: 650 22px/1.15 Fraunces, Georgia, serif; margin: 0 0 4px; }
+.panel h2 { font: 650 22px/1.15 var(--display); margin: 0 0 4px; }
 .panel .kind { display: flex; align-items: center; margin: 0 0 4px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
 .panel .orig { margin: 0 0 4px; color: var(--muted); font-style: italic; }
 .panel .meta { margin: 0 0 8px; color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -338,7 +340,7 @@ kbd { font: inherit; font-size: 10.5px; padding: 0 4px; border: 1px solid var(--
 .panel a.person:hover { text-decoration-color: var(--text); }
 .pill { display: inline-block; padding: 2px 8px; border-radius: 99px; background: var(--surface-2); color: var(--muted); font-size: 11px; font-weight: 500; }
 .pill.on { background: var(--text); color: var(--bg); }
-.tagline { font: italic 500 14px/1.4 Fraunces, Georgia, serif; color: var(--muted); margin: 12px 0 6px; }
+.tagline { font: italic 500 14px/1.4 var(--display); color: var(--muted); margin: 12px 0 6px; }
 .overview { margin: 6px 0 14px; line-height: 1.55; }
 .panel dl { display: grid; grid-template-columns: auto 1fr; gap: 5px 12px; margin: 0 0 8px; }
 .panel dt { color: var(--muted); display: flex; align-items: center; white-space: nowrap; }
@@ -688,7 +690,8 @@ kbd { font: inherit; font-size: 10.5px; padding: 0 4px; border: 1px solid var(--
 .company-pick .role-btn { color: var(--text); }
 .company-pick .caret { width: 0; height: 0; margin-left: 2px; border: 4px solid transparent; border-top-color: currentColor; border-bottom: 0; }
 .company-menu { left: 0; right: 0; top: 100%; max-height: 340px; overflow-y: auto; scrollbar-width: thin; }
-.company-menu button { display: flex; justify-content: space-between; gap: 12px; }
+.company-menu button { display: flex; justify-content: space-between; gap: 12px; font: 400 12px var(--mono); letter-spacing: 0; text-transform: none; }
+.company-pick .label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .company-menu .n { font: 11px var(--mono); opacity: 0.7; letter-spacing: 0; }
 /* a panel with an open menu sits above the panels after it */
 .box:has(.role-menu:not([hidden])) { z-index: 50; opacity: 1; }
@@ -906,3 +909,111 @@ a.photo-frame { cursor: pointer; }
   box-shadow: inset 0 0 0 var(--rim) var(--line-c) !important;
 }
 .tag.role-btn::after, .trail button.person.tag::after { display: none; }
+
+/* the details panel is always the same height, whatever it shows: it takes all the sidebar's height that the
+   controls below it don't (and scrolls inside, see .scroll), so nothing below it moves */
+.sidebar > .panel { flex: 1 1 0; }
+.sidebar > .panel:not(.open) { visibility: hidden; }
+
+/* a studio's panel: its logo above its name, as large as fits without crowding (logos are all shapes) */
+.panel .co-logo { display: block; max-width: 70%; max-height: 64px; margin: 2px 0 14px; object-fit: contain; object-position: left center; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .panel .co-logo { filter: invert(1) hue-rotate(180deg); } }
+:root[data-theme="dark"] .panel .co-logo { filter: invert(1) hue-rotate(180deg); }
+.panel .scroll .bio { margin: 6px 0 12px; font: 400 13px/1.45 var(--ui); }
+
+/* layout controls: tags like the roles above (no heading, the same type), each with a stepper on the right: −, a
+   readout, + (the collaborator threshold as a number, tension as a gauge between its ends) */
+.roles-free.layout { gap: 6px; }
+.ctl-tag { cursor: default; align-items: center; }
+.ctl-tag .stepper { margin-left: auto; display: inline-flex; align-items: center; gap: 0; }
+.ctl-tag .stepper button {
+  width: 22px; height: 20px; padding: 0; border: 1px solid var(--muted); background: var(--panel-solid);
+  color: var(--text); font: 400 12px var(--mono); cursor: pointer;
+}
+.ctl-tag .stepper button:hover:not(:disabled) { background: var(--text); color: var(--surface); }
+.ctl-tag .stepper button:disabled { opacity: 0.3; cursor: default; }
+.ctl-tag .stepper .end {
+  display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; width: 84px; height: 20px;
+  padding: 0 6px; border-top: 1px solid var(--muted); border-bottom: 1px solid var(--muted);
+  font: 400 11.5px var(--mono); color: var(--text);
+}
+.ctl-tag .stepper .track { justify-content: flex-start; }
+.ctl-tag .stepper .track .fill { display: block; height: 6px; background: var(--text); opacity: 0.75; }
+.roles-free.layout #fit { justify-content: center; cursor: pointer; }
+.roles-free.layout #fit .label { flex: none; }
+/* (the same height as the role tags: the stepper takes the place of their padding) */
+.roles-free .role-btn.tag.ctl-tag { padding: 4px 7px 4px 12px !important; min-height: 30px; box-sizing: border-box; }
+
+/* the top bar, like the sidebar's tags: as tall as they are, white panels with a thin outline, the same type */
+:root { --top-h: 30px; }
+.box.search, .box.rand, .trail button {
+  border-radius: 0 !important;
+  background: var(--panel-solid) !important;
+  filter: drop-shadow(0 0 1.2px color-mix(in srgb, var(--muted) 45%, transparent)) drop-shadow(1.5px 2px 2.5px var(--c-shadow));
+}
+.box.search, .box.rand { box-shadow: inset 0 0 0 1px var(--text) !important; color: var(--text) !important; }
+.box.search { padding: 0 12px; }
+.box.search input { color: var(--text); font: 400 12px var(--mono); letter-spacing: 0; text-transform: none; }
+.box.search input::placeholder { color: var(--muted); }
+.box.search input::-webkit-search-cancel-button { filter: none; }
+.box.rand { font: 400 12px var(--mono) !important; letter-spacing: 0 !important; text-transform: none !important; padding: 0 12px !important; }
+.box.rand:hover { background: color-mix(in srgb, var(--text) 5%, var(--panel-solid)) !important; }
+.rand-person .role-pick::after { margin-left: 6px; }
+.trail button.film { font: 400 12px var(--mono); letter-spacing: 0; text-transform: none; padding: 0 12px; box-shadow: inset 0 0 0 1px var(--grid) !important; }
+.trail button.film[aria-current="true"], .trail button.film:hover { color: var(--text); box-shadow: inset 0 0 0 1px var(--text) !important; }
+.trail button.person { padding-top: 0; padding-bottom: 0; }
+/* a studio: like the others, outlined like the Studio menu's tag */
+.trail button.company {
+  font: 400 12px var(--mono); letter-spacing: 0; text-transform: none; color: var(--text); padding: 0 12px;
+  box-shadow: inset 0 0 0 1px var(--muted) !important; transition: none;
+}
+.trail button.company[aria-current="true"], .trail button.company:hover { box-shadow: inset 0 0 0 2px var(--muted) !important; }
+
+/* search and random in the panels' reading face */
+.box.search input, .box.rand { font: 400 13px var(--ui) !important; }
+/* the history: set apart from search and random, newest first, with arrows back to where you came from */
+.trail { margin-left: 22px; gap: 6px; align-items: center; }
+.trail-arrow { color: var(--muted); font: 400 16px var(--ui); user-select: none; }
+/* films as their title labels on the graph: condensed spaced capitals on a white label, no outline; the current
+   one inverted, like the current film's label */
+.trail button.film { font: 600 11px var(--title); letter-spacing: 1px; text-transform: uppercase; color: var(--text); box-shadow: none !important; }
+.trail button.film:hover { box-shadow: inset 0 0 0 1px var(--text) !important; }
+.trail button.film[aria-current="true"] { background: var(--text) !important; color: var(--surface); box-shadow: none !important; }
+
+/* top bar, revised: search a well pressed into the background (shadow inside, no outline); search and random
+   in the role tags' type, with the same bloom; random outlined like the Studio menu's tag; the history at the
+   right, beside the panel */
+.box.search { box-shadow: inset 1.5px 2.5px 5px rgba(0, 0, 0, 0.28) !important; background: var(--c-cutout) !important; filter: none; }
+.box.search input, .box.rand { font: 400 12px var(--mono) !important; letter-spacing: 0 !important; color: var(--text) !important; text-shadow: 0 0 2.5px color-mix(in srgb, var(--text) 45%, transparent); }
+.box.search input::placeholder { color: var(--muted); text-shadow: 0 0 2.5px color-mix(in srgb, var(--muted) 45%, transparent); }
+.box.rand { box-shadow: inset 0 0 0 1px var(--muted) !important; }
+.rand-person .role-pick { text-decoration: none; }
+.rand-person .role-menu { left: 0; right: auto; min-width: 220px; }
+.trail { margin-left: auto; }
+.trail button.film[aria-current="true"] { background: var(--panel-solid) !important; color: var(--text); box-shadow: inset 0 0 0 1px var(--text) !important; }
+.rand-person .role-menu.company-menu { max-height: none; overflow: visible; }
+.box.search { background: var(--panel-solid) !important; }
+.rand-person .role-pick { text-decoration: underline; text-underline-offset: 3px; }
+.rand-person .role-menu.company-menu { top: calc(100% + 4px); right: auto; }
+
+/* hover cards: in the panel's ink (the plain tooltip's gray lines don't apply inside them) */
+.tip .mini-panel, .tip .mini-panel div { color: var(--text); margin-top: 0; }
+.tip .mini-panel div { font-size: inherit; }
+/* (long credit lists wrap instead of stretching the card) */
+.mini-panel .head > div:first-child { max-width: 320px; }
+.mini-panel .sheet td:first-child { align-items: flex-start; }
+
+/* hover cards spaced like the panel's header: the same margins, type and line spacing (a slightly smaller title
+   and picture) */
+.mini-panel { font: 400 13px/1.35 var(--ui); }
+.mini-panel .head { gap: 14px; padding: 14px; }
+.mini-panel h2 { font: 700 24px/1.02 var(--display); margin: 0 0 10px; max-width: none; }
+.mini-panel .life { font: 11.5px var(--mono); color: var(--muted); margin: -4px 0 6px; }
+.mini-panel .meta { font: 11.5px var(--mono); color: var(--muted); margin: 0; }
+.mini-panel .sheet { margin-top: 14px; }
+.mini-panel .sheet td { padding: 0; font: 400 13px/1.35 var(--ui); }
+.mini-panel .sheet td .swatch { margin-top: 5.75px; flex: none; }
+.mini-panel .who-line { margin: 8px 0 0; font: 400 13px/1.35 var(--ui); }
+.mini-panel .meta + .who-line { margin-top: 14px; }
+.mini-panel .photo { width: 80px; }
+.mini-panel .meta { display: block; } /* (as in the panel: a flex row dropped the spaces around " · ") */

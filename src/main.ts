@@ -87,7 +87,7 @@ const settings = {
   spread: 40,
   tension: 40, // derived from spread (see applySpread): how strongly each person's consecutive films pull together
   repulsion: 12, // derived from spread: how strongly unrelated films push each other apart
-  straightness: 40, // fixed: how strongly each film is pulled onto the straight path between its line neighbors
+  straightness: 40, // the Stiffness control (0-100): how strongly each film is pulled onto the straight path between its line neighbors
   landing: 150, // people on the landing view
   glow: true, // cel-style glow on lines and drop shadows on films
   studios: true, // production-company blobs behind the graph
@@ -144,6 +144,17 @@ function resize() {
 }
 
 const colors: Record<string, string> = {};
+/** The typefaces the canvas draws with, read from the page's font variables (so CSS and canvas always agree). */
+const fonts = {
+  display: `"bodega-serif", Georgia, serif`, // studio names on the background (and the panels' headings)
+  mono: `"courier-std", "Courier New", ui-monospace, monospace`, // name tags
+  title: `"futura-pt", Futura, "Century Gothic", system-ui, sans-serif`, // film titles
+  print: `"bodega-serif", Georgia, serif`, // year numbers
+};
+function readFonts() {
+  const cs = getComputedStyle(document.documentElement);
+  for (const k of Object.keys(fonts) as (keyof typeof fonts)[]) fonts[k] = cs.getPropertyValue(`--${k}`).trim() || fonts[k];
+}
 function readColors() {
   const cs = getComputedStyle(document.documentElement);
   for (const k of ["bg", "surface", "panel", "cutout", "shadow", "ink", "text", "muted", "grid", "grid-faint", "axis", "unseen", ...ROLES])
@@ -1046,23 +1057,10 @@ function halfSprocket(p: CanvasRenderingContext2D | Path2D, x: number, y: number
  * person's line passes through it, so the line shows underneath. Films not in the corpus get diamond holes.
  * No outlines: plates stand off the background by their shadow.
  */
-function drawFilms(nodes: FilmNode[], r: number, muted = false) {
+function drawFilms(nodes: FilmNode[], r: number) {
   const seen = new Path2D(), unseen = new Path2D();
   for (const n of nodes) {
     platePath(n.m.user.played && !n.m.external ? seen : unseen, n, r);
-  }
-  if (muted) {
-    // set back but still legible (a company's other films): soft gray plates, and paper ones with a gray edge
-    ctx.fillStyle = colors.muted;
-    ctx.globalAlpha = 0.45;
-    ctx.fill(seen, "nonzero");
-    ctx.globalAlpha = 1;
-    ctx.fillStyle = colors.surface;
-    ctx.fill(unseen, "nonzero");
-    ctx.strokeStyle = colors.grid;
-    ctx.lineWidth = 1;
-    ctx.stroke(unseen);
-    return;
   }
   if (settings.glow) {
     ctx.shadowColor = colors.shadow;
@@ -1236,17 +1234,40 @@ function draw() {
   ctx.globalAlpha = 1;
 
   // films: plates with a sprocket hole where each person's line passes underneath (see drawFilms)
-  // in a company's view: that company's films stand out, the rest fade. (A hovered or clicked zone dims nothing:
-  // its films already stand out in the cut-out, with their titles.)
+  // in a studio's view, films it didn't make are just a small dot on each line through them (solid if watched,
+  // hollow if not), until hovered or held: then the usual plate. (A hovered or clicked zone dims nothing: its films
+  // already stand out in the cut-out, with their titles.)
   const isoCo = isoCenter();
   const coFilms = isoCo?.type === "company" ? new Set(companyFilms(isoCo.name).map((n) => n.m.id)) : null; // (by id: views copy nodes)
-  const byStudio = !anyFocus && !!coFilms;
-  const ofStudio = (n: FilmNode) => !!coFilms?.has(n.m.id);
-  const dimmed = (n: FilmNode) =>
-    (anyFocus && !inFocus(n)) || (byStudio && !ofStudio(n)) || (settings.dim && !n.m.user.played);
+  const dotted = (n: FilmNode) =>
+    !!coFilms && !coFilms.has(n.m.id) && !(hover?.type === "film" && hover.n.m.id === n.m.id) && !held.some((t) => t.type === "film" && t.n.m.id === n.m.id);
+  const dimmed = (n: FilmNode) => (anyFocus && !inFocus(n)) || (settings.dim && !n.m.user.played);
+  const plated = (n: FilmNode) => inView(n) && !dotted(n);
+  if (coFilms) {
+    const dr = Math.max(2.2, r * 0.42); // (the outer edge, for both: a hollow one's outline is drawn inside it)
+    for (const n of graph.nodes) {
+      if (!inView(n) || !dotted(n)) continue;
+      const x0 = sx(n), seen = n.m.user.played && !n.m.external;
+      for (const l of n.lines) {
+        const c = screenCurve(l);
+        if (c.xs.length < 2) continue;
+        const st = lineStyle(l);
+        ctx.globalAlpha = (dimmed(n) ? lerp(1, 0.14, hf) : 1) * Math.max(st.alpha, 0.55);
+        ctx.beginPath();
+        ctx.arc(x0, evalAt(c.xs, c.ys, c.ms, x0), seen ? dr : dr - 0.6, 0, 2 * Math.PI);
+        ctx.fillStyle = seen ? colors[l.kind] : colors.bg;
+        ctx.fill();
+        if (!seen) {
+          ctx.strokeStyle = colors[l.kind];
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+        }
+      }
+    }
+  }
   for (const faded of [true, false]) {
-    ctx.globalAlpha = faded ? (byStudio ? 1 : lerp(1, 0.14, hf)) : 1;
-    drawFilms(graph.nodes.filter((n) => dimmed(n) === faded && inView(n)), r, faded && byStudio);
+    ctx.globalAlpha = faded ? lerp(1, 0.14, hf) : 1;
+    drawFilms(graph.nodes.filter((n) => dimmed(n) === faded && plated(n)), r);
   }
   ctx.globalAlpha = 1;
   /**
@@ -1290,7 +1311,7 @@ function draw() {
     }
     ctx.globalAlpha = 1;
   };
-  drawExits(graph.nodes.filter(inView));
+  drawExits(graph.nodes.filter(plated));
 
   const labels = new Labeler();
   // labels stay hidden while the layout is moving fast and fade in as it settles
@@ -1307,9 +1328,9 @@ function draw() {
     relabel = false;
   }
   // names: condensed semibold, white on their role's color (see placeAlong)
-  const nameFont = `400 10.5px "IBM Plex Mono", ui-monospace, monospace`;
+  const nameFont = `400 10.5px ${fonts.mono}`;
   // film titles are set in the panels' button face (condensed, so a size larger than the names)
-  const TF = `"IBM Plex Sans Condensed", "Arial Narrow", system-ui, sans-serif`;
+  const TF = fonts.title;
   const titleFont = `600 10px ${TF}`;
   const asLine = (line: Line): Target => ({ type: "line", line });
   // a person's name at the start of their line and again at the end, where there's usually more room
@@ -1482,20 +1503,20 @@ function draw() {
     else inkedStroke(colors[subject.kind], s.width, s.strength);
     noGlow();
     ctx.globalAlpha = 1;
-    const mine = subject.films.filter(inView);
+    const mine = subject.films.filter(plated);
     for (const n of mine) {
-      ctx.globalAlpha = dimmed(n) && !byStudio ? lerp(1, 0.14, hf) : 1; // (faded like the other films)
+      ctx.globalAlpha = dimmed(n) ? lerp(1, 0.14, hf) : 1; // (faded like the other films)
       redrawPlate(n, r);
     }
     ctx.globalAlpha = 1;
     drawExits(mine, true);
   }, (ends) => {
     for (const faded of [true, false]) {
-      ctx.globalAlpha = faded ? (byStudio ? 1 : lerp(1, 0.14, hf)) : 1;
-      drawFilms(ends.filter((n) => dimmed(n) === faded && inView(n)), r, faded && byStudio);
+      ctx.globalAlpha = faded ? lerp(1, 0.14, hf) : 1;
+      drawFilms(ends.filter((n) => dimmed(n) === faded && plated(n)), r);
     }
     ctx.globalAlpha = 1;
-    drawExits(ends.filter(inView), true);
+    drawExits(ends.filter(plated), true);
   });
   if (labelFitSteps > 0) fitLabels(labels);
   if (hoverAnimating()) requestDraw();
@@ -1552,7 +1573,7 @@ function redrawPlate(n: FilmNode, r: number) {
 const PRINT_SIZE = 7, PRINT_SPACING = 2.6; // reference px
 function printStyle(size: number, z: number, color = colors.muted, strength = 0.3, fade = true) {
   const alpha = fade ? strength * Math.min(1, Math.max(0, (PRINT_SIZE * z - 8) / 2)) : strength;
-  ctx.font = `600 ${size}px Inter, system-ui, sans-serif`;
+  ctx.font = `600 ${size}px ${fonts.print}`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillStyle = color;
@@ -1587,8 +1608,8 @@ let imdbByTmdb: Record<string, string> = {};
 const productionOf = (m: Movie) => (m.studios?.length ? m.studios : m.tmdb ? (companiesByTmdb[m.tmdb] ?? []) : []);
 
 /**
- * A company's films on the chart: those it distributed, produced, or that are shaded as its (names compared
- * without case). Built once per company, from the full graph.
+ * A studio's films on the chart: those it produced (names compared without case). Distribution isn't counted: it
+ * shows as the zones, the same in every view. Built once per studio, from the full graph.
  */
 const companyIndex = new Map<string, FilmNode[]>();
 let companyIndexGraph: Graph | null = null;
@@ -1602,8 +1623,7 @@ function buildCompanyIndex() {
     else if (list[list.length - 1] !== n) list.push(n);
   };
   for (const n of fullGraph.nodes) {
-    const names = new Set([distributorOf.get(n.m.id), studioOf.get(n.m.id), ...productionOf(n.m)].filter((x): x is string => !!x).map(companyFamily));
-    for (const name of names) add(name, n);
+    for (const name of new Set(productionOf(n.m).map(companyFamily))) if (name) add(name, n);
   }
 }
 function companyFilms(name: string): FilmNode[] {
@@ -1633,7 +1653,7 @@ function companyNames(): { name: string; count: number; directors: number; liste
   if (companyIndexGraph !== fullGraph) buildCompanyIndex();
   const spell = new Map<string, Map<string, number>>();
   for (const n of fullGraph.nodes)
-    for (const name of new Set([distributorOf.get(n.m.id), studioOf.get(n.m.id), ...productionOf(n.m)].filter((x): x is string => !!x).map(companyFamily)))
+    for (const name of new Set(productionOf(n.m).map(companyFamily)))
       if (name) {
         const k = name.toLowerCase();
         const m = spell.get(k) ?? spell.set(k, new Map()).get(k)!;
@@ -1764,9 +1784,6 @@ function studioShapes(): StudioShape[] {
   const phase = sim && a > sim.alphaMin() ? "near" : "done";
   // traced finer as you zoom in (in steps, so zooming doesn't retrace constantly), so edges stay smooth
   const detail = Math.min(4, Math.max(1, 2 ** Math.round(Math.log2(Math.max(1, transform.k / refK())))));
-  // in a company's view, zones only from that company's own films
-  const iso = isoCenter();
-  const own = iso?.type === "company" ? new Set(companyFilms(iso.name).map((n) => n.m.id)) : null;
   // (once settled, the films' positions too, so anything that moves them afterwards retraces the zones)
   let where = "";
   if (phase === "done") {
@@ -1774,7 +1791,7 @@ function studioShapes(): StudioShape[] {
     for (const n of g0.nodes) h = (h * 31 + Math.round(n.x! * 4) * 7 + Math.round(n.y * 4)) | 0;
     where = String(h);
   }
-  const key = `${refK()}|${aspect}|${detail}|${phase}|${where}|${iso?.type === "company" ? iso.name : ""}|${studioPinned ?? ""}`;
+  const key = `${refK()}|${aspect}|${detail}|${phase}|${where}|${studioPinned ?? ""}`;
   if (studioCache && studioCache.graph === g0 && studioCache.key === key) return studioCache.shapes;
 
   const R = 15, REACH = 2 * R; // a lone film's blob radius (reference px); bumps reach 2R
@@ -1827,10 +1844,10 @@ function studioShapes(): StudioShape[] {
     for (let i = 0; i + 1 < l.films.length; i++) {
       const a = l.films[i];
       const s = studioOf.get(a.m.id);
-      if (!s || (own && !own.has(a.m.id))) continue; // (all companies' zones, even with one clicked: the others fade)
+      if (!s) continue; // (all companies' zones, even with one clicked: the others fade)
       let b: FilmNode | undefined;
       for (let j = i + 1; j <= Math.min(l.films.length - 1, i + 1 + GAP); j++)
-        if (studioOf.get(l.films[j].m.id) === s && (!own || own.has(l.films[j].m.id))) {
+        if (studioOf.get(l.films[j].m.id) === s) {
           b = l.films[j];
           break;
         }
@@ -2043,7 +2060,6 @@ function drawStudios() {
     ? t.type === "film" ? [t.n] : t.line.films
     : c?.type === "film" ? [graph.byFilm.get(c.id)].filter(Boolean) as FilmNode[] : c?.type === "line" ? graph.byPerson.get(c.key)?.films ?? [] : [];
   const mine = new Set(films.map((n) => studioOf.get(n.m.id)).filter(Boolean));
-  if (c?.type === "company") mine.add(c.name);
   const shapes = [...studioShapes()].sort((a, b) => +mine.has(a.studio) - +mine.has(b.studio) || +(a.studio === studioHover) - +(b.studio === studioHover) || b.size - a.size);
   drawnStudios = shapes;
   const focusCo = studioPinned ?? studioHover;
@@ -2090,7 +2106,7 @@ function drawStudios() {
   ctx.translate(transform.x, transform.y);
   ctx.scale(s, s);
   if (printStyle(FONT, s) <= 0.01) shapes.length = 0;
-  ctx.font = `500 ${FONT}px ${STUDIO_FACE}`;
+  ctx.font = `500 ${FONT}px ${fonts.display}`;
   ctx.globalAlpha *= studioNamesAlpha(); // (fading out while a company's large name fades in: see drawStudioTitle)
   const nameAlpha = ctx.globalAlpha;
   const titled = nameAlpha <= 0.01;
@@ -2182,20 +2198,15 @@ function drawStudios() {
 }
 
 /**
- * The active distributor (a clicked zone, or the studio whose view this is) named large on the background, like a
+ * A clicked distributor's zone: its name large on the background, like a
  * region on an old map: widely spaced capitals along a gentle curve fitted through its films, spanning them, so
  * it still reads when zoomed out. Drawn behind the timelines.
  */
-const activeStudio = () => {
-  const iso = isoCenter();
-  return studioPinned ?? (iso?.type === "company" ? iso.name : null);
-};
-/** The face for type printed on the background by company (the zones' names and the active one's title). */
-const STUDIO_FACE = `"Bodoni Moda", Didot, Georgia, serif`;
+const activeStudio = () => studioPinned;
 /** How visible each company's large name is (0-1), eased like the zones' press (see pressOf). */
 const titleFade = new Map<string, number>();
 /** Where each company's large name goes, chosen at random each time it's shown (kept until it has faded out). */
-const titleSpot = new Map<string, { top: boolean; frac: number; pos: number }>();
+const titleSpot = new Map<string, { top: boolean; frac: number; pos: number; size?: number }>();
 
 function drawStudioTitle() {
   const active = activeStudio();
@@ -2217,10 +2228,7 @@ const studioNamesAlpha = () => 1 - Math.max(0, ...titleFade.values());
 
 function drawStudioName(name: string, fade: number) {
   if (!graph?.nodes.length || fade <= 0.01) return;
-  const fam = companyFamily(name);
-  const iso = isoCenter();
-  const own = iso?.type === "company" && companyFamily(iso.name) === fam ? new Set(companyFilms(fam).map((n) => n.m.id)) : null;
-  const films = graph.nodes.filter((n) => (own ? own.has(n.m.id) : studioOf.get(n.m.id) === name));
+  const films = graph.nodes.filter((n) => studioOf.get(n.m.id) === name);
   if (!films.length) return;
   let spot = titleSpot.get(name);
   // chosen at random each time: above or below, how wide, and where along the films
@@ -2231,10 +2239,14 @@ function drawStudioName(name: string, fade: number) {
   const chars = [...studioLabel(name).toUpperCase()];
   const MIN = 12, MAX = 40; // screen px
   let arc = (fx1 - fx0) * spot.frac;
-  const size = Math.max(MIN, Math.min(MAX, arc / (chars.length * 2)));
+  // (the size is settled when it first shows, in the background's own units, so it only grows and shrinks with
+  // zooming, like the zones and their small names)
+  const z = transform.k / refK();
+  spot.size ??= Math.max(MIN, Math.min(MAX, arc / (chars.length * 2))) / z;
+  const size = spot.size * z;
   arc = Math.max(arc, chars.length * size * 1.4);
   const mid = fx0 + arc / 2 + (fx1 - fx0 - arc) * spot.pos; // (the arc's middle)
-  const R = Math.max(300, arc * 1.2); // a large circle: a gentle bow
+  const R = Math.max(300 * z, arc * 1.2); // a large circle: a gentle bow
   // the circle's center, below the arc when it's above the films (arched over them) and above it when below
   // (cupped under them), set so the arc just clears the films near it
   const near = pts.filter(([x]) => Math.abs(x - mid) <= arc / 2 + size);
@@ -2252,7 +2264,7 @@ function drawStudioName(name: string, fade: number) {
   const span = arc / R;
   ctx.save();
   // the same ink as the zones' own names (see printStyle), only larger
-  ctx.font = `500 ${size}px ${STUDIO_FACE}`;
+  ctx.font = `500 ${size}px ${fonts.display}`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillStyle = colors.muted;
@@ -2453,11 +2465,16 @@ function showTip(t: Target | null, cx: number, cy: number) {
 const panel = $("panel");
 const panelBody = $("panelBody");
 
-/** Highlight a film or person on the graph. (The panel always shows the current view's film or person instead:
- *  see showDetails.) */
+/** Hold films or people on the graph. The panel shows the one just clicked; letting go of anything goes back to the
+ *  view's own film or person. */
 function select(ts: Target[]) {
+  const added = ts.length > held.length;
   held = ts;
   relabel = true; // labels are placed afresh for what's held (see draw)
+  const t = added ? held[held.length - 1] : undefined;
+  const c = t ? toIso(t) : isoCenter();
+  if (c) showDetails(c);
+  else panel.classList.remove("open"); // (an overview: nobody's page to go back to)
   requestDraw();
 }
 
@@ -2584,25 +2601,53 @@ function strip(kind: "seen" | "unseen" | "missing") {
   return `<svg class="strip ${kind}" viewBox="0 0 8 16" width="8" height="16" aria-hidden="true"><path fill-rule="evenodd" d="M0 0 H8 V16 H0 Z ${hole} ${top} ${bottom}"/></svg>`;
 }
 
-/** A company's panel: its name, what it did (distributed, produced), its years and the watched tally. */
+/** Details and logos for studios (scripts/studios.mjs -> data/<db>/studios.json), by family name, lowercase. */
+type StudioInfo = {
+  name: string; tmdb: number | null; logo: string | null; hq: string | null; country: string | null; parent: string | null;
+  website: string | null; summary: string | null; founded?: number | null; dissolved?: number | null; founders?: string[]; wiki?: string;
+};
+let studioInfo: Record<string, StudioInfo> = {};
+/** A logo's address: TMDB's image CDN, or Wikimedia Commons for the few TMDB lacks. */
+const logoUrl = (logo: string) =>
+  logo.startsWith("tmdb:")
+    ? `https://image.tmdb.org/t/p/w300${logo.slice(5)}`
+    : `https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(logo.slice(8))}?width=300`;
+
+/** A studio's panel: its logo, name, years, where it's based, who founded it and who owns it, its links and
+ *  watched tally; below, Wikipedia's summary and the films it made, newest first. */
 function companyHtml(name: string) {
-  const films = companyFilms(name);
-  const key = companyFamily(name).toLowerCase();
-  const fam = (c?: string) => (c ? companyFamily(c).toLowerCase() : "");
-  const dist = films.filter((n) => fam(distributorOf.get(n.m.id)) === key).length;
-  const prod = films.filter((n) => productionOf(n.m).some((c) => fam(c) === key)).length;
+  const films = [...companyFilms(name)].sort((a, b) => b.t - a.t);
   const watched = films.filter((n) => n.m.user.played && !n.m.external).length;
-  // under the name, as for a person: watched out of all its films on the chart
+  const info = studioInfo[companyFamily(name).toLowerCase()];
+  const years = info?.founded ? `${info.founded} – ${info.dissolved ?? ""}` : "";
+  const facts = [
+    info?.hq && esc(info.hq),
+    info?.founders?.length && `Founded by ${esc(info.founders.join(", "))}`,
+    info?.parent && companyFamily(info.parent) !== companyFamily(name) && `Part of ${isListed(info.parent) ? `<a href="#" class="person" data-company="${esc(companyFamily(info.parent))}">${esc(info.parent)}</a>` : esc(info.parent)}`,
+  ].filter(Boolean);
+  const links = [
+    info?.wiki && `<a href="https://en.wikipedia.org/wiki/${encodeURIComponent(info.wiki)}" target="_blank" rel="noopener">Wikipedia</a>`,
+    info?.tmdb && `<a href="https://www.themoviedb.org/company/${info.tmdb}" target="_blank" rel="noopener">TMDB</a>`,
+    info?.website && `<a href="${esc(info.website)}" target="_blank" rel="noopener">Website</a>`,
+  ].filter(Boolean).join("");
   return `
-    <div class="head">
+    <div class="head co-head">
       <div>
+        ${info?.logo ? `<img class="co-logo" alt="" src="${logoUrl(info.logo)}" onerror="this.remove()" />` : ""}
         <h2>${esc(name)}</h2>
-        <p class="life"><span class="tally" title="watched">${strip("seen")}${watched}/${films.length}</span></p>
-        <table class="sheet">
-          ${dist ? `<tr><td>Distributed</td><td class="n">${dist}</td></tr>` : ""}
-          ${prod ? `<tr><td>Produced</td><td class="n">${prod}</td></tr>` : ""}
-        </table>
+        ${years ? `<p class="life">${years}</p>` : ""}
+        <p class="meta"><span class="status-icon" title="watched">${strip("seen")}</span>${watched}/${films.length}</p>
+        ${facts.map((f) => `<p class="who-line co">${f}</p>`).join("")}
+        ${links ? `<p class="links under">${links}</p>` : ""}
       </div>
+    </div>
+    <div class="scroll scrolls">
+      ${info?.summary ? `<p class="bio">${esc(info.summary)}</p>` : ""}
+      <dl class="filmo">
+        ${films
+          .map((n) => `<dt>${n.year}</dt><dd>${strip(n.m.user.played && !n.m.external ? "seen" : "unseen")}<a href="#" class="person" data-film="${n.m.id}">${esc(n.m.title)}</a></dd>`)
+          .join("")}
+      </dl>
     </div>`;
 }
 
@@ -2683,6 +2728,7 @@ function showDetails(c: IsoCenter | null) {
   if (c?.type === "company") {
     panelBody.innerHTML = companyHtml(c.name);
     panel.classList.add("open");
+    markOverflow();
     return;
   }
   const n = c?.type === "film" ? fullGraph.byFilm.get(c.id) : undefined;
@@ -2985,6 +3031,7 @@ function renderTrail() {
   el.hidden = trail.length === 0;
   const shown = RECENT; // the most recent films and people, each its own little panel
   const from = Math.max(0, trail.length - shown);
+  // newest first, each pointing back to where you came from
   el.innerHTML = trail
     .slice(from)
     .map(
@@ -2996,7 +3043,8 @@ function renderTrail() {
             ? `<button type="button" class="company" data-level="${i + 1}" ${i === trail.length - 1 ? 'aria-current="true"' : ""}>${esc(isoName(c))}</button>`
             : `<button type="button" class="film" data-level="${i + 1}" ${i === trail.length - 1 ? 'aria-current="true"' : ""}>${esc(isoName(c))}</button>`,
     )
-    .join("");
+    .reverse()
+    .join(`<span class="trail-arrow" aria-hidden="true">←</span>`);
 }
 // clicking a recent film or person goes to it just as if chosen afresh (it moves to the end; nothing is dropped)
 $("trail").addEventListener("click", (e) => {
@@ -3175,7 +3223,7 @@ function restore() {
     const s = JSON.parse(localStorage.getItem(STORE_KEY) || "{}");
     const roles = defaultRoles();
     for (const k of ROLES) Object.assign(roles[k], s.roles?.[k]);
-    Object.assign(settings, typeof s.spread === "number" ? { spread: s.spread } : {}, typeof s.randomRole === "string" ? { randomRole: s.randomRole } : {}, { roles });
+    Object.assign(settings, typeof s.spread === "number" ? { spread: s.spread } : {}, typeof s.straightness === "number" ? { straightness: s.straightness } : {}, typeof s.randomRole === "string" ? { randomRole: s.randomRole } : {}, { roles });
   } catch {}
   // everyone with 3+ credits in a role; actors within the top 5 billed
   for (const k of ROLES) settings.roles[k].min = defaultRoles()[k].min;
@@ -3192,6 +3240,17 @@ function restore() {
 function applySpread() {
   settings.tension = 60 - settings.spread / 2;
   settings.repulsion = settings.spread * 0.3;
+}
+
+/** The Tension gauge: where the spread sits between its ends (10, tightest, and 100, loosest), and the buttons
+ *  off at either end. */
+function syncTension() {
+  $("tensionFill").style.width = `${((100 - settings.spread) / 90) * 100}%`;
+  $<HTMLButtonElement>("tighter").disabled = settings.spread <= 10;
+  $<HTMLButtonElement>("looser").disabled = settings.spread >= 100;
+  $("stiffFill").style.width = `${settings.straightness}%`;
+  $<HTMLButtonElement>("stiffLess").disabled = settings.straightness <= 0;
+  $<HTMLButtonElement>("stiffMore").disabled = settings.straightness >= 100;
 }
 
 /** Collaborator threshold chosen by hand for a person's view, by view (otherwise automatic: see isolateGraph). */
@@ -3309,8 +3368,15 @@ function wouldAdd(k: Kind): number {
 }
 
 function updateRoleCounts() {
-  const co = document.getElementById("companyCount");
-  if (co && fullGraph) co.textContent = String(companyNames().filter((c) => c.listed).length); // (as in its menu)
+  // the studio box: the studio whose view this is (with its film count), else how many are in its menu
+  const co = document.getElementById("companyCount"), coLabel = document.getElementById("companyLabel");
+  if (co && coLabel && fullGraph) {
+    const c = isoCenter();
+    const cur = c?.type === "company" ? companyNames().find((x) => x.name === c.name) : undefined;
+    coLabel.textContent = cur ? cur.name : "Studio";
+    coLabel.title = cur ? cur.name : "";
+    co.textContent = String(cur ? cur.count : companyNames().filter((x) => x.listed).length);
+  }
   // each role's count is about the current view: for a role that's on, how many of its people have a line here;
   // for one that's off, how many people switching it on would add, as "+N" (see wouldAdd)
   for (const k of ROLES) {
@@ -3380,6 +3446,7 @@ function bindControls() {
   const nudge = (d: number) => {
     settings.spread = Math.min(100, Math.max(10, settings.spread + d));
     applySpread();
+    syncTension();
     reheat(0.3);
     save();
   };
@@ -3397,17 +3464,41 @@ function bindControls() {
   $("collabLess").addEventListener("click", () => step(-1));
   $("collabMore").addEventListener("click", () => step(1));
 
+  // stiffness: how strongly each line is pulled straight between its films
+  const stiffen = (d: number) => {
+    settings.straightness = Math.min(100, Math.max(0, settings.straightness + d));
+    syncTension();
+    reheat(0.3);
+    save();
+  };
+  $("stiffLess").addEventListener("click", () => stiffen(-10));
+  $("stiffMore").addEventListener("click", () => stiffen(10));
+  syncTension();
   $("fit").addEventListener("click", () => fitAll(500));
   // random person, optionally of a chosen role: "Random [person ▾]"
   // "Random [person ▾]": the button picks someone (of the chosen role); the menu, in the button's own style,
   // picks a role and immediately someone with it
   const roleBtn = $<HTMLButtonElement>("randomRole");
   const roleMenu = $("roleMenu");
-  const roleName = (k: string) => (k === "company" ? "studio" : k === "film" ? k : k ? ROLE_LABEL[k as Kind].toLowerCase() : "person");
+  // (in title case: "Random: Production Designer")
+  const roleName = (k: string) =>
+    (k === "company" ? "Studio" : k === "film" ? "Film" : k ? ROLE_LABEL[k as Kind] : "Person").replace(/\b[a-z]/g, (c) => c.toUpperCase());
   const showRole = () => (roleBtn.textContent = roleName(settings.randomRole));
   showRole();
-  // film first, then anyone, each role, and last a company (one with 5+ films on the chart)
-  roleMenu.innerHTML = ["film", "", ...ROLES, "company"].map((k) => `<li><button type="button" data-role="${k}">${roleName(k)}</button></li>`).join("");
+  // film first, then anyone, each role, and last a company (one with 5+ films on the chart); each with how many
+  // there are to pick from (as the studio menu has its films), counted when it opens
+  const pool = (k: string) =>
+    k === "film"
+      ? fullGraph.nodes.filter((n) => !n.m.external && n.lines.length >= 4).length
+      : k === "company"
+        ? companyNames().filter((c) => c.listed).length
+        : k
+          ? everyone().lines.filter((l) => l.credits[k as Kind] >= 3).length // (a role that's off is switched on to pick)
+          : fullGraph.lines.filter((l) => l.total >= 3).length;
+  const fillRoleMenu = () =>
+    (roleMenu.innerHTML = ["film", "", ...ROLES, "company"]
+      .map((k) => `<li><button type="button" data-role="${k}">${roleName(k)}<span class="n">${pool(k)}</span></button></li>`)
+      .join(""));
   const pick = () => {
     if (settings.randomRole === "film") {
       const t = randomFilm();
@@ -3437,6 +3528,14 @@ function bindControls() {
   };
   roleBtn.addEventListener("click", (e) => {
     e.stopPropagation();
+    if (roleMenu.hidden) {
+      fillRoleMenu();
+      // the options' text lines up with the word on the button
+      const pad = (el: Element) => parseFloat(getComputedStyle(el).paddingLeft) || 0;
+      const first = roleMenu.querySelector("button");
+      const x = roleBtn.getBoundingClientRect().left + pad(roleBtn) - roleMenu.parentElement!.getBoundingClientRect().left;
+      roleMenu.style.left = `${x - (first ? pad(first) : 0)}px`;
+    }
     roleMenu.hidden = !roleMenu.hidden;
     roleBtn.setAttribute("aria-expanded", String(!roleMenu.hidden));
   });
@@ -3590,6 +3689,13 @@ function allMovies(): Movie[] {
 async function init() {
   restore();
   readColors();
+  readFonts();
+  // (the canvas measures labels in these faces: redraw once they've arrived)
+  document.fonts.ready.then(() => {
+    labelPlan = null;
+    relabel = true;
+    requestDraw();
+  });
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", readColors);
   try {
     const res = await fetch(`/${DB}/movies.json`);
@@ -3607,6 +3713,8 @@ async function init() {
     if (pst?.ok) posters = await pst.json();
     const ppl = await fetch(`/${DB}/people.json`).catch(() => null);
     if (ppl?.ok) peopleInfo = await ppl.json();
+    const sti = await fetch(`/${DB}/studios.json`).catch(() => null);
+    if (sti?.ok) studioInfo = await sti.json();
     const dist = await fetch(`/${DB}/distributors.json`).catch(() => null);
     assignStudios([...lib.movies, ...externals], dist?.ok ? await dist.json() : null);
   } catch (e) {
