@@ -821,3 +821,16 @@ a.photo-frame { cursor: pointer; }
 /* film panel spacing: a little air under the title, more before the director and companies */
 .panel .head:has(.poster-col) h2 { margin-bottom: 10px; }
 .panel .head:has(.poster-col) .meta + .who-line { margin-top: 14px; }
+
+/* a person's films: year, then the film (its watched strip, title as a link, and their role when they have several) */
+.panel dl.filmo dt { font: 11px var(--mono); letter-spacing: 0; color: var(--muted); padding-top: 3px; }
+.panel dl.filmo dd { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.panel dl.filmo dd .strip { align-self: center; margin-right: 2px; }
+.panel dl.filmo .role { font: 500 10px var(--ui); letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+
+/* the same spacing under the title or name in every panel: the title or name, its date line, then the rest */
+.panel .head h2 { margin-bottom: 10px; }
+.panel .head .life { margin: -4px 0 6px; font: 11.5px var(--mono); color: var(--muted); }
+.panel .head .meta + .who-line { margin-top: 14px; }
+.panel .roles-line .swatch { margin-right: 6px; }
+.mini-panel .meta { display: flex; align-items: center; }

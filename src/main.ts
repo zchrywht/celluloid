@@ -1546,8 +1546,8 @@ function highlightCluster(n: FilmNode, _l: Line, r: number) {
  * Sets the canvas text style; returns the opacity (0 = don't draw).
  */
 const PRINT_SIZE = 7, PRINT_SPACING = 2.6; // reference px
-function printStyle(size: number, z: number, color = colors.muted, strength = 0.3) {
-  const alpha = strength * Math.min(1, Math.max(0, (PRINT_SIZE * z - 8) / 2));
+function printStyle(size: number, z: number, color = colors.muted, strength = 0.3, fade = true) {
+  const alpha = fade ? strength * Math.min(1, Math.max(0, (PRINT_SIZE * z - 8) / 2)) : strength;
   ctx.font = `600 ${size}px Inter, system-ui, sans-serif`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
@@ -2111,15 +2111,15 @@ function drawYearGrid() {
     return out;
   };
 
-  const FONT = PRINT_SIZE * z;
-  // a line at the start of each year (where there's room)
-  // lines close enough to fit their numbers between them (two digits, letter-spaced), and never under 12px
-  const minGap = Math.max(12, FONT * 1.4 + PRINT_SPACING * z * 2 + 6);
+  // year numbers stay readable however far out you zoom (never below 8px), growing as you zoom in
+  const FONT = Math.max(8, PRINT_SIZE * z);
+  const SP = Math.max(1.5, PRINT_SPACING * z);
+  // a line at the start of every year, at any zoom (only years closer than 2px collapse)
   const yearX = new Map<number, number>();
   let last = -Infinity;
   for (const y of years) {
     const x = sxw(y.x0);
-    if (x < -20 || x > W + 20 || x - last < minGap) continue;
+    if (x < -20 || x > W + 20 || x - last < 2) continue;
     last = x;
     yearX.set(y.year, x);
   }
@@ -2128,8 +2128,15 @@ function drawYearGrid() {
     const st = stretches(x);
     if (st.length) spans.set(year, st);
   }
-  // every year line carries its number
-  const placed = new Set(spans.keys());
+  // numbers wherever there's room for them: decades first, then fives, then the rest
+  const placed = new Set<number>();
+  const room = FONT * 1.4 + SP * 2 + 6;
+  for (const rank of [10, 5, 1])
+    for (const [year, x] of yearX) {
+      if (year % rank !== 0 || !spans.has(year) || placed.has(year)) continue;
+      if ([...placed].some((p) => Math.abs(yearX.get(p)! - x) < room)) continue;
+      placed.add(year);
+    }
   // slightly thick and blurred, so a line looks the same wherever it falls between pixels
   ctx.strokeStyle = colors.grid;
   ctx.lineWidth = Math.max(0.6, 0.8 * z);
@@ -2146,13 +2153,13 @@ function drawYearGrid() {
     ctx.stroke();
   }
   // the numbers: printed like the company names, in the year lines' own color
-  if (printStyle(FONT, z, colors.grid, 1) > 0.01) {
-    ctx.letterSpacing = `${PRINT_SPACING * z}px`;
+  if (printStyle(FONT, z, colors.grid, 1, false) > 0.01) {
+    ctx.letterSpacing = `${SP}px`;
     for (const year of placed) {
       const x = yearX.get(year)!, st = spans.get(year)!;
       const label = String(year % 100).padStart(2, "0"); // just the last two digits
-      ctx.fillText(label, x + (PRINT_SPACING * z) / 2, st[0][0] - FONT * 0.9); // (centered: offset the trailing spacing)
-      ctx.fillText(label, x + (PRINT_SPACING * z) / 2, st[st.length - 1][1] + FONT * 0.9);
+      ctx.fillText(label, x + SP / 2, st[0][0] - FONT * 0.9); // (centered: offset the trailing spacing)
+      ctx.fillText(label, x + SP / 2, st[st.length - 1][1] + FONT * 0.9);
     }
     ctx.letterSpacing = "0px";
   }
@@ -2321,11 +2328,13 @@ function filmHtml(n: FilmNode) {
   const roleFor = (id: string) => {
     const mine = rolesOn.get(id)!;
     const main = (fullGraph.byPerson.get(id) ?? everyone().byPerson.get(id))?.kind;
+    if (mine.has("director") && !known(id)) return "director"; // (someone not in the database: shown as director)
     return main && mine.has(main) && main !== "producer" ? main : RANK.find((k) => mine.has(k))!;
   };
   for (const kind of RANK)
     for (const p of m.people) {
-      if (p.type !== ROLE_TYPE[kind] || placed.has(p.id) || !known(p.id) || roleFor(p.id) !== kind) continue;
+      // (directors are always shown, even when they aren't in the database: then just their name, no link)
+      if (p.type !== ROLE_TYPE[kind] || placed.has(p.id) || (!known(p.id) && kind !== "director") || roleFor(p.id) !== kind) continue;
       placed.add(p.id);
       (byRole.get(kind) ?? byRole.set(kind, []).get(kind)!).push(p);
     }
@@ -2414,7 +2423,7 @@ let peopleInfo: Record<string, PersonInfo> = {};
 let posters: Record<string, string> = {};
 
 /** A person's panel header (name, years, roles, watched; the photo beside it): the panel, and the hover card. */
-function personHead(l: Line, photoSize = "w342") {
+function personHead(l: Line, photoSize = "w342", links = "") {
   const info = peopleInfo[l.key];
   const all = new Map<string, FilmNode>();
   for (const n of [...l.films, ...(l.extra ?? [])]) all.set(n.m.id, n);
@@ -2423,14 +2432,15 @@ function personHead(l: Line, photoSize = "w342") {
   const perRole = new Map<Kind, number>();
   for (const n of films) for (const k of l.roles.get(n.m.id) ?? [l.kind]) perRole.set(k, (perRole.get(k) ?? 0) + 1);
   const roles = [...perRole].sort((a, b) => b[1] - a[1]);
+  const life = info && (info.born || info.died) ? `${info.born ?? "?"} – ${info.died ?? ""}` : "";
   return `
     <div class="head">
       <div>
         <h2>${esc(l.name)}</h2>
-        <p class="life"><span class="tally" title="watched">${strip("seen")}${watched}/${films.length}</span></p>
-        <table class="sheet">
-          ${roles.map(([k, n]) => `<tr><td>${swatch(k)}${ROLE_LABEL[k]}</td><td class="n">${n}</td></tr>`).join("")}
-        </table>
+        ${life ? `<p class="life">${life}</p>` : ""}
+        <p class="meta"><span class="status-icon" title="watched">${strip("seen")}</span>${watched}/${films.length}</p>
+        <p class="who-line roles-line">${roles.map(([k, n]) => `<span class="nw">${swatch(k)}${ROLE_LABEL[k]} (${n})</span>`).join("<br>")}</p>
+        ${links ? `<p class="links under">${links}</p>` : ""}
       </div>
       ${info?.photo ? `<a class="photo-frame" ${info.tmdb ? `href="https://www.themoviedb.org/person/${info.tmdb}" target="_blank" rel="noopener" title="TMDB"` : ""} style="--src:url(https://image.tmdb.org/t/p/${photoSize}${info.photo})"><img class="photo" alt="" src="https://image.tmdb.org/t/p/${photoSize}${info.photo}" /></a>` : ""}
     </div>`;
@@ -2438,12 +2448,23 @@ function personHead(l: Line, photoSize = "w342") {
 
 function lineHtml(l: Line) {
   const info = peopleInfo[l.key];
-  // the biography (as much as fits: the panel fades it out at the bottom)
-  const bio = info?.bio?.trim() ?? "";
-  return `${personHead(l)}
-    <div class="scroll linky">
-    ${bio ? `<p class="bio">${esc(bio)}</p>` : ""}
-    ${info?.tmdb ? `<p class="links"><a href="https://www.themoviedb.org/person/${info.tmdb}" target="_blank" rel="noopener">TMDB ↗</a></p>` : ""}
+  // the external link under their roles, as a film's are under its companies
+  const links = info?.tmdb ? `<a href="https://www.themoviedb.org/person/${info.tmdb}" target="_blank" rel="noopener">TMDB</a>` : "";
+  // their films below, newest first: year, title (each a link), and their role on it when they have several
+  const all = new Map<string, FilmNode>();
+  for (const n of [...l.films, ...(l.extra ?? [])]) all.set(n.m.id, n);
+  const films = [...all.values()].sort((a, b) => b.t - a.t);
+  const multi = new Set(films.flatMap((n) => l.roles.get(n.m.id) ?? [l.kind])).size > 1;
+  return `${personHead(l, "w342", links)}
+    <div class="scroll scrolls">
+    <dl class="filmo">
+      ${films
+        .map((n) => {
+          const roles = (l.roles.get(n.m.id) ?? [l.kind]).map((k) => ROLE_LABEL[k]).join(", ");
+          return `<dt>${n.year}</dt><dd>${strip(n.m.user.played && !n.m.external ? "seen" : "unseen")}${fullGraph.byFilm.has(n.m.id) ? `<a href="#" class="person" data-film="${n.m.id}">${esc(n.m.title)}</a>` : esc(n.m.title)}${multi ? ` <span class="role">${esc(roles)}</span>` : ""}</dd>`;
+        })
+        .join("")}
+    </dl>
     </div>`;
 }
 
