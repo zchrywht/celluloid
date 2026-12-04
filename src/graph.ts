@@ -196,11 +196,9 @@ export function buildGraph(movies: Movie[], p: GraphParams): Graph {
   const byPerson = new Map<string, Line>();
   for (const c of included) {
     // main role for styling: a film they directed counts only as directing, whatever else they did on it
+    // (every film on the chart, in the corpus or not)
     const styleCount = Object.fromEntries(ROLES.map((k) => [k, 0])) as Record<Kind, number>;
-    // (counting films in the corpus; for people with none there, like an uncovered director's regulars, all films)
-    const anyInCorpus = [...c.films.values()].some((f) => !f.m.external);
     for (const f of c.films.values()) {
-      if (f.m.external && anyInCorpus) continue;
       if (f.roles.includes("director")) styleCount.director++;
       else for (const r of f.roles) styleCount[r]++;
     }

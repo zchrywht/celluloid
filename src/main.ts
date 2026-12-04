@@ -627,6 +627,10 @@ function focusOf(t: Target | null): Set<Line> {
  * What's isolated: a selection locks its lines in place; without one, hovering previews.
  * `emph` is the part of the isolated set under the cursor, drawn heavier.
  */
+/** Whether someone counts in a role: they have enough credits in it for a line (whatever their main role), or it's
+ *  their main role (pinned people can have a line without qualifying). */
+const hasRole = (l: Line, k: Kind) => l.kind === k || (l.all?.[k] ?? 0) >= settings.roles[k].min;
+
 /** A role hovered in the sidebar: every line of that role is highlighted, as if all were hovered at once. */
 let roleHover: Kind | null = null;
 
@@ -640,7 +644,7 @@ function focusState() {
   const c = isoCenter();
   const thick = new Set<Line>(hover?.type === "line" && (isHeld(hover) || (c?.type === "line" && c.key === hover.line.key)) ? [hover.line] : []);
   if (roleHover && !hover && !held.length)
-    return { focus: new Set(graph.lines.filter((l) => l.kind === roleHover)), emph: new Set<Line>(), thick };
+    return { focus: new Set(graph.lines.filter((l) => hasRole(l, roleHover!))), emph: new Set<Line>(), thick };
   // everything held, plus the hover (a preview of adding it); with something held, the hovered part stands out
   const focus = new Set<Line>();
   const emph = new Set<Line>();
@@ -1189,14 +1193,17 @@ function draw() {
   const isoNow = isoCenter();
   const inFocus = (n: FilmNode) => n.lines.some((l) => focus.has(l));
   // One style per line, shared by the line and the leaders at its ends so they always match.
+  const hovered = focusOf(hover);
   const lineStyle = (l: Line): { width: number; alpha: number; strength: number; style: "bg" | "ink" } => {
     // the person whose graph it is: always a highlighted line (heavier still when hovered or emphasized)
     if (isoNow?.type === "line" && isoNow.key === l.key)
       return { width: thick.has(l) || emph.has(l) ? HIGHLIGHT_W : 1.8, alpha: 1, strength: emph.has(l) ? 1.6 : 0.7, style: "ink" };
     if (!focus.has(l)) return { width: LINE_W, alpha: lerp(0.55, 0.07, hf), strength: 0, style: "bg" };
-    const e = emph.has(l);
-    // everything still highlighted stays at full strength (its shadow too); emphasis shows by width alone
-    return { width: e || thick.has(l) ? HIGHLIGHT_W : emph.size ? 1.2 : 1.8, alpha: hf, strength: e ? 1.6 : 0.7, style: "ink" };
+    // held lines look just as they do at rest (everything else fades); what's under the mouse is drawn heavier,
+    // and heavier still on top of what's held (a held person under the mouse, or a preview of adding someone)
+    if (emph.has(l) || thick.has(l)) return { width: HIGHLIGHT_W, alpha: hf, strength: emph.has(l) ? 1.6 : 0.7, style: "ink" };
+    if (hovered.has(l)) return { width: 1.8, alpha: hf, strength: 0.7, style: "ink" };
+    return { width: LINE_W, alpha: 0.55, strength: 0, style: "bg" };
   };
 
   // background lines: thin, colored by main role, batched per role
@@ -1220,7 +1227,9 @@ function draw() {
     ctx.globalAlpha = s.alpha;
     ctx.beginPath();
     traceLine(l);
-    inkedStroke(colors[l.kind], s.width, s.strength);
+    if (s.style === "bg") softStroke(colors[l.kind], s.width);
+    else inkedStroke(colors[l.kind], s.width, s.strength);
+    noGlow();
   }
   ctx.globalAlpha = 1;
 
@@ -1425,10 +1434,10 @@ function draw() {
     const films = theirs ? theirs.films : graph.nodes;
     for (const n of films) if (inView(n) && studioOf.get(n.m.id) === studioPinned) placeTitle(n, colors.text);
   } else if (anyFocus) {
-    // names: in an isolation, the usual names stay where they were (in a person's or film's view, only the
-    // highlighted people's); then the highlighted people's
+    // names: in an isolation, the usual names stay where they were (only the highlighted people's, the same in
+    // every view); then the highlighted people's
     if (iso) {
-      if (iso.type === "line" || iso.type === "film") nameFilter = (l) => focus.has(l);
+      nameFilter = (l) => focus.has(l);
       placeBaseLabels(false);
       nameFilter = null;
       labels.noPlan = true;
@@ -2905,7 +2914,7 @@ function renderResults() {
     ? matches
         .map((m, i) =>
           m.type === "company"
-            ? `<li data-i="${i}" class="${i === active ? "active" : ""}"><i class="dot co"></i>${esc(m.name)} <small>${m.owner ? `→ ${esc(everyone().byPerson.get(m.owner)?.name ?? "director")}` : `Company · ${m.count} films`}</small></li>`
+            ? `<li data-i="${i}" class="${i === active ? "active" : ""}"><i class="dot co"></i>${esc(m.name)} <small>${m.owner ? `→ ${esc(everyone().byPerson.get(m.owner)?.name ?? "director")}` : `Studio · ${m.count} films`}</small></li>`
             : m.type === "line"
             ? `<li data-i="${i}" class="${i === active ? "active" : ""}">${swatch(m.line.kind)}${esc(m.line.name)} <small>${ROLE_LABEL[m.line.kind]} · ${m.line.films.length} films</small></li>`
             : `<li data-i="${i}" class="${i === active ? "active" : ""}"><i class="dot"></i>${esc(m.n.m.title)} <small>${m.n.year}</small></li>`,
@@ -3100,7 +3109,7 @@ function wouldAdd(k: Kind): number {
 
 function updateRoleCounts() {
   const co = document.getElementById("companyCount");
-  if (co && fullGraph) co.textContent = String(companyNames().filter((c) => c.listed || (c.owner && c.count >= 3)).length);
+  if (co && fullGraph) co.textContent = String(companyNames().filter((c) => c.listed).length); // (as in its menu)
   // each role's count is about the current view: for a role that's on, how many of its people have a line here;
   // for one that's off, how many people switching it on would add, as "+N" (see wouldAdd)
   for (const k of ROLES) {
@@ -3112,7 +3121,7 @@ function updateRoleCounts() {
       continue;
     }
     if (settings.roles[k].on) {
-      const n = graph.lines.filter((l) => l.kind === k).length;
+      const n = graph.lines.filter((l) => hasRole(l, k)).length;
       el.textContent = String(n);
       el.title = `${n} ${roleNoun(k, n)} in this view`;
     } else {
@@ -3193,7 +3202,7 @@ function bindControls() {
   // picks a role and immediately someone with it
   const roleBtn = $<HTMLButtonElement>("randomRole");
   const roleMenu = $("roleMenu");
-  const roleName = (k: string) => (k === "company" || k === "film" ? k : k ? ROLE_LABEL[k as Kind].toLowerCase() : "person");
+  const roleName = (k: string) => (k === "company" ? "studio" : k === "film" ? k : k ? ROLE_LABEL[k as Kind].toLowerCase() : "person");
   const showRole = () => (roleBtn.textContent = roleName(settings.randomRole));
   showRole();
   // film first, then anyone, each role, and last a company (one with 5+ films on the chart)
@@ -3248,7 +3257,8 @@ function bindControls() {
   // most films first; choosing one opens its view
   const coBtn = $<HTMLButtonElement>("companyBtn");
   const coMenu = $("companyMenu");
-  const listed = () => companyNames().filter((c) => c.listed || (c.owner && c.count >= 3)).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  // (studios with several repeat directors; a single director's studio is found by searching, and leads to them)
+  const listed = () => companyNames().filter((c) => c.listed).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
   const closeCo = () => {
     coMenu.hidden = true;
     coBtn.setAttribute("aria-expanded", "false");
@@ -3257,7 +3267,7 @@ function bindControls() {
     e.stopPropagation();
     if (!coMenu.hidden) return closeCo();
     coMenu.innerHTML = listed()
-      .map((c) => `<li><button type="button" data-company="${esc(c.name)}">${esc(c.name)}<span class="n">${c.owner ? "→" : c.count}</span></button></li>`)
+      .map((c) => `<li><button type="button" data-company="${esc(c.name)}">${esc(c.name)}<span class="n">${c.count}</span></button></li>`)
       .join("");
     coMenu.hidden = false;
     coBtn.setAttribute("aria-expanded", "true");
