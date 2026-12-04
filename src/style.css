@@ -744,15 +744,15 @@ kbd { font: inherit; font-size: 10.5px; padding: 0 4px; border: 1px solid var(--
 }
 /* the external links take the text's place when you hover the panel (which lifts with a heavier shadow) */
 .panel { transition: box-shadow 0.18s ease; }
-.panel:has(.scroll:hover) { box-shadow: 0 0 18px rgba(0, 0, 0, 0.5); }
+.panel:has(.scroll.linky:hover) { box-shadow: 0 0 18px rgba(0, 0, 0, 0.5); }
 .panel .scroll { position: relative; }
 .panel .scroll .links { display: none; }
-.panel .scroll.overflowing:hover { -webkit-mask-image: none; mask-image: none; }
+.panel .scroll.linky.overflowing:hover { -webkit-mask-image: none; mask-image: none; }
 /* (the text stays, under a translucent paper overlay; names and companies in it remain clickable) */
 .panel .scroll::after { content: ""; position: absolute; inset: 0; background: var(--panel-solid); opacity: 0; transition: opacity 0.18s ease; pointer-events: none; z-index: 1; }
-.panel .scroll:hover::after { opacity: 0.75; }
-.panel .scroll { cursor: pointer; }
-.panel .scroll:hover .links {
+.panel .scroll.linky:hover::after { opacity: 0.75; }
+.panel .scroll.linky { cursor: pointer; }
+.panel .scroll.linky:hover .links {
   display: flex;
   position: absolute;
   inset: 0;
@@ -766,7 +766,7 @@ kbd { font: inherit; font-size: 10.5px; padding: 0 4px; border: 1px solid var(--
   z-index: 2;
   pointer-events: none; /* the whole panel is the link (see main.ts) */
 }
-.panel .scroll:hover .links a { font-weight: 700; text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1.5px; }
+.panel .scroll.linky:hover .links a { font-weight: 700; text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1.5px; }
 
 /* hovering a person: a small version of their panel */
 .tip:has(.mini-panel) { padding: 0; max-width: none; border: 0; border-radius: 0; background: var(--panel-solid); box-shadow: var(--panel-shadow); }
@@ -788,3 +788,36 @@ kbd { font: inherit; font-size: 10.5px; padding: 0 4px; border: 1px solid var(--
 .panel .head dl.credits { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; margin: 10px 0 0; font-size: 12px; }
 .panel .head dl.credits dt { font: 500 10px var(--ui); letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); padding-top: 1px; }
 .panel .head dl.credits dd { margin: 0; line-height: 1.3; }
+
+/* credits: each role label sits at the top of its names (so it's clear where one role ends and the next begins) */
+.panel dl dt { align-items: flex-start; align-self: start; padding-top: 2px; }
+/* the poster or photo is a link to its page */
+a.photo-frame { cursor: pointer; }
+
+/* film panel: director and companies under the title (no labels), the links under the poster, the rest below.
+   One typeface and size for every credit, wherever it sits. */
+.panel .who-line { margin: 8px 0 0; font: 13px/1.35 var(--ui); }
+.panel .who-line.co { margin-top: 4px; color: var(--muted); }
+.panel .poster-col { display: flex; flex-direction: column; align-items: stretch; gap: 6px; }
+.panel .links.under { display: flex; justify-content: center; gap: 12px; margin: 0; font: 600 10.5px var(--ui); letter-spacing: 0.12em; text-transform: uppercase; }
+.panel .links.under a { text-decoration: underline; text-underline-offset: 3px; }
+.panel dl dd, .panel .head dl.credits dd { font: 13px/1.35 var(--ui); }
+.panel dl dt, .panel .head dl.credits dt { font: 500 10px var(--ui); letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
+/* the rest of the credits scroll if they don't fit, without a scrollbar */
+.panel .scroll.scrolls { overflow-y: auto; scrollbar-width: none; }
+.panel .scroll.scrolls::-webkit-scrollbar { display: none; }
+
+/* the film panel's links sit under the companies, at the left */
+.panel .who-line + .links.under, .panel .links.under { justify-content: flex-start; margin-top: 8px; }
+/* scroll fades: bottom while there's more below, top once there's more above, both in the middle */
+.panel .scroll.scrolled { -webkit-mask-image: linear-gradient(to bottom, transparent, #000 40px); mask-image: linear-gradient(to bottom, transparent, #000 40px); }
+.panel .scroll.scrolled.overflowing { -webkit-mask-image: linear-gradient(to bottom, transparent, #000 40px, #000 calc(100% - 48px), transparent); mask-image: linear-gradient(to bottom, transparent, #000 40px, #000 calc(100% - 48px), transparent); }
+/* every name and company in the panel the same: one face, size and color, links underlined alike, no bold */
+.panel .who-line, .panel .who-line.co, .panel dl dd { font: 400 13px/1.35 var(--ui); color: var(--text); }
+.panel .who-line b, .panel dl dd b { font-weight: inherit; }
+/* film panel: one company per line; the external links sit at the bottom, level with the poster's bottom edge */
+.panel .who-line.co { margin-top: 2px; }
+.panel .who-line.co:first-of-type, .panel .who-line:not(.co) + .who-line.co { margin-top: 6px; }
+/* film panel spacing: a little air under the title, more before the director and companies */
+.panel .head:has(.poster-col) h2 { margin-bottom: 10px; }
+.panel .head:has(.poster-col) .meta + .who-line { margin-top: 14px; }

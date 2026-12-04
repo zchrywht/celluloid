@@ -1607,13 +1607,25 @@ function companyFilms(name: string): FilmNode[] {
   return companyIndex.get(companyFamily(name).toLowerCase()) ?? [];
 }
 /** Whether a company is one you can go to (search, random, the Roles menu, links): see companyNames. */
-let listedCache: { graph: Graph; set: Set<string> } | null = null;
+let listedCache: { graph: Graph; set: Set<string>; owners: Map<string, string> } | null = null;
 function isListed(name: string) {
-  if (listedCache?.graph !== fullGraph) listedCache = { graph: fullGraph, set: new Set(companyNames().filter((c) => c.listed).map((c) => c.name.toLowerCase())) };
+  if (listedCache?.graph !== fullGraph) {
+    const all = companyNames();
+    listedCache = {
+      graph: fullGraph,
+      set: new Set(all.filter((c) => c.listed || c.owner).map((c) => c.name.toLowerCase())),
+      owners: new Map(all.filter((c) => c.owner).map((c) => [c.name.toLowerCase(), c.owner!])),
+    };
+  }
   return listedCache.set.has(companyFamily(name).toLowerCase());
 }
+/** The director a director's own company stands for (see companyNames), if it's one. */
+function companyOwner(name: string): string | undefined {
+  isListed(name);
+  return listedCache!.owners.get(companyFamily(name).toLowerCase());
+}
 /** Every company on the chart, by its most common spelling, with how many films. */
-function companyNames(): { name: string; count: number; directors: number; listed: boolean }[] {
+function companyNames(): { name: string; count: number; directors: number; listed: boolean; owner?: string }[] {
   if (companyIndexGraph !== fullGraph) buildCompanyIndex();
   const spell = new Map<string, Map<string, number>>();
   for (const n of fullGraph.nodes)
@@ -1631,8 +1643,12 @@ function companyNames(): { name: string; count: number; directors: number; liste
     for (const n of films) for (const d of new Set(n.m.people.filter((p) => p.type === "Director").map((p) => p.id))) per.set(d, (per.get(d) ?? 0) + 1);
     // a company's view only shows people with 2+ of its films, so it's only worth going to if at least two
     // directors made two or more films for it (otherwise its view is one director's line, e.g. Lightstorm)
-    const repeatDirectors = [...per.values()].filter((k) => k >= 2).length;
-    return { name: [...m].sort((a, b) => b[1] - a[1])[0][0], count: films.length, directors: per.size, listed: films.length >= 5 && repeatDirectors >= 2 };
+    const repeat = [...per].filter(([, k]) => k >= 2);
+    const listed = films.length >= 5 && repeat.length >= 2;
+    // a director's own company (Syncopy, Lightstorm): exactly one director made several of its films. It can still
+    // be searched for and followed, but it means that director: going to it goes to them.
+    const owner = !listed && repeat.length === 1 ? repeat[0][0] : undefined;
+    return { name: [...m].sort((a, b) => b[1] - a[1])[0][0], count: films.length, directors: per.size, listed, owner };
   });
 }
 function assignStudios(movies: Movie[], dist: DistFile | null) {
@@ -2257,12 +2273,13 @@ function roleSummary(l: Line) {
 }
 
 function personLink(_kind: Kind, id: string, name: string) {
-  const l = fullGraph.byPerson.get(id);
+  // (people whose roles are hidden are links too: following one switches their role on)
+  const l = fullGraph.byPerson.get(id) ?? everyone().byPerson.get(id);
   return l ? `<a href="#" data-line="${l.key}" class="person">${esc(name)}</a>` : esc(name);
 }
 
 /** A film's panel header (title, date and runtime, watched; the poster beside it): the panel, and the hover card. */
-function filmHead(n: FilmNode, posterSize = "w342", roles = false, credits = "") {
+function filmHead(n: FilmNode, posterSize = "w342", roles = false, credits = "", links = "") {
   const m = n.m;
   // watched or not: just the film-strip icon, at the start of the date line (its title says which)
   const statusIcon = `<span class="status-icon" title="${esc(m.external ? words().missing : m.user.played ? words().watched : "Unwatched")}">${strip(m.external ? "missing" : m.user.played ? "seen" : "unseen")}</span>`;
@@ -2278,80 +2295,87 @@ function filmHead(n: FilmNode, posterSize = "w342", roles = false, credits = "")
     <div class="head">
       <div>
         <h2>${esc(m.title)}</h2>
-        ${m.originalTitle ? `<p class="orig">${esc(m.originalTitle)}</p>` : ""}
         <p class="meta">${statusIcon}${[fmtDate(n.t), m.runtimeMin && `${m.runtimeMin} min`, m.rating].filter(Boolean).map((x) => `<span class="nw">${esc(String(x))}</span>`).join(" · ")}${m.user.favorite ? " · ★" : ""}</p>
         ${who}
-        ${credits ? `<dl class="credits">${credits}</dl>` : ""}
+        ${credits}
       </div>
-      ${poster ? `<span class="photo-frame" style="--src:url(https://image.tmdb.org/t/p/${posterSize}${poster})"><img class="photo" alt="" src="https://image.tmdb.org/t/p/${posterSize}${poster}" /></span>` : ""}
+      <div class="poster-col">
+        ${poster ? `<a class="photo-frame" href="https://www.themoviedb.org/movie/${m.tmdb}" target="_blank" rel="noopener" title="TMDB" style="--src:url(https://image.tmdb.org/t/p/${posterSize}${poster})"><img class="photo" alt="" src="https://image.tmdb.org/t/p/${posterSize}${poster}" /></a>` : ""}
+        ${links ? `<p class="links under">${links}</p>` : ""}
+      </div>
     </div>`;
 }
 
 function filmHtml(n: FilmNode) {
   const m = n.m;
-  const credits = (kind: Kind, limit: number) => {
-    const seen = new Set<string>();
-    return m.people
-      .filter((p) => p.type === ROLE_TYPE[kind] && !seen.has(p.id) && seen.add(p.id))
-      .slice(0, limit)
-      .map((p) => personLink(kind, p.id, p.name))
-      .join(", ");
+  // each person once, under their highest role (director first, producer last), and only people who are in the
+  // database (so every name listed can be followed)
+  const RANK: Kind[] = ["director", "writer", "actor", "cinematographer", "editor", "composer", "production", "costume", "vfx", "casting", "producer"];
+  const placed = new Set<string>();
+  const known = (id: string) => fullGraph.byPerson.has(id) || everyone().byPerson.has(id);
+  const byRole = new Map<Kind, { id: string; name: string }[]>();
+  // a person with several roles on it goes under their main role if it's one of them (Andrew Lloyd Webber:
+  // composer, though also writer and producer here), otherwise their highest-ranked one
+  const rolesOn = new Map<string, Set<Kind>>();
+  for (const p of m.people) for (const k of RANK) if (p.type === ROLE_TYPE[k]) (rolesOn.get(p.id) ?? rolesOn.set(p.id, new Set()).get(p.id)!).add(k);
+  const roleFor = (id: string) => {
+    const mine = rolesOn.get(id)!;
+    const main = (fullGraph.byPerson.get(id) ?? everyone().byPerson.get(id))?.kind;
+    return main && mine.has(main) && main !== "producer" ? main : RANK.find((k) => mine.has(k))!;
   };
+  for (const kind of RANK)
+    for (const p of m.people) {
+      if (p.type !== ROLE_TYPE[kind] || placed.has(p.id) || !known(p.id) || roleFor(p.id) !== kind) continue;
+      placed.add(p.id);
+      (byRole.get(kind) ?? byRole.set(kind, []).get(kind)!).push(p);
+    }
+  const credits = (kind: Kind, limit: number) =>
+    (byRole.get(kind) ?? []).slice(0, limit).map((p) => personLink(kind, p.id, p.name)).join(", ");
   // (no role-color swatches: they took width the names need)
   const row = (_kind: Kind | null, k: string, v: string) => (v ? `<dt>${k}</dt><dd>${v}</dd>` : "");
-  // the key credits sit in the header beside the poster, as a person's roles do beside their photo
-  const top =
-    row("director", "Director", credits("director", 4)) +
-    row("writer", "Writers", credits("writer", 6)) +
-    row("cinematographer", "Camera", credits("cinematographer", 3)) +
-    row("editor", "Editing", credits("editor", 3)) +
-    row("composer", "Music", credits("composer", 3));
+  // under the title, beside the poster: who directed it and the companies behind it (each once, whether it
+  // produced or distributed it), with no labels
+  const zone = studioOf.get(m.id);
+  const link = (c: string) => (isListed(c) ? `<a href="#" class="person" data-company="${esc(companyFamily(c))}">${esc(c)}</a>` : esc(c));
+  const dist = distributorOf.get(m.id);
+  const companies: string[] = [];
+  // (only companies you can go to: not directors' own companies, which just mean the director, nor ones with
+  // too few films here to have a view)
+  for (const c of [...productionOf(m), ...(dist ? [dist] : []), ...(zone ? [zone] : [])])
+    if (isListed(c) && !companyOwner(c) && !companies.some((x) => companyFamily(x).toLowerCase() === companyFamily(c).toLowerCase())) companies.push(c);
+  // the same links for every film, under the companies: TMDB, IMDb when known, and Jellyfin for a film in your library
+  const imdbId = m.imdb ?? (m.tmdb ? imdbByTmdb[m.tmdb] : undefined);
+  const links = [
+    m.tmdb && `<a href="https://www.themoviedb.org/movie/${m.tmdb}" target="_blank" rel="noopener">TMDB</a>`,
+    imdbId && `<a href="https://www.imdb.com/title/${imdbId}/" target="_blank" rel="noopener">IMDb</a>`,
+    !m.external && lib.server && `<a href="${lib.server}/web/#/details?id=${m.id}" target="_blank" rel="noopener">Jellyfin</a>`,
+  ].filter(Boolean).join("");
+  const top = `
+    ${credits("director", 4) ? `<p class="who-line">${credits("director", 4)}</p>` : ""}
+    ${companies.map((c) => `<p class="who-line co">${link(c)}</p>`).join("")}
+    ${links ? `<p class="links under">${links}</p>` : ""}`;
+  // everything else below, labeled (scrolls if it doesn't fit, without a scrollbar)
   return `${filmHead(n, "w342", false, top)}
-    <div class="scroll">
-    ${m.tagline ? `<p class="tagline">${esc(m.tagline)}</p>` : ""}
-    ${m.overview ? `<p class="overview">${esc(m.overview)}</p>` : ""}
+    <div class="scroll scrolls">
     <dl>
+      ${row("writer", "Writers", credits("writer", 6))}
+      ${row("cinematographer", "Camera", credits("cinematographer", 3))}
+      ${row("editor", "Editing", credits("editor", 3))}
+      ${row("composer", "Music", credits("composer", 3))}
       ${row("production", "Design", credits("production", 3))}
       ${row("costume", "Costumes", credits("costume", 3))}
       ${row("producer", "Producers", credits("producer", 6))}
       ${row("casting", "Casting", credits("casting", 3))}
       ${row("vfx", "VFX", credits("vfx", 3))}
       ${row("actor", "Cast", credits("actor", 12))}
-      ${(() => {
-        // the companies behind it; the one its studio shading uses is in bold
-        const zone = studioOf.get(m.id);
-        const same = (c: string) => !!zone && companyFamily(c).toLowerCase() === zone.toLowerCase();
-        // each a link to the company's view
-        // (only companies you can go to are links: see companyNames)
-        // (exact credited names, linking to their family's view)
-        const link = (c: string) => (isListed(c) ? `<a href="#" class="person" data-company="${esc(companyFamily(c))}">${esc(c)}</a>` : esc(c));
-        const name = (c: string) => (same(c) ? `<b>${link(c)}</b>` : link(c));
-        const prod = m.studios?.length ? m.studios : m.tmdb ? (companiesByTmdb[m.tmdb] ?? []) : [];
-        const dist = distributorOf.get(m.id);
-        // (a production company can be shaded under the distributor name it matches: then say which)
-        const other = zone && !(dist && same(dist)) && !prod.some(same) ? `<b>${link(zone)}</b>` : "";
-        return row(null, "Distributor", dist ? name(dist) : "") + row(null, "Production", prod.map(name).join(", ")) + row(null, "Shaded as", other);
-      })()}
-      ${row(null, "Genres", m.genres.map(esc).join(", "))}
-      ${row(null, "Country", m.countries.map(esc).join(", "))}
       ${row(null, "Critics", m.critic != null ? `${m.critic}%` : "")}
-      ${row(null, "Audience", m.community != null ? `${m.community.toFixed(1)} / 10` : "")}
     </dl>
-    <p class="links">${(() => {
-      // the same links for every film: TMDB, IMDb when known, and Jellyfin for a film in your library
-      const imdbId = m.imdb ?? (m.tmdb ? imdbByTmdb[m.tmdb] : undefined);
-      return [
-        m.tmdb && `<a href="https://www.themoviedb.org/movie/${m.tmdb}" target="_blank" rel="noopener">TMDB ↗</a>`,
-        imdbId && `<a href="https://www.imdb.com/title/${imdbId}/" target="_blank" rel="noopener">IMDb ↗</a>`,
-        !m.external && lib.server && `<a href="${lib.server}/web/#/details?id=${m.id}" target="_blank" rel="noopener">Jellyfin ↗</a>`,
-      ].filter(Boolean).join("");
-    })()}</p>
     </div>`;
 }
 
 /**
  * The key for watched / unwatched / not in the corpus: a one-hole strip of film like the graph's plates (solid
- * when watched, paper when not, a diamond hole when not in the corpus), half holes where it's cut.
+ * when watched, paper when not), half holes where it's cut.
  */
 function strip(kind: "seen" | "unseen" | "missing") {
   // (round holes for every kind, like the graph)
@@ -2408,7 +2432,7 @@ function personHead(l: Line, photoSize = "w342") {
           ${roles.map(([k, n]) => `<tr><td>${swatch(k)}${ROLE_LABEL[k]}</td><td class="n">${n}</td></tr>`).join("")}
         </table>
       </div>
-      ${info?.photo ? `<span class="photo-frame" style="--src:url(https://image.tmdb.org/t/p/${photoSize}${info.photo})"><img class="photo" alt="" src="https://image.tmdb.org/t/p/${photoSize}${info.photo}" /></span>` : ""}
+      ${info?.photo ? `<a class="photo-frame" ${info.tmdb ? `href="https://www.themoviedb.org/person/${info.tmdb}" target="_blank" rel="noopener" title="TMDB"` : ""} style="--src:url(https://image.tmdb.org/t/p/${photoSize}${info.photo})"><img class="photo" alt="" src="https://image.tmdb.org/t/p/${photoSize}${info.photo}" /></a>` : ""}
     </div>`;
 }
 
@@ -2417,7 +2441,7 @@ function lineHtml(l: Line) {
   // the biography (as much as fits: the panel fades it out at the bottom)
   const bio = info?.bio?.trim() ?? "";
   return `${personHead(l)}
-    <div class="scroll">
+    <div class="scroll linky">
     ${bio ? `<p class="bio">${esc(bio)}</p>` : ""}
     ${info?.tmdb ? `<p class="links"><a href="https://www.themoviedb.org/person/${info.tmdb}" target="_blank" rel="noopener">TMDB ↗</a></p>` : ""}
     </div>`;
@@ -2439,7 +2463,7 @@ panelBody.addEventListener("click", (e) => {
   const a = (e.target as HTMLElement).closest<HTMLAnchorElement>("a[data-line], a[data-film]");
   if (!a) return;
   e.preventDefault();
-  if (a.dataset.line) go({ type: "line", line: fullGraph.byPerson.get(a.dataset.line)! });
+  if (a.dataset.line) goPerson(a.dataset.line);
   else go({ type: "film", n: fullGraph.byFilm.get(a.dataset.film!)! });
 });
 
@@ -2461,14 +2485,20 @@ function showDetails(c: IsoCenter | null) {
 /** The panel's text fades out at the bottom only when there's more of it than fits. */
 function markOverflow() {
   const sc = panelBody.querySelector<HTMLElement>(".scroll");
-  if (sc) sc.classList.toggle("overflowing", sc.scrollHeight > sc.clientHeight + 1);
+  if (!sc) return;
+  // fades at whichever ends have more text past them (the bottom one goes once you scroll to the end; a top one
+  // appears once you've scrolled down)
+  const more = sc.scrollHeight > sc.clientHeight + 1;
+  sc.classList.toggle("overflowing", more && sc.scrollTop + sc.clientHeight < sc.scrollHeight - 1);
+  sc.classList.toggle("scrolled", more && sc.scrollTop > 1);
 }
+panelBody.addEventListener("scroll", markOverflow, true);
 new ResizeObserver(markOverflow).observe(panel);
 // the text below the header is a link to the film's or person's TMDB page; links inside it (people, companies)
 // still go where they point, and everything above it works as usual
 panel.addEventListener("click", (e) => {
   const t = e.target as HTMLElement;
-  if (t.closest("a") || !t.closest(".scroll")) return;
+  if (t.closest("a") || !t.closest(".scroll.linky")) return;
   const a = panelBody.querySelector<HTMLAnchorElement>(".links a");
   if (a) window.open(a.href, "_blank", "noopener");
 });
@@ -2770,6 +2800,9 @@ function go(t: Target) {
 /** Go to a company's view (as if chosen afresh: it moves to the end of the recent list). */
 function goCompany(name: string) {
   name = companyFamily(name);
+  // a director's own company goes to the director
+  const owner = companyOwner(name);
+  if (owner) return goPerson(owner);
   const c: IsoCenter = { type: "company", name };
   const cur = isoCenter();
   if (cur && isoKey(cur) === isoKey(c)) return;
@@ -2833,7 +2866,7 @@ addEventListener("popstate", () => {
 // ---------- search ----------
 const q = $<HTMLInputElement>("q");
 const results = $("results");
-let matches: (Target | { type: "company"; name: string; count: number; directors: number; listed: boolean })[] = [];
+let matches: (Target | { type: "company"; name: string; count: number; directors: number; listed: boolean; owner?: string })[] = [];
 let active = 0;
 
 function renderResults() {
@@ -2842,7 +2875,8 @@ function renderResults() {
     results.hidden = true;
     return;
   }
-  const lines = fullGraph.lines
+  // (everyone, including people whose roles are hidden: choosing one switches their role on)
+  const lines = everyone().lines
     .filter((l) => l.name.toLowerCase().includes(s))
     .sort((a, b) => +b.name.toLowerCase().startsWith(s) - +a.name.toLowerCase().startsWith(s) || b.films.length - a.films.length)
     .slice(0, 8);
@@ -2851,7 +2885,7 @@ function renderResults() {
     .slice(0, 6);
   // companies with 5+ films on the chart (studios, distributors, production companies)
   const companies = companyNames()
-    .filter((c) => c.listed && c.name.toLowerCase().includes(s))
+    .filter((c) => (c.listed || (c.owner && c.count >= 3)) && c.name.toLowerCase().includes(s))
     .sort((a, b) => +b.name.toLowerCase().startsWith(s) - +a.name.toLowerCase().startsWith(s) || b.count - a.count)
     .slice(0, 4);
   matches = [
@@ -2864,7 +2898,7 @@ function renderResults() {
     ? matches
         .map((m, i) =>
           m.type === "company"
-            ? `<li data-i="${i}" class="${i === active ? "active" : ""}"><i class="dot co"></i>${esc(m.name)} <small>Company · ${m.count} films</small></li>`
+            ? `<li data-i="${i}" class="${i === active ? "active" : ""}"><i class="dot co"></i>${esc(m.name)} <small>${m.owner ? `→ ${esc(everyone().byPerson.get(m.owner)?.name ?? "director")}` : `Company · ${m.count} films`}</small></li>`
             : m.type === "line"
             ? `<li data-i="${i}" class="${i === active ? "active" : ""}">${swatch(m.line.kind)}${esc(m.line.name)} <small>${ROLE_LABEL[m.line.kind]} · ${m.line.films.length} films</small></li>`
             : `<li data-i="${i}" class="${i === active ? "active" : ""}"><i class="dot"></i>${esc(m.n.m.title)} <small>${m.n.year}</small></li>`,
@@ -2881,6 +2915,7 @@ function choose(i: number) {
   q.value = ""; // chosen: clear the box for the next search
   q.blur();
   if (m.type === "company") goCompany(m.name);
+  else if (m.type === "line") goPerson(m.line.key);
   else go(m);
 }
 
@@ -2952,6 +2987,41 @@ function syncCollab() {
   $("collabValue").textContent = min === undefined ? "–" : `${min}+${collabOf(isoCenter()) === undefined ? " · auto" : ""}`;
 }
 
+/**
+ * Everyone who'd have a line with every role switched on: search and the panels' links find people through this,
+ * so a person whose roles are hidden can still be found (choosing them switches their role on: see goPerson).
+ */
+let everyoneGraph: Graph | null = null;
+let everyoneKey = "";
+function everyone(): Graph {
+  const key = `${settings.billing}|${allMovies().length}`;
+  if (!everyoneGraph || everyoneKey !== key) {
+    const roles = Object.fromEntries(ROLES.map((k) => [k, { ...settings.roles[k], on: true }])) as typeof settings.roles;
+    everyoneGraph = buildGraph(allMovies(), { roles, billing: settings.billing, billingWeight: settings.billingWeight, pinned: pinnedPeople });
+    everyoneKey = key;
+  }
+  return everyoneGraph;
+}
+
+/** Go to a person, switching on their role first if it's hidden (so their line exists). */
+function goPerson(key: string) {
+  if (!fullGraph.byPerson.has(key)) {
+    const l = everyone().byPerson.get(key);
+    if (!l) return;
+    // switch on the roles they qualify in (their main role first)
+    const qualifies = ROLES.filter((k) => l.credits[k] >= settings.roles[k].min || k === l.kind);
+    for (const k of qualifies) {
+      if (settings.roles[k].on) continue;
+      settings.roles[k].on = true;
+      document.querySelector(`#roleRows [data-role="${k}"]`)?.setAttribute("aria-pressed", "true");
+    }
+    save();
+    rebuild();
+  }
+  const line = fullGraph.byPerson.get(key);
+  if (line) isolateCenter({ type: "line", line });
+}
+
 function rebuild() {
   const prevY = new Map(graph?.nodes.map((n) => [n.m.id, n.y]));
   const selKey = selected && (selected.type === "film" ? selected.n.m.id : selected.line.key);
@@ -2977,7 +3047,7 @@ function updateStatus() {
 const hasData = new Map<Kind, boolean>();
 function updateRoleCounts() {
   const co = document.getElementById("companyCount");
-  if (co && fullGraph) co.textContent = String(companyNames().filter((c) => c.listed).length);
+  if (co && fullGraph) co.textContent = String(companyNames().filter((c) => c.listed || (c.owner && c.count >= 3)).length);
   for (const k of ROLES) {
     if (!hasData.has(k)) hasData.set(k, lib.movies.some((m) => m.people.some((p) => p.type === ROLE_TYPE[k])));
     const el = document.querySelector(`[data-count="${k}"]`)!;
@@ -3096,7 +3166,7 @@ function bindControls() {
   // most films first; choosing one opens its view
   const coBtn = $<HTMLButtonElement>("companyBtn");
   const coMenu = $("companyMenu");
-  const listed = () => companyNames().filter((c) => c.listed).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  const listed = () => companyNames().filter((c) => c.listed || (c.owner && c.count >= 3)).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
   const closeCo = () => {
     coMenu.hidden = true;
     coBtn.setAttribute("aria-expanded", "false");
@@ -3105,7 +3175,7 @@ function bindControls() {
     e.stopPropagation();
     if (!coMenu.hidden) return closeCo();
     coMenu.innerHTML = listed()
-      .map((c) => `<li><button type="button" data-company="${esc(c.name)}">${esc(c.name)}<span class="n">${c.count}</span></button></li>`)
+      .map((c) => `<li><button type="button" data-company="${esc(c.name)}">${esc(c.name)}<span class="n">${c.owner ? "→" : c.count}</span></button></li>`)
       .join("");
     coMenu.hidden = false;
     coBtn.setAttribute("aria-expanded", "true");
