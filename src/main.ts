@@ -108,7 +108,16 @@ let aspect = 1; // vertical stretch relative to horizontal
 let userMoved = false;
 let frameOnSettle = false; // a selection restored from the URL is framed once the layout settles
 let hover: Target | null = null;
-let selected: Target | null = null;
+/** Films and people clicked to hold their highlight (hovering shows it for a moment; clicking keeps it, and adds
+ *  to what's already held). */
+let held: Target[] = [];
+let relabel = false;
+/** Whether a film or person is one of those held (a person on a held film counts: holding a film holds everyone on it). */
+const isHeld = (t: Target | null) =>
+  !!t && held.some((h) => sameTarget(h, t) || (t.type === "line" && h.type === "film" && h.n.lines.some((l) => l.key === t.line.key)));
+/** What's held, as people: a held film stands for everyone on it. */
+const heldPeople = (): Target[] => held.flatMap((t): Target[] => (t.type === "line" ? [t] : t.n.lines.map((line) => ({ type: "line", line }))));
+const sameTarget = (a: Target, b: Target) => (a.type === "film" ? b.type === "film" && a.n.m.id === b.n.m.id : b.type === "line" && a.line.key === b.line.key);
 let quadtree: d3.Quadtree<FilmNode>;
 
 // ---------- canvas & view ----------
@@ -493,9 +502,9 @@ function startSimulation(prevY: Map<string, number>, alpha?: number) {
     .alpha(alpha ?? (prevY.size ? 0.5 : 0.8))
     .on("tick", onTick)
     .on("end", () => {
-      if (frameOnSettle && selected) {
+      if (frameOnSettle && held.length) {
         frameOnSettle = false;
-        isolate(selected);
+        isolate(held[0]);
       } else if (!userMoved && !finalFitDone) {
         finalFitDone = true;
         fitAll(350);
@@ -568,25 +577,6 @@ function screenCurve(l: Line) {
 }
 
 /**
- * How much of a diagonal title from (x, y) would lie on the given lines (the isolated person's): samples points
- * along the text and counts those within a few pixels of a line.
- */
-function titleCrossings(x: number, y: number, w: number, dir: "up" | "down", lines: Line[]) {
-  if (!lines.length) return 0;
-  const dy = dir === "up" ? -SQ : SQ;
-  let hits = 0;
-  for (let t = 6; t < w; t += 7) {
-    const px = x + t * SQ, py = y + t * dy;
-    for (const l of lines) {
-      const c = screenCurve(l);
-      if (c.xs.length < 2 || px < c.xs[0] || px > c.xs[c.xs.length - 1]) continue;
-      if (Math.abs(evalAt(c.xs, c.ys, c.ms, px) - py) < 5) hits++;
-    }
-  }
-  return hits;
-}
-
-/**
  * Average slope of the lines through a film, from the layout itself (world space), so it doesn't change with
  * zoom. Negative = rising to the right. Measured across a few years either side, to ignore tiny wiggles.
  */
@@ -640,24 +630,29 @@ function focusOf(t: Target | null): Set<Line> {
 /** A role hovered in the sidebar: every line of that role is highlighted, as if all were hovered at once. */
 let roleHover: Kind | null = null;
 
+
+/** The hover, unless it's over something already held (which changes nothing but its line's width: see thick). */
+const preview = () => (hover && !isHeld(hover) ? hover : null);
+
 function focusState() {
-  if (roleHover && !hover && !selected)
-    return { focus: new Set(graph.lines.filter((l) => l.kind === roleHover)), emph: new Set<Line>() };
-  const iso = isoCenter();
-  // isolated film, hovering a person: them, plus everyone who worked with them on another film besides this one
-  if (!selected && hover?.type === "line" && iso?.type === "film") {
-    const l = hover.line;
-    const focus = new Set<Line>([l]);
-    for (const f of l.films) if (f.m.id !== iso.id) for (const o of f.lines) focus.add(o);
-    return { focus, emph: new Set([l]) };
-  }
-  const focus = focusOf(selected ?? hover);
-  const emph = selected && hover ? new Set([...focusOf(hover)].filter((l) => focus.has(l))) : new Set<Line>();
-  return { focus, emph };
+  // `thick`: a held person under the mouse; only their line (and its leaders) is drawn heavier
+  // (and the person whose graph it is, under the mouse)
+  const c = isoCenter();
+  const thick = new Set<Line>(hover?.type === "line" && (isHeld(hover) || (c?.type === "line" && c.key === hover.line.key)) ? [hover.line] : []);
+  if (roleHover && !hover && !held.length)
+    return { focus: new Set(graph.lines.filter((l) => l.kind === roleHover)), emph: new Set<Line>(), thick };
+  // everything held, plus the hover (a preview of adding it); with something held, the hovered part stands out
+  const focus = new Set<Line>();
+  const emph = new Set<Line>();
+  const p = preview();
+  const hp = heldPeople();
+  for (const t of p ? [...hp, p] : hp) for (const l of focusOf(t)) focus.add(l);
+  if (held.length && p) for (const l of focusOf(p)) emph.add(l);
+  return { focus, emph, thick };
 }
 
 const LINE_W = 1; // every line is thin; only an isolated person's own line is drawn heavy
-/** An emphasized line (hovered while something is selected). */
+/** An emphasized line (hovered while something is held). */
 const HIGHLIGHT_W = 2.6;
 
 function diamond(p: Path2D | CanvasRenderingContext2D, x: number, y: number, s: number) {
@@ -731,7 +726,6 @@ class Labeler {
     text: string, ax: number, ay: number, fx: number, fy: number, side: "start" | "end",
     color: string, font: string, target: Target, leaderColor: string, lineCost: (pts: [number, number][]) => number,
     endFilm?: FilmNode, leaderAlpha = 1, leaderWidth = 1, leaderStyle: "bg" | number = "bg", // "bg": soft glow; a number: ink strength
-    highlight = false, // a highlighted person: a bigger tag with a border and a deeper shadow
   ): boolean {
     // while the layout is solving, reuse the decision made when it started (see labelPlan)
     const key = `n:${(target as { line: Line }).line.key}:${side}`;
@@ -771,7 +765,8 @@ class Labeler {
     this.nameRects.push(rect);
     labelHits.push({ box: [0, 0, 0, 0], target, rect });
     if (endFilm) this.leaderFilms.add(endFilm);
-    this.leaderOps.push(() => {
+    const top = this.topNames; // (captured: the flag is only set while the subject's name is placed)
+    (top ? this.topOps : this.leaderOps).push(() => {
       ctx.globalAlpha = leaderAlpha;
       ctx.beginPath();
       // cubic: leaves along the line's direction, arrives level with the name
@@ -782,15 +777,13 @@ class Labeler {
       else inkedStroke(leaderColor, leaderWidth, leaderStyle);
       ctx.globalAlpha = 1;
     });
-    this.nameOps.push(() => {
-      // an opaque tag in the person's role color, their name in white; a highlighted person's tag grows a border
-      // (as thick as a highlighted line) and casts a deeper shadow, like their line
+    (top ? this.topOps : this.nameOps).push(() => {
+      // a tag outlined in the person's role color (one size for everyone)
       ctx.font = font;
       const a = ctx.globalAlpha;
       ctx.globalAlpha = 1;
       // the tag tapers to a point where the leader meets it (its right side at a line's start, left at the end)
-      const B = highlight ? 2.6 : 0;
-      const W = w + 2 * NAME_PAD + B, hh = 8.5 + B, T = NAME_TIP + B / 2;
+      const W = w + 2 * NAME_PAD, hh = 8.5, T = NAME_TIP;
       const tag = new Path2D();
       tag.moveTo(bx, by);
       tag.lineTo(bx + out * T, by - hh);
@@ -808,9 +801,9 @@ class Labeler {
       ctx.clip(outside, "evenodd");
       ctx.fillStyle = colors.surface;
       ctx.shadowColor = colors.shadow;
-      ctx.shadowBlur = highlight ? 7 : 5;
+      ctx.shadowBlur = 5;
       ctx.shadowOffsetX = 1.5;
-      ctx.shadowOffsetY = highlight ? 2.5 : 2;
+      ctx.shadowOffsetY = 2;
       ctx.fill(tag);
       ctx.restore();
       ctx.fillStyle = colors.panel;
@@ -867,6 +860,8 @@ class Labeler {
   /** Opacity for ordinary labels (settle fade x hover fade) and for the isolated person's own titles. */
   alpha = 1;
   topAlpha = 1;
+  /** While set, names (leader and tag) go in the top layer, above everything (the subject's name). */
+  topNames = false;
   flush(between?: () => void, redrawEnds?: (films: FilmNode[]) => void) {
     const run = (ops: (() => void)[], a: number) => {
       if (a <= 0.01) return;
@@ -1179,10 +1174,10 @@ function draw() {
   drawYearGrid(); // printed on the background, so the company cut-outs knock it out
   if (settings.studios) drawStudios();
 
-  const { focus, emph } = focusState();
+  const { focus, emph, thick } = focusState();
   const anyFocus = focus.size > 0;
   // highlight strength: hover highlights fade in and out (a selection is always full strength)
-  const hf = !anyFocus ? 0 : selected || !hover ? 1 : hoverFade();
+  const hf = !anyFocus ? 0 : held.length || !hover ? 1 : hoverFade();
   const r = dotR();
   const visibleX = (x: number) => x > -40 && x < W + 40;
   const lineInView = (l: Line) => sx(l.films[l.films.length - 1]) > -40 && sx(l.films[0]) < W + 40;
@@ -1191,16 +1186,17 @@ function draw() {
     const y = sy(n);
     return visibleX(x) && y > AXIS_H - 10 && y < H + 10;
   };
+  const isoNow = isoCenter();
   const inFocus = (n: FilmNode) => n.lines.some((l) => focus.has(l));
   // One style per line, shared by the line and the leaders at its ends so they always match.
-  const isoNow = isoCenter();
   const lineStyle = (l: Line): { width: number; alpha: number; strength: number; style: "bg" | "ink" } => {
-    // the isolated person's line looks exactly like a hovered person's (a highlighted line, below)
-    if (isoNow?.type === "line" && isoNow.key === l.key) return { width: 1.8, alpha: 1, strength: 0.7, style: "ink" };
+    // the person whose graph it is: always a highlighted line (heavier still when hovered or emphasized)
+    if (isoNow?.type === "line" && isoNow.key === l.key)
+      return { width: thick.has(l) || emph.has(l) ? HIGHLIGHT_W : 1.8, alpha: 1, strength: emph.has(l) ? 1.6 : 0.7, style: "ink" };
     if (!focus.has(l)) return { width: LINE_W, alpha: lerp(0.55, 0.07, hf), strength: 0, style: "bg" };
     const e = emph.has(l);
     // everything still highlighted stays at full strength (its shadow too); emphasis shows by width alone
-    return { width: e ? HIGHLIGHT_W : emph.size ? 1.2 : 1.8, alpha: hf, strength: e ? 1.6 : 0.7, style: "ink" };
+    return { width: e || thick.has(l) ? HIGHLIGHT_W : emph.size ? 1.2 : 1.8, alpha: hf, strength: e ? 1.6 : 0.7, style: "ink" };
   };
 
   // background lines: thin, colored by main role, batched per role
@@ -1218,9 +1214,8 @@ function draw() {
   // highlighted lines, under the films (they show through the films' sprocket holes); the hovered part of the
   // set heavier, the rest lighter while something is emphasized
   const ordered = [...focus].sort((a, b) => +emph.has(a) - +emph.has(b) || STYLE[a.kind].order - STYLE[b.kind].order);
-  for (const l of ordered) {
-    // (the isolated person's line is drawn later, above the names: drawn here too, its edge and shadow doubled)
-    if (isoNow?.type === "line" && isoNow.key === l.key) continue;
+  // (a held person under the mouse goes on top)
+  for (const l of [...ordered.filter((l) => !thick.has(l)), ...ordered.filter((l) => thick.has(l))]) {
     const s = lineStyle(l);
     ctx.globalAlpha = s.alpha;
     ctx.beginPath();
@@ -1291,11 +1286,14 @@ function draw() {
   // Labels are placed as soon as a layout starts, then held (same choices, following their anchors) until it
   // settles, then placed afresh. Hovering is never frozen.
   const solving = !!sim && !PRESETTLE && sim.alpha() > sim.alphaMin();
-  if (hover) labelRecording = false; // replay: labels already showing don't move while you hover
-  else if (solving && labelPlan) labelRecording = false; // held while the layout solves
+  // (except right after something's clicked to hold it: placed afresh then, with the mouse still over it, so
+  // nothing moves when the mouse leaves)
+  if (hover && !relabel) labelRecording = false; // replay: labels already showing don't move while you hover
+  else if (solving && labelPlan && !relabel) labelRecording = false; // held while the layout solves
   else {
     labelPlan = new Map(); // placed fresh, and remembered for the next hover
     labelRecording = true;
+    relabel = false;
   }
   // names: condensed semibold, white on their role's color (see placeAlong)
   const nameFont = `400 10.5px "IBM Plex Mono", ui-monospace, monospace`;
@@ -1320,7 +1318,6 @@ function draw() {
     const ls = lineStyle(l);
     const lAlpha = ls.alpha, lWidth = ls.width;
     const lStyle = ls.style === "bg" ? "bg" : ls.strength;
-    const lHigh = emph.has(l); // (not the isolated person: their tag matches a hovered person's)
     const cost = (pts: [number, number][]) => {
       let hits = 0;
       for (const [x, y] of pts)
@@ -1334,28 +1331,20 @@ function draw() {
     };
     const lead = colors[l.kind];
     const [f0x, f0y] = dir(n > 1 ? c.ms[0] : 0);
-    const placed = labels.placeAlong(l.name, c.xs[0] - (n > 1 ? 0 : r), c.ys[0], f0x, f0y, "start", color, font, asLine(l), lead, cost, l.films[0], lAlpha, lWidth, lStyle, lHigh);
+    const placed = labels.placeAlong(l.name, c.xs[0] - (n > 1 ? 0 : r), c.ys[0], f0x, f0y, "start", color, font, asLine(l), lead, cost, l.films[0], lAlpha, lWidth, lStyle);
     if (n > 1) {
       const [f1x, f1y] = dir(c.ms[n - 1]);
       // the leader starts where the line comes out from over its last film's plate (see drawExits)
       const [ex, ey] = plateExit(l.films[l.films.length - 1], c.xs[n - 1], c.ys[n - 1], f1x, f1y, r);
-      labels.placeAlong(l.name, ex, ey, f1x, f1y, "end", color, font, asLine(l), lead, cost, l.films[l.films.length - 1], lAlpha, lWidth, lStyle, lHigh);
+      labels.placeAlong(l.name, ex, ey, f1x, f1y, "end", color, font, asLine(l), lead, cost, l.films[l.films.length - 1], lAlpha, lWidth, lStyle);
     }
     return placed;
   };
   const asFilm = (n: FilmNode): Target => ({ type: "film", n });
   // film titles run diagonally up and to the right from the top of the film's dots
-  // Titles run diagonally from the film, up-right or down-right: whichever lies less on the isolated person's
-  // line (ties lean away from the slope of the film's own lines). If that one would overlap another title
-  // (going either way), the other direction is tried. Other lines are ignored.
-  const centerLines = (() => {
-    const c = isoCenter();
-    const l = c?.type === "line" ? graph.byPerson.get(c.key) : undefined;
-    return l ? [l] : [];
-  })();
-  let titleFilter: ((n: FilmNode) => boolean) | null = null;
+  // Titles run diagonally from the film, up-right or down-right, leaning away from the slope of the film's own
+  // lines. If that one would overlap another title, the other direction is tried.
   const placeTitle = (n: FilmNode, color: string, font = titleFont, onTop = false, inverted = false) => {
-    if (titleFilter && !titleFilter(n)) return false;
     if (labels.hasTitle(n.m.id)) return true;
     const gap = 7; // clear of the film's backing
     const at = (dir: "up" | "down") => [sx(n) + gap * 0.6, dir === "up" ? sy(n) - plateHalfH(n) - gap : sy(n) + plateHalfH(n) + gap] as const;
@@ -1368,13 +1357,9 @@ function draw() {
       labels.placeDiag(n.m.title, x, y, color, font, asFilm(n), planned, onTop, true, inverted);
       return true;
     }
-    ctx.font = font;
-    const w = titleWidth(n.m.title);
     const pref: "up" | "down" = worldSlope(n) < 0 ? "down" : "up";
     const other: "up" | "down" = pref === "up" ? "down" : "up";
-    const [a, b]: ("up" | "down")[] =
-      titleCrossings(...at(other), w, other, centerLines) < titleCrossings(...at(pref), w, pref, centerLines) ? [other, pref] : [pref, other];
-    for (const dir of [a, b]) {
+    for (const dir of [pref, other]) {
       const [x, y] = at(dir);
       if (labels.placeDiag(n.m.title, x, y, color, font, asFilm(n), dir, onTop, false, inverted)) {
         if (labelRecording) labelPlan!.set(key, dir);
@@ -1386,7 +1371,7 @@ function draw() {
   };
   ctx.textBaseline = "middle";
 
-  // the isolation's center: always marked and labeled
+  // the isolation's subject: always labeled first (a person's name tag on top of everything, like their line)
   const iso = isoCenter();
   if (iso?.type === "film") {
     const n = graph.byFilm.get(iso.id);
@@ -1396,97 +1381,102 @@ function draw() {
   } else if (iso?.type === "line") {
     const l = graph.byPerson.get(iso.key);
     if (l) {
-      placeName(l, nameFont, colors.text, 6); // the same as a hovered person's tag
+      labels.topNames = true;
+      placeName(l, nameFont, colors.text, 6);
+      labels.topNames = false;
     }
   }
-  const centerLine = iso?.type === "line" ? graph.byPerson.get(iso.key) : undefined;
 
   /** The labels shown when nothing is hovered (held in place while you hover in an isolation). */
-  const placeBaseLabels = () => {
+  const placeBaseLabels = (titles = true) => {
+    // a person's graph at rest: their films' titles come first, so they always show (whoever else is named)
+    const owner = titles && iso?.type === "line" ? graph.byPerson.get(iso.key) : undefined;
+    if (owner) for (const n of owner.films) if (inView(n)) placeTitle(n, colors.muted);
     // names: only the most relevant people, more as you zoom in (see nameBudget / relevance)
     let budget = nameBudget();
     for (const l of rankedLines()) {
       if (budget <= 0) break;
-      if (l === centerLine || l.films.length < 2 || !lineInView(l)) continue;
-      if (placeName(l, nameFont, centerLine ? colors.muted : colors.text)) budget--;
+      if (l.films.length < 2 || !lineInView(l)) continue;
+      if (placeName(l, nameFont, iso?.type === "line" ? colors.muted : colors.text)) budget--;
     }
-    // titles: a film's isolation titles films sharing 2+ of its people; a person's isolation, their own films
+    if (!titles) return;
+    // titles: a film's isolation titles films sharing 2+ of its people; a company's, its films; a person's, their
+    // own films (only at rest: hovering or holding someone shows theirs instead)
     if (iso) {
-      // film: titles only for films sharing at least two people with it (where the group worked together again)
-      // person: titles for their own films (where their repeat collaborators meet them)
       const center = iso.type === "film" ? graph.byFilm.get(iso.id) : undefined;
-      const person = iso.type === "line" ? graph.byPerson.get(iso.key) : undefined;
       const company = iso.type === "company" ? new Set(companyFilms(iso.name).map((n) => n.m.id)) : null;
       const titled = center
         ? graph.nodes.filter((n) => n !== center && n.lines.filter((l) => center.lines.includes(l)).length >= 2)
         : company
           ? graph.nodes.filter((n) => company.has(n.m.id)) // a company's view: its films
-          : (person?.films ?? []);
-      for (const n of titled)
-        if (inView(n)) person ? placeTitle(n, colors.text, `600 10.5px ${TF}`, true) : placeTitle(n, colors.muted);
+          : []; // (a person's: placed first, above)
+      for (const n of titled) if (inView(n)) placeTitle(n, colors.muted);
     }
     if (transform.k >= 4 * fitK)
       for (const n of graph.nodes) if (inView(n)) placeTitle(n, colors.muted);
   };
 
-  // isolating one person and hovering another: the only titles are the films the two made together
-  const hovLine = hover?.type === "line" ? hover.line : undefined;
-  if (centerLine && hovLine && hovLine !== centerLine) titleFilter = (n) => n.lines.includes(centerLine) && n.lines.includes(hovLine);
-  // a company's view, hovering a person: only the films they made for that company keep their titles
-  if (coFilms && hovLine) titleFilter = (n) => coFilms.has(n.m.id) && n.lines.includes(hovLine);
-
   if (studioPinned) {
     // a clicked distributor: titles only for its films, and no other labels (the current film's title or person's
     // name, placed above, stays). Whose films: someone hovered (their name shows too), else the isolated person,
     // else everyone's.
-    titleFilter = null; // (the usual "only films the two made together" hover rule doesn't apply here)
-    const theirs = hover?.type === "line" ? hover.line : centerLine;
-    if (hover?.type === "line" && hover.line !== centerLine) placeName(hover.line, nameFont, colors.text, 6);
+    const theirs = hover?.type === "line" ? hover.line : iso?.type === "line" ? graph.byPerson.get(iso.key) : undefined;
+    if (hover?.type === "line") placeName(hover.line, nameFont, colors.text, 6);
     const films = theirs ? theirs.films : graph.nodes;
     for (const n of films) if (inView(n) && studioOf.get(n.m.id) === studioPinned) placeTitle(n, colors.text);
   } else if (anyFocus) {
-    if (iso && hover && !selected) {
-      // In an isolation, labels already showing stay exactly where they were; the hover only adds to them:
-      // the hovered film's title, the names of the highlighted people, and the hovered person's film titles.
-      // with a person isolated, hovering someone hides the names of everyone not highlighted
-      if (iso.type === "line") nameFilter = (l) => focus.has(l) || l === centerLine;
-      placeBaseLabels();
+    // names: in an isolation, the usual names stay where they were (in a person's or film's view, only the
+    // highlighted people's); then the highlighted people's
+    if (iso) {
+      if (iso.type === "line" || iso.type === "film") nameFilter = (l) => focus.has(l);
+      placeBaseLabels(false);
       nameFilter = null;
       labels.noPlan = true;
-      const hoverFont = `600 10px ${TF}`;
-      if (hover.type === "film") placeTitle(hover.n, colors.text, `600 10.5px ${TF}`);
-      for (const l of [...ordered].reverse()) if (l !== centerLine) placeName(l, nameFont, colors.text, 6);
-      if (hover.type === "line") for (const n of hover.line.films) if (inView(n)) placeTitle(n, colors.text, hoverFont);
+    }
+    // titles, the same in every view: someone hovered, their whole filmography and nothing else; otherwise one
+    // held person's films, or where two or more held people meet. A hovered film: everyone on it's filmographies
+    // (a held film counts as holding everyone on it; in a person's graph, they count as held too as soon as anyone
+    // is: holding one other person titles only where the two meet)
+    const heldLines = [...new Set([
+      ...held.flatMap((t) => (t.type === "line" ? [t.line] : t.n.lines)),
+      ...(iso?.type === "line" && held.length ? [graph.byPerson.get(iso.key)].filter((l): l is Line => !!l) : []),
+    ])];
+    let films: FilmNode[];
+    if (hover?.type === "line") films = hover.line.films;
+    else if (hover?.type === "film") {
+      // a hovered film: its title, then the whole filmography of everyone on it (and nothing else)
+      if (inView(hover.n)) placeTitle(hover.n, colors.text, `600 11px ${TF}`);
+      films = [...new Set(hover.n.lines.flatMap((l) => l.films))].sort((a, b) => a.t - b.t);
     } else {
-    // an isolated person's own line keeps its labels while you hover: their titles first, unchanged
-    if (centerLine) for (const n of centerLine.films) if (inView(n)) placeTitle(n, colors.text, `600 10.5px ${TF}`, true);
-    // labels, most important first: the hovered film, people's names, then titles along a single hovered line
-    const anchor = hover?.type === "film" ? hover.n : null;
-    if (anchor) placeTitle(anchor, colors.text, `600 11px ${TF}`);
-    const byEmph = [...ordered].reverse().filter((l) => l !== centerLine);
-    for (const l of byEmph) placeName(l, nameFont, colors.text, 6);
-    // titles along a single hovered line (in a film's isolation, the hovered person's films)
-    const titleLines = focus.size === 1 ? byEmph : hover?.type === "line" && iso?.type === "film" ? [hover.line] : [];
-    if (titleLines.length) {
-      // isolating one person and hovering another: only the films those two made together
-      const centerLine = iso?.type === "line" ? graph.byPerson.get(iso.key) : undefined;
-      const only = centerLine && !focus.has(centerLine) ? new Set(centerLine.films) : null;
-      const films = [...new Set(titleLines.flatMap((l) => l.films))].filter((n) => !only || only.has(n));
-      for (const n of films)
-        if (n !== anchor && inView(n)) placeTitle(n, colors.muted);
+      films =
+        heldLines.length === 1
+          ? heldLines[0].films
+          : [...new Set(heldLines.flatMap((l) => l.films))]
+              .filter((n) => n.lines.filter((l) => heldLines.includes(l)).length >= 2)
+              .sort((a, b) => a.t - b.t); // (in release order, whatever order they were held in)
     }
-    }
+    for (const l of [...ordered].reverse()) placeName(l, nameFont, colors.text, 6);
+    for (const n of films) if (inView(n)) placeTitle(n, colors.text, `600 10px ${TF}`);
   } else placeBaseLabels();
 
   labels.flush(() => {
-    // an isolated person's line and films go above everyone's names (their titles go above that)
-    if (!centerLine) return;
+    // the person whose graph it is: their line (in its usual style) and films go above everyone's names
+    const subject = iso?.type === "line" ? graph.byPerson.get(iso.key) : undefined;
+    if (!subject) return;
+    const s = lineStyle(subject);
+    ctx.globalAlpha = s.alpha;
     ctx.beginPath();
-    traceLine(centerLine);
-    const s = lineStyle(centerLine);
-    inkedStroke(colors[centerLine.kind], s.width, s.strength); // dark ink outline and drop shadow, like an inked cel
-    const mine = centerLine.films.filter(inView);
-    for (const n of mine) highlightCluster(n, centerLine, r);
+    traceLine(subject);
+    if (s.style === "bg") softStroke(colors[subject.kind], s.width);
+    else inkedStroke(colors[subject.kind], s.width, s.strength);
+    noGlow();
+    ctx.globalAlpha = 1;
+    const mine = subject.films.filter(inView);
+    for (const n of mine) {
+      ctx.globalAlpha = dimmed(n) && !byStudio ? lerp(1, 0.14, hf) : 1; // (faded like the other films)
+      redrawPlate(n, r);
+    }
+    ctx.globalAlpha = 1;
     drawExits(mine, true);
   }, (ends) => {
     for (const faded of [true, false]) {
@@ -1526,10 +1516,9 @@ function rankedLines(): Line[] {
   return [...graph.lines].sort((a, b) => score(b) - score(a));
 }
 
-/** Highlight one of an isolated person's films: an outline in their color around the film's dots. */
-function highlightCluster(n: FilmNode, _l: Line, r: number) {
-  // the film's plate again, above the isolated person's line, which shows through its sprocket holes, with the
-  // same shadow as every other plate
+/** A film's plate drawn again, above the line just redrawn over it (which shows through its sprocket holes), with
+ *  the same shadow as every other plate. */
+function redrawPlate(n: FilmNode, r: number) {
   ctx.fillStyle = plateFill(n);
   if (settings.glow) {
     ctx.shadowColor = colors.shadow;
@@ -1542,7 +1531,6 @@ function highlightCluster(n: FilmNode, _l: Line, r: number) {
   ctx.fill("nonzero");
   noGlow();
 }
-
 
 /**
  * "Printed" type on the background (company names, year numbers): small light-gray capitals with a little bloom,
@@ -1955,7 +1943,7 @@ function drawStudios() {
   if (!graph?.nodes.length) return;
   // biggest companies first, so smaller shapes lie on top of them where they overlap; but the companies of
   // whatever you're looking at (the hovered film or person, else the isolated one) go on top of everything
-  const t = hover ?? selected;
+  const t = preview() ?? held[held.length - 1] ?? null;
   const c = isoCenter();
   const films: FilmNode[] = t
     ? t.type === "film" ? [t.n] : t.line.films
@@ -2191,31 +2179,18 @@ function hitTest(mx: number, my: number): Target | null {
     return px >= box[0] && px <= box[2] && py >= box[1] && py <= box[3];
   });
   if (label) return label.target;
-  // With a selection, only the isolated lines and their films respond, so you can explore them freely.
-  const locked = selected ? focusOf(selected) : null;
-  if (locked) {
-    let near: FilmNode | null = null;
-    let nd = 8;
-    for (const l of locked)
-      for (const f of l.films) {
-        const d = Math.hypot(sx(f) - mx, sy(f) - my);
-        if (d < nd) (nd = d), (near = f);
-      }
-    if (near) return { type: "film", n: near };
-  } else {
-    // bundles: anywhere on the bar
-    for (const n of graph.nodes) {
-      const h = barHalf(n);
-      if (h >= 0.5 && Math.abs(mx - sx(n)) <= 6 && Math.abs(my - sy(n)) <= h + 6) return { type: "film", n };
-    }
-    const k = transform.k;
-    const n = quadtree.find((mx - transform.x) / k, (my - transform.y) / k, 7 / k);
-    if (n) return { type: "film", n };
+  // bundles: anywhere on the bar
+  for (const n of graph.nodes) {
+    const h = barHalf(n);
+    if (h >= 0.5 && Math.abs(mx - sx(n)) <= 6 && Math.abs(my - sy(n)) <= h + 6) return { type: "film", n };
   }
+  const k = transform.k;
+  const n = quadtree.find((mx - transform.x) / k, (my - transform.y) / k, 7 / k);
+  if (n) return { type: "film", n };
 
   // lines: test the drawn spline itself; a tight tolerance first, then a looser one; stronger roles first
   const candidates = graph.lines
-    .filter((l) => l.films.length > 1 && (!locked || locked.has(l)) && mx >= sx(l.films[0]) - 8 && mx <= sx(l.films[l.films.length - 1]) + 8)
+    .filter((l) => l.films.length > 1 && mx >= sx(l.films[0]) - 8 && mx <= sx(l.films[l.films.length - 1]) + 8)
     .sort((a, b) => STYLE[b.kind].order - STYLE[a.kind].order);
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -2270,9 +2245,9 @@ const panelBody = $("panelBody");
 
 /** Highlight a film or person on the graph. (The panel always shows the current view's film or person instead:
  *  see showDetails.) */
-function select(t: Target | null, write = true) {
-  selected = t;
-  if (write) writeHash();
+function select(ts: Target[]) {
+  held = ts;
+  relabel = true; // labels are placed afresh for what's held (see draw)
   requestDraw();
 }
 
@@ -2640,7 +2615,7 @@ function fitAll(duration = 0, fromLabels = false) {
 
 /** Select something and frame everything it connects to. */
 function isolate(t: Target) {
-  select(t);
+  select([t]);
   zoomToFilms([...new Set([...focusOf(t)].flatMap((l) => l.films))], true);
 }
 
@@ -2686,9 +2661,7 @@ canvas.addEventListener("pointermove", (e) => {
         studioHover = st;
         requestDraw();
       }
-      // hovering the isolated film itself changes nothing (the tooltip still shows)
-      const c = isoCenter();
-      requestHover(t?.type === "film" && c?.type === "film" && t.n.m.id === c.id ? null : t);
+      requestHover(t);
       canvas.style.cursor = t || st ? "pointer" : "grab";
       showTip(t, ev.clientX, ev.clientY);
     });
@@ -2703,15 +2676,23 @@ canvas.addEventListener("pointerleave", () => {
 canvas.addEventListener("click", (e) => {
   const r = canvas.getBoundingClientRect();
   const t = hitTest(e.clientX - r.left, e.clientY - r.top);
-  // clicking a film or person re-solves the graph around it (the panel always shows the current one); clicking
-  // a company's zone goes to that company
-  if (t) isolateCenter(t);
-  else {
+  if (t) {
+    // clicking a film or person holds its highlight, adding it to whatever's held; clicking it again lets go
+    const i = held.findIndex((h) => sameTarget(h, t));
+    select(i >= 0 ? held.filter((_, j) => j !== i) : [...held, t]);
+  } else if (!t && held.length) select([]); // empty space lets go of everything
+  else if (!t) {
     // clicking a company zone holds its highlight (clicking it again, or empty space, lets go)
     const st = studioAt(e.clientX - r.left, e.clientY - r.top);
     studioPinned = st && st !== studioPinned ? st : null;
     requestDraw();
   }
+});
+// double-clicking a film or person re-solves the graph around it (the panel always shows the current one)
+canvas.addEventListener("dblclick", (e) => {
+  const r = canvas.getBoundingClientRect();
+  const t = hitTest(e.clientX - r.left, e.clientY - r.top);
+  if (t) isolateCenter(t);
 });
 
 // ---------- isolation ----------
@@ -2743,7 +2724,7 @@ function showLevel(push: boolean) {
   graph = sub ?? landing;
   resetFitMargins(); // a new view's labels get measured afresh
   cancelHover();
-  select(null, false);
+  select([]);
   if (sub) {
     userMoved = false; // follow the new layout while it settles
     // solve from scratch: starting from full-graph heights let the hidden films' arrangement linger
@@ -2874,7 +2855,6 @@ function resolve(c: IsoCenter | null): Target | null {
 function writeHash(push = false) {
   const parts: string[] = [];
   if (trail.length) parts.push(`iso=${trail.map(isoKey).join("|")}`);
-  if (selected) parts.push(`sel=${targetKey(selected)}`);
   const hash = parts.length ? `#${parts.join(";")}` : "";
   if (hash === location.hash) return;
   const url = location.pathname + location.search + hash;
@@ -2965,7 +2945,8 @@ results.addEventListener("mousedown", (e) => {
 addEventListener("keydown", (e) => {
   const tag = document.activeElement?.tagName;
   if (tag === "INPUT" || tag === "SELECT") return;
-  if (e.key === "Escape" && trail.length > 1) goToLevel(trail.length - 1);
+  if (e.key === "Escape" && held.length) select([]);
+  else if (e.key === "Escape" && trail.length > 1) goToLevel(trail.length - 1);
   if (e.key === "/") {
     e.preventDefault();
     q.focus();
@@ -3051,15 +3032,19 @@ function goPerson(key: string) {
 
 function rebuild() {
   const prevY = new Map(graph?.nodes.map((n) => [n.m.id, n.y]));
-  const selKey = selected && (selected.type === "film" ? selected.n.m.id : selected.line.key);
+  const heldKeys = held.map((t) => (t.type === "film" ? t.n.m.id : t.line.key));
   fullGraph = buildGraph(allMovies(), { roles: settings.roles, billing: settings.billing, billingWeight: settings.billingWeight, pinned: pinnedPeople });
   landing = landingGraph(fullGraph, settings.landing);
   trail = trail.filter(isoExists);
   const c = isoCenter();
   graph = (c && isolateGraph(fullGraph, c, { minShared: collabOf(c), companyFilms })) || landing;
   cancelHover();
-  const again = selKey && (graph.byFilm.get(selKey) ?? graph.byPerson.get(selKey));
-  select(again ? ("m" in again ? { type: "film", n: again } : { type: "line", line: again }) : null);
+  select(
+    heldKeys.flatMap((k): Target[] => {
+      const again = graph.byFilm.get(k) ?? graph.byPerson.get(k);
+      return !again ? [] : "m" in again ? [{ type: "film", n: again }] : [{ type: "line", line: again }];
+    }),
+  );
   startSimulation(prevY);
   updateRoleCounts();
   renderTrail();
