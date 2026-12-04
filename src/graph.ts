@@ -128,7 +128,7 @@ export function releaseTime(m: Movie): number {
  */
 export function buildGraph(movies: Movie[], p: GraphParams): Graph {
   const dated = movies.filter((m) => m.year);
-  type Person = { id: string; name: string; credits: Record<Kind, number>; films: Map<string, { m: Movie; roles: Kind[]; billing?: number }> };
+  type Person = { id: string; name: string; credits: Record<Kind, number>; all: Record<Kind, number>; films: Map<string, { m: Movie; roles: Kind[]; billing?: number }> };
   const people = new Map<string, Person>();
   // acting credits below the billing cutoff, per person: kept aside for when that person is isolated
   const deep = new Map<string, Map<string, { m: Movie; pos: number }>>();
@@ -137,7 +137,6 @@ export function buildGraph(movies: Movie[], p: GraphParams): Graph {
   // library credits per person per role, for every role (so a switched-off role can still show its head count)
   const allCredits = new Map<string, Record<Kind, number>>();
   for (const m of dated) {
-    if (m.external) continue;
     for (const kind of ROLES) {
       const seen = new Set<string>();
       let credited = m.people.filter((x) => x.type === ROLE_TYPE[kind] && !seen.has(x.id) && seen.add(x.id));
@@ -165,8 +164,9 @@ export function buildGraph(movies: Movie[], p: GraphParams): Graph {
       }
       credited.forEach((person, pos) => {
         let c = people.get(person.id);
-        if (!c) people.set(person.id, (c = { id: person.id, name: person.name, credits: zero(), films: new Map() }));
-        if (!m.external) c.credits[kind]++; // only library films count toward qualifying
+        if (!c) people.set(person.id, (c = { id: person.id, name: person.name, credits: zero(), all: zero(), films: new Map() }));
+        if (!m.external) c.credits[kind]++; // films in the corpus (shown in panels; random picks use these)
+        c.all[kind]++; // every film on the chart (qualifying for a line)
         const f = c.films.get(m.id) ?? { m, roles: [] };
         f.roles.push(kind);
         if (kind === "actor") f.billing = pos;
@@ -178,7 +178,8 @@ export function buildGraph(movies: Movie[], p: GraphParams): Graph {
   for (const r of allCredits.values()) for (const k of ROLES) if (r[k] >= p.roles[k].min) qualifying[k]++;
   const included: Person[] = [];
   for (const c of people.values()) {
-    const meets = ROLES.filter((k) => p.roles[k].on && c.credits[k] >= p.roles[k].min);
+    // anyone with enough credits in a role across every film on the chart, covered or not
+    const meets = ROLES.filter((k) => p.roles[k].on && c.all[k] >= p.roles[k].min);
     if (meets.length || (p.pinned?.has(c.id) && c.films.size >= 3)) included.push(c);
   }
 
@@ -321,7 +322,7 @@ function linksFor(line: Line): Link[] {
   return out;
 }
 
-export type IsoCenter = { type: "film"; id: string } | { type: "line"; key: string };
+export type IsoCenter = { type: "film"; id: string } | { type: "line"; key: string } | { type: "company"; name: string };
 
 /**
  * A self-contained graph of the given people (each optionally cut down to some of their films), with fresh
@@ -363,7 +364,27 @@ export function landingGraph(full: Graph, count: number): Graph {
  * - person: them, plus everyone who worked with them on at least `minShared` films (auto: raised from 2 until
  *   there are at most `maxPeople` people)
  */
-export function isolateGraph(full: Graph, center: IsoCenter, opts: { minShared?: number; maxPeople?: number } = {}): (Graph & { minShared?: number }) | null {
+export function isolateGraph(
+  full: Graph,
+  center: IsoCenter,
+  opts: { minShared?: number; maxPeople?: number; companyFilms?: (name: string) => FilmNode[] } = {},
+): (Graph & { minShared?: number }) | null {
+  if (center.type === "company") {
+    // a company: the people who made its films repeatedly (auto: from 2 shared films up, at most maxPeople), with
+    // their whole careers, so its films sit among everything else they made
+    const films = opts.companyFilms?.(center.name) ?? [];
+    if (!films.length) return null;
+    const shared = new Map<Line, number>();
+    for (const f of films) for (const l of f.lines) shared.set(l, (shared.get(l) ?? 0) + 1);
+    let min = opts.minShared ?? 2;
+    if (!opts.minShared) {
+      const max = opts.maxPeople ?? 20;
+      while ([...shared.values()].filter((k) => k >= min).length > max && min < 30) min++;
+    }
+    const people = [...shared].filter(([, k]) => k >= min).map(([l]) => l);
+    if (!people.length) return null;
+    return Object.assign(subgraph(full, people), { minShared: min });
+  }
   if (center.type === "film") {
     const n = full.byFilm.get(center.id);
     return n ? subgraph(full, n.lines) : null;

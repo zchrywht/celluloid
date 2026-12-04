@@ -24,7 +24,6 @@
           <input id="q" type="search" placeholder="Search" autocomplete="off" spellcheck="false" />
           <ul id="results" class="results" hidden></ul>
         </div>
-        <button id="randomFilm" type="button" class="box rand">Random film</button>
         <div class="box rand rand-person">
           <button id="randomPerson" type="button">Random</button>
           <button id="randomRole" type="button" class="role-pick" aria-haspopup="true" aria-expanded="false" aria-label="Role of the random person"></button>
@@ -39,6 +38,10 @@
         <section class="box card">
           <h2>Roles</h2>
           <div id="roleRows" class="role-stack" title="People with 3 or more credits in a role get a line; the number is how many qualify"></div>
+          <div class="company-pick">
+            <button id="companyBtn" type="button" class="role-btn" aria-haspopup="true" aria-expanded="false"><span class="label">Company</span><span class="num" id="companyCount"></span><span class="caret"></span></button>
+            <ul id="companyMenu" class="role-menu company-menu" hidden></ul>
+          </div>
         </section>
         <section class="box card">
           <h2>Layout</h2>

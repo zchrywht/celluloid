@@ -19,6 +19,7 @@ import {
 } from "./graph";
 import { evalAt, tangents, tracePath as traceCurve } from "./curve";
 import type { Library, Movie } from "./types";
+import { companyFamily } from "./companies";
 
 // ---------- helpers ----------
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -363,14 +364,37 @@ function computeComponents() {
   components = [...groups.values()];
 }
 function centerForce() {
+  const GAP = 40; // world units kept between separate clusters that share years
   return (alpha: number) => {
     if (components.length < 2) return; // a single cluster has nothing to drift away from
-    for (const c of components) {
-      let mean = 0;
-      for (const n of c) mean += n.y;
-      const shift = -(mean / c.length) * 0.02 * alpha; // (components hold active films only)
+    // each cluster's extent (active films only)
+    const ext = components.map((c) => {
+      let lo = Infinity, hi = -Infinity, x0 = Infinity, x1 = -Infinity, mean = 0;
+      for (const n of c) {
+        lo = Math.min(lo, n.y - half(n));
+        hi = Math.max(hi, n.y + half(n));
+        x0 = Math.min(x0, n.x!);
+        x1 = Math.max(x1, n.x!);
+        mean += n.y;
+      }
+      return { lo, hi, x0, x1, mean: mean / c.length, push: 0 };
+    });
+    // clusters covering the same years must not overlap vertically: push each pair apart to a small gap
+    for (let i = 0; i < ext.length; i++)
+      for (let j = i + 1; j < ext.length; j++) {
+        const a = ext[i], b = ext[j];
+        if (a.x1 < b.x0 - GAP || b.x1 < a.x0 - GAP) continue; // different years: they can share a height
+        const overlap = Math.min(a.hi, b.hi) - Math.max(a.lo, b.lo) + GAP;
+        if (overlap <= 0) continue;
+        const dir = a.mean <= b.mean ? -1 : 1; // a goes up if it's already above b
+        a.push += (dir * overlap) / 2;
+        b.push -= (dir * overlap) / 2;
+      }
+    components.forEach((c, k) => {
+      // pulled gently toward the middle (so clusters don't drift apart), pushed apart where they overlap
+      const shift = (-ext[k].mean * 0.02 + ext[k].push * 0.1) * alpha;
       for (const n of c) n.vy! += shift;
-    }
+    });
   };
 }
 
@@ -628,7 +652,8 @@ function focusState() {
 }
 
 const LINE_W = 1; // every line is thin; only an isolated person's own line is drawn heavy
-const CENTER_W = 3.2;
+/** An emphasized line (hovered while something is selected). */
+const HIGHLIGHT_W = 2.6;
 
 function diamond(p: Path2D | CanvasRenderingContext2D, x: number, y: number, s: number) {
   p.moveTo(x, y - s);
@@ -954,7 +979,7 @@ function plateRect(p: CanvasRenderingContext2D | Path2D, n: FilmNode, r: number,
 /** The plate with its sprocket holes, and the half holes where it's cut at top and bottom. */
 function platePath(p: CanvasRenderingContext2D | Path2D, n: FilmNode, r: number) {
   plateRect(p, n, r);
-  const x = sx(n), ext = !!n.m.external;
+  const x = sx(n), ext = false; // round holes for every film (diamonds once marked films not in the corpus)
   for (const l of n.lines) sprocket(p, x, slotY(n, l), r, ext);
   const h = plateHalfH(n);
   halfSprocket(p, x, sy(n) - h, r, ext, 1);
@@ -1016,10 +1041,23 @@ function halfSprocket(p: CanvasRenderingContext2D | Path2D, x: number, y: number
  * person's line passes through it, so the line shows underneath. Films not in the corpus get diamond holes.
  * No outlines: plates stand off the background by their shadow.
  */
-function drawFilms(nodes: FilmNode[], r: number) {
+function drawFilms(nodes: FilmNode[], r: number, muted = false) {
   const seen = new Path2D(), unseen = new Path2D();
   for (const n of nodes) {
     platePath(n.m.user.played && !n.m.external ? seen : unseen, n, r);
+  }
+  if (muted) {
+    // set back but still legible (a company's other films): soft gray plates, and paper ones with a gray edge
+    ctx.fillStyle = colors.muted;
+    ctx.globalAlpha = 0.45;
+    ctx.fill(seen, "nonzero");
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = colors.surface;
+    ctx.fill(unseen, "nonzero");
+    ctx.strokeStyle = colors.grid;
+    ctx.lineWidth = 1;
+    ctx.stroke(unseen);
+    return;
   }
   if (settings.glow) {
     ctx.shadowColor = colors.shadow;
@@ -1152,11 +1190,12 @@ function draw() {
   // One style per line, shared by the line and the leaders at its ends so they always match.
   const isoNow = isoCenter();
   const lineStyle = (l: Line): { width: number; alpha: number; strength: number; style: "bg" | "ink" } => {
-    if (isoNow?.type === "line" && isoNow.key === l.key) return { width: CENTER_W, alpha: 1, strength: 1.6, style: "ink" };
+    // the isolated person's line looks exactly like a hovered person's (a highlighted line, below)
+    if (isoNow?.type === "line" && isoNow.key === l.key) return { width: 1.8, alpha: 1, strength: 0.7, style: "ink" };
     if (!focus.has(l)) return { width: LINE_W, alpha: lerp(0.55, 0.07, hf), strength: 0, style: "bg" };
     const e = emph.has(l);
     // everything still highlighted stays at full strength (its shadow too); emphasis shows by width alone
-    return { width: e ? 2.6 : emph.size ? 1.2 : 1.8, alpha: hf, strength: e ? 1.6 : 0.7, style: "ink" };
+    return { width: e ? HIGHLIGHT_W : emph.size ? 1.2 : 1.8, alpha: hf, strength: e ? 1.6 : 0.7, style: "ink" };
   };
 
   // background lines: thin, colored by main role, batched per role
@@ -1175,6 +1214,8 @@ function draw() {
   // set heavier, the rest lighter while something is emphasized
   const ordered = [...focus].sort((a, b) => +emph.has(a) - +emph.has(b) || STYLE[a.kind].order - STYLE[b.kind].order);
   for (const l of ordered) {
+    // (the isolated person's line is drawn later, above the names: drawn here too, its edge and shadow doubled)
+    if (isoNow?.type === "line" && isoNow.key === l.key) continue;
     const s = lineStyle(l);
     ctx.globalAlpha = s.alpha;
     ctx.beginPath();
@@ -1184,10 +1225,17 @@ function draw() {
   ctx.globalAlpha = 1;
 
   // films: plates with a sprocket hole where each person's line passes underneath (see drawFilms)
-  const dimmed = (n: FilmNode) => (anyFocus && !inFocus(n)) || (settings.dim && !n.m.user.played);
+  // hovering a company's zone, or in a company's view: that company's films stand out, the rest fade
+  const isoCo = isoCenter();
+  const coFilms = isoCo?.type === "company" ? new Set(companyFilms(isoCo.name).map((n) => n.m.id)) : null; // (by id: views copy nodes)
+  const sf = studioFocus();
+  const byStudio = !anyFocus && (!!sf || !!coFilms);
+  const ofStudio = (n: FilmNode) => (sf ? studioOf.get(n.m.id) === sf : !!coFilms?.has(n.m.id));
+  const dimmed = (n: FilmNode) =>
+    (anyFocus && !inFocus(n)) || (byStudio && !ofStudio(n)) || (settings.dim && !n.m.user.played);
   for (const faded of [true, false]) {
-    ctx.globalAlpha = faded ? lerp(1, 0.14, hf) : 1;
-    drawFilms(graph.nodes.filter((n) => dimmed(n) === faded && inView(n)), r);
+    ctx.globalAlpha = faded ? (byStudio ? 1 : lerp(1, 0.14, hf)) : 1;
+    drawFilms(graph.nodes.filter((n) => dimmed(n) === faded && inView(n)), r, faded && byStudio);
   }
   ctx.globalAlpha = 1;
   /**
@@ -1246,7 +1294,6 @@ function draw() {
   }
   // names: condensed semibold, white on their role's color (see placeAlong)
   const nameFont = `400 10.5px "IBM Plex Mono", ui-monospace, monospace`;
-  const boldName = `600 11px "IBM Plex Mono", ui-monospace, monospace`;
   // film titles are set in the panels' button face (condensed, so a size larger than the names)
   const TF = `"IBM Plex Sans Condensed", "Arial Narrow", system-ui, sans-serif`;
   const titleFont = `600 10px ${TF}`;
@@ -1268,7 +1315,7 @@ function draw() {
     const ls = lineStyle(l);
     const lAlpha = ls.alpha, lWidth = ls.width;
     const lStyle = ls.style === "bg" ? "bg" : ls.strength;
-    const lHigh = (isoNow?.type === "line" && isoNow.key === l.key) || emph.has(l);
+    const lHigh = emph.has(l); // (not the isolated person: their tag matches a hovered person's)
     const cost = (pts: [number, number][]) => {
       let hits = 0;
       for (const [x, y] of pts)
@@ -1341,10 +1388,10 @@ function draw() {
     if (n && inView(n)) {
       placeTitle(n, colors.text, `600 11.5px ${TF}`, false, true);
     }
-  } else if (iso) {
+  } else if (iso?.type === "line") {
     const l = graph.byPerson.get(iso.key);
     if (l) {
-      placeName(l, boldName, colors.text, 6);
+      placeName(l, nameFont, colors.text, 6); // the same as a hovered person's tag
     }
   }
   const centerLine = iso?.type === "line" ? graph.byPerson.get(iso.key) : undefined;
@@ -1364,9 +1411,12 @@ function draw() {
       // person: titles for their own films (where their repeat collaborators meet them)
       const center = iso.type === "film" ? graph.byFilm.get(iso.id) : undefined;
       const person = iso.type === "line" ? graph.byPerson.get(iso.key) : undefined;
+      const company = iso.type === "company" ? new Set(companyFilms(iso.name).map((n) => n.m.id)) : null;
       const titled = center
         ? graph.nodes.filter((n) => n !== center && n.lines.filter((l) => center.lines.includes(l)).length >= 2)
-        : (person?.films ?? []);
+        : company
+          ? graph.nodes.filter((n) => company.has(n.m.id)) // a company's view: its films
+          : (person?.films ?? []);
       for (const n of titled)
         if (inView(n)) person ? placeTitle(n, colors.text, `600 10.5px ${TF}`, true) : placeTitle(n, colors.muted);
     }
@@ -1377,9 +1427,19 @@ function draw() {
   // isolating one person and hovering another: the only titles are the films the two made together
   const hovLine = hover?.type === "line" ? hover.line : undefined;
   if (centerLine && hovLine && hovLine !== centerLine) titleFilter = (n) => n.lines.includes(centerLine) && n.lines.includes(hovLine);
+  // a company's view, hovering a person: only the films they made for that company keep their titles
+  if (coFilms && hovLine) titleFilter = (n) => coFilms.has(n.m.id) && n.lines.includes(hovLine);
 
-  if (anyFocus) {
-
+  if (studioPinned) {
+    // a clicked distributor: titles only for its films, and no other labels (the current film's title or person's
+    // name, placed above, stays). Whose films: someone hovered (their name shows too), else the isolated person,
+    // else everyone's.
+    titleFilter = null; // (the usual "only films the two made together" hover rule doesn't apply here)
+    const theirs = hover?.type === "line" ? hover.line : centerLine;
+    if (hover?.type === "line" && hover.line !== centerLine) placeName(hover.line, nameFont, colors.text, 6);
+    const films = theirs ? theirs.films : graph.nodes;
+    for (const n of films) if (inView(n) && studioOf.get(n.m.id) === studioPinned) placeTitle(n, colors.text);
+  } else if (anyFocus) {
     if (iso && hover && !selected) {
       // In an isolation, labels already showing stay exactly where they were; the hover only adds to them:
       // the hovered film's title, the names of the highlighted people, and the hovered person's film titles.
@@ -1425,8 +1485,8 @@ function draw() {
     drawExits(mine, true);
   }, (ends) => {
     for (const faded of [true, false]) {
-      ctx.globalAlpha = faded ? lerp(1, 0.14, hf) : 1;
-      drawFilms(ends.filter((n) => dimmed(n) === faded && inView(n)), r);
+      ctx.globalAlpha = faded ? (byStudio ? 1 : lerp(1, 0.14, hf)) : 1;
+      drawFilms(ends.filter((n) => dimmed(n) === faded && inView(n)), r, faded && byStudio);
     }
     ctx.globalAlpha = 1;
     drawExits(ends.filter(inView), true);
@@ -1513,9 +1573,72 @@ function printStyle(size: number, z: number, color = colors.muted, strength = 0.
  */
 type DistFile = { byImdb: Record<string, { name: string }>; byTmdb: Record<string, { name: string }> };
 const studioOf = new Map<string, string>();
+/** Each film's distributor (from Wikidata, when one was reliable enough to use). */
+const distributorOf = new Map<string, string>();
+/** Production companies per TMDB id, for films whose record doesn't list them (scripts/posters.mjs). */
+let companiesByTmdb: Record<string, string[]> = {};
+/** IMDb id per TMDB id, for films whose record doesn't carry one (scripts/posters.mjs). */
+let imdbByTmdb: Record<string, string> = {};
+/** A film's production companies (from its record, or the TMDB list for films not in the corpus). */
+const productionOf = (m: Movie) => (m.studios?.length ? m.studios : m.tmdb ? (companiesByTmdb[m.tmdb] ?? []) : []);
+
+/**
+ * A company's films on the chart: those it distributed, produced, or that are shaded as its (names compared
+ * without case). Built once per company, from the full graph.
+ */
+const companyIndex = new Map<string, FilmNode[]>();
+let companyIndexGraph: Graph | null = null;
+function buildCompanyIndex() {
+  companyIndex.clear();
+  companyIndexGraph = fullGraph;
+  const add = (name: string, n: FilmNode) => {
+    const k = name.toLowerCase();
+    const list = companyIndex.get(k);
+    if (!list) companyIndex.set(k, [n]);
+    else if (list[list.length - 1] !== n) list.push(n);
+  };
+  for (const n of fullGraph.nodes) {
+    const names = new Set([distributorOf.get(n.m.id), studioOf.get(n.m.id), ...productionOf(n.m)].filter((x): x is string => !!x).map(companyFamily));
+    for (const name of names) add(name, n);
+  }
+}
+function companyFilms(name: string): FilmNode[] {
+  if (companyIndexGraph !== fullGraph) buildCompanyIndex();
+  return companyIndex.get(companyFamily(name).toLowerCase()) ?? [];
+}
+/** Whether a company is one you can go to (search, random, the Roles menu, links): see companyNames. */
+let listedCache: { graph: Graph; set: Set<string> } | null = null;
+function isListed(name: string) {
+  if (listedCache?.graph !== fullGraph) listedCache = { graph: fullGraph, set: new Set(companyNames().filter((c) => c.listed).map((c) => c.name.toLowerCase())) };
+  return listedCache.set.has(companyFamily(name).toLowerCase());
+}
+/** Every company on the chart, by its most common spelling, with how many films. */
+function companyNames(): { name: string; count: number; directors: number; listed: boolean }[] {
+  if (companyIndexGraph !== fullGraph) buildCompanyIndex();
+  const spell = new Map<string, Map<string, number>>();
+  for (const n of fullGraph.nodes)
+    for (const name of new Set([distributorOf.get(n.m.id), studioOf.get(n.m.id), ...productionOf(n.m)].filter((x): x is string => !!x).map(companyFamily)))
+      if (name) {
+        const k = name.toLowerCase();
+        const m = spell.get(k) ?? spell.set(k, new Map()).get(k)!;
+        m.set(name, (m.get(name) ?? 0) + 1);
+      }
+  // (and how many different directors made its films: a company that only ever worked with one is left out of
+  // search and random picks)
+  return [...spell].map(([k, m]) => {
+    const films = companyIndex.get(k) ?? [];
+    const per = new Map<string, number>();
+    for (const n of films) for (const d of new Set(n.m.people.filter((p) => p.type === "Director").map((p) => p.id))) per.set(d, (per.get(d) ?? 0) + 1);
+    // a company's view only shows people with 2+ of its films, so it's only worth going to if at least two
+    // directors made two or more films for it (otherwise its view is one director's line, e.g. Lightstorm)
+    const repeatDirectors = [...per.values()].filter((k) => k >= 2).length;
+    return { name: [...m].sort((a, b) => b[1] - a[1])[0][0], count: films.length, directors: per.size, listed: films.length >= 5 && repeatDirectors >= 2 };
+  });
+}
 function assignStudios(movies: Movie[], dist: DistFile | null) {
   const count = new Map<string, number>();
-  for (const m of movies) for (const s of new Set(m.studios ?? [])) count.set(s, (count.get(s) ?? 0) + 1);
+  // (counted and chosen by family: "Warner Bros. Pictures" and "Warner Bros. Entertainment" are one company here)
+  for (const m of movies) for (const s of new Set((m.studios ?? []).map(companyFamily))) count.set(s, (count.get(s) ?? 0) + 1);
   const distOf = (m: Movie) => (m.imdb && dist?.byImdb[m.imdb]) || (m.tmdb && dist?.byTmdb[m.tmdb]) || null;
   // a fallback production company takes the name of a distributor it matches, so films land together
   // ("Warner Bros. Pictures" -> "Warner Bros. Entertainment", "TOHO" -> "Toho", "20th Century Fox" -> "20th Century Studios")
@@ -1538,10 +1661,12 @@ function assignStudios(movies: Movie[], dist: DistFile | null) {
     return a;
   };
   for (const m of movies) {
-    let best: string | undefined = distOf(m)?.name;
+    const d = distOf(m);
+    if (d) distributorOf.set(m.id, d.name);
+    let best: string | undefined = d ? companyFamily(d.name) : undefined;
     if (!best) {
-      for (const s of m.studios ?? []) if (!best || count.get(s)! > count.get(best)!) best = s;
-      if (best) best = canonical(best);
+      for (const s of (m.studios ?? []).map(companyFamily)) if (!best || count.get(s)! > count.get(best)!) best = s;
+      if (best) best = companyFamily(canonical(best));
     }
     if (best) studioOf.set(m.id, best);
   }
@@ -1565,6 +1690,21 @@ function assignStudios(movies: Movie[], dist: DistFile | null) {
 const refK = () => 1200 / Math.max(1, worldW);
 type StudioShape = { studio: string; path: Path2D; size: number; outline: [number, number][][]; labels: { x: number; y: number; angle: number; edge: number; len: number; piece: number; ring: number }[] };
 
+/** A closed ring with its corners cut twice (Chaikin), so grid-traced outlines come out smooth. */
+function smoothRing(ring: [number, number][]): [number, number][] {
+  let r = ring.slice(0, -1); // d3 repeats the first point at the end
+  if (r.length < 3) return ring;
+  for (let it = 0; it < 2; it++) {
+    const out: [number, number][] = [];
+    for (let i = 0; i < r.length; i++) {
+      const [ax, ay] = r[i], [bx, by] = r[(i + 1) % r.length];
+      out.push([ax * 0.75 + bx * 0.25, ay * 0.75 + by * 0.25], [ax * 0.25 + bx * 0.75, ay * 0.25 + by * 0.75]);
+    }
+    r = out;
+  }
+  return [...r, r[0]];
+}
+
 /** Is (x, y) inside the polygon `ring` (even-odd)? */
 function insideRing(ring: [number, number][], x: number, y: number) {
   let inside = false;
@@ -1575,29 +1715,63 @@ function insideRing(ring: [number, number][], x: number, y: number) {
   return inside;
 }
 let studioCache: { key: string; graph: Graph; shapes: StudioShape[] } | null = null;
+/** The company zone under the pointer (when it isn't over a film or person): its films are highlighted. */
+let studioHover: string | null = null;
+/** A company zone that was clicked: its films stay highlighted (and only its zones show) until it's clicked again. */
+let studioPinned: string | null = null;
+/** The company whose films are highlighted: the clicked one, else the hovered one. */
+const studioFocus = () => studioPinned ?? studioHover;
+const hitCtx = document.createElement("canvas").getContext("2d")!;
+/** The company whose zone is at screen point (mx, my), topmost first (the order they were last drawn). */
+let drawnStudios: StudioShape[] = [];
+function studioAt(mx: number, my: number): string | null {
+  if (!settings.studios || !graph) return null;
+  const s = transform.k / refK();
+  const x = (mx - transform.x) / s, y = (my - transform.y) / s;
+  for (let i = drawnStudios.length - 1; i >= 0; i--) if (hitCtx.isPointInPath(drawnStudios[i].path, x, y)) return drawnStudios[i].studio;
+  return null;
+}
 
 function studioShapes(): StudioShape[] {
   const g0 = graph!;
-  const solving = !!sim && sim.alpha() > sim.alphaMin();
-  const key = `${refK()}|${aspect}`;
-  if (!solving && studioCache && studioCache.graph === g0 && studioCache.key === key) return studioCache.shapes;
+  // shapes appear once the layout has nearly settled, and are rebuilt once more when it stops (rebuilt every
+  // frame while it moved, their edges twitched)
+  const a = sim && !PRESETTLE ? sim.alpha() : 0;
+  if (a > 0.08) return [];
+  const phase = sim && a > sim.alphaMin() ? "near" : "done";
+  // traced finer as you zoom in (in steps, so zooming doesn't retrace constantly), so edges stay smooth
+  const detail = Math.min(4, Math.max(1, 2 ** Math.round(Math.log2(Math.max(1, transform.k / refK())))));
+  // in a company's view, zones only from that company's own films
+  const iso = isoCenter();
+  const own = iso?.type === "company" ? new Set(companyFilms(iso.name).map((n) => n.m.id)) : null;
+  const key = `${refK()}|${aspect}|${detail}|${phase}|${iso?.type === "company" ? iso.name : ""}|${studioPinned ?? ""}`;
+  if (studioCache && studioCache.graph === g0 && studioCache.key === key) return studioCache.shapes;
 
-  const R = 15, CELL = 4, REACH = 2 * R; // a lone film's blob radius (reference px); bumps reach 2R
+  const R = 15, REACH = 2 * R; // a lone film's blob radius (reference px); bumps reach 2R
   const LEVEL = (1 - 1 / 4) ** 2; // a bump's value at distance R: the contour level
   const TUBE = LEVEL / (1 - 0.55 ** 2 / 4) ** 2; // tube weight giving a band ~0.55R wide each side
   const OUTLINE = (1 - ((R + 9) / REACH) ** 2) ** 2; // a lone film's field 9px beyond its edge
   const K = refK();
   const rx = (n: FilmNode) => n.x! * K, ry = (n: FilmNode) => n.y * K * aspect;
 
-  // runs: consecutive films on someone's line with the same company
+  // runs: films on someone's line with the same company, next to each other or with one other film between
+  // (the band then runs over that film)
+  const GAP = 1;
   type Group = { films: Set<FilmNode>; tube: [number, number][]; runs: { x: number; y: number; angle: number; len: number }[] };
   const groups = new Map<string, Group>();
   for (const l of g0.lines) {
     let curve: { xs: number[]; ys: number[]; ms: number[] } | null = null;
     for (let i = 0; i + 1 < l.films.length; i++) {
-      const a = l.films[i], b = l.films[i + 1];
+      const a = l.films[i];
       const s = studioOf.get(a.m.id);
-      if (!s || s !== studioOf.get(b.m.id)) continue;
+      if (!s || (own && !own.has(a.m.id)) || (studioPinned && s !== studioPinned)) continue;
+      let b: FilmNode | undefined;
+      for (let j = i + 1; j <= Math.min(l.films.length - 1, i + 1 + GAP); j++)
+        if (studioOf.get(l.films[j].m.id) === s && (!own || own.has(l.films[j].m.id))) {
+          b = l.films[j];
+          break;
+        }
+      if (!b) continue;
       let g = groups.get(s);
       if (!g) groups.set(s, (g = { films: new Set(), tube: [], runs: [] }));
       g.films.add(a).add(b);
@@ -1616,12 +1790,46 @@ function studioShapes(): StudioShape[] {
         const my2 = one ? my : evalAt(curve.xs, curve.ys, curve.ms, mx + 1);
         g.runs.push({ x: mx, y: my, angle: Math.atan2(my2 - my, 1), len: Math.abs(bx - ax) });
       }
-      const steps = Math.max(1, Math.ceil(Math.abs(bx - ax) / (R * 0.15)));
-      for (let k = 1; k < steps; k++) {
-        const x = ax + ((bx - ax) * k) / steps;
-        g.tube.push([x, curve.xs.length > 1 ? evalAt(curve.xs, curve.ys, curve.ms, x) : curve.ys[0]]);
+      // sample the line evenly along its length (not its x), so steep stretches don't break into beads
+      const yAt = (x: number) => (curve!.xs.length > 1 ? evalAt(curve!.xs, curve!.ys, curve!.ms, x) : curve!.ys[0]);
+      const SPACING = R * 0.15, FINE = Math.max(0.05, Math.abs(bx - ax) / 2000);
+      let px = ax, py = yAt(ax), run = 0;
+      for (let x = ax + FINE; x < bx; x += FINE) {
+        const y = yAt(x);
+        run += Math.hypot(x - px, y - py);
+        px = x;
+        py = y;
+        if (run >= SPACING) {
+          g.tube.push([x, y]);
+          run = 0;
+        }
       }
     }
+  }
+
+  // a clicked company: every one of its films gets a bubble, even where it isn't part of a run
+  if (studioPinned) {
+    let g = groups.get(studioPinned);
+    for (const n of g0.nodes)
+      if (studioOf.get(n.m.id) === studioPinned) {
+        if (!g) groups.set(studioPinned, (g = { films: new Set(), tube: [], runs: [] }));
+        g.films.add(n);
+      }
+  }
+
+  // bridges: a company's films on different lines that sit near each other get a thin band between them, so
+  // their zones join up (pairs within a few blob-widths; a company's films number in the tens, so pairs are cheap)
+  const BRIDGE = 4 * R;
+  for (const g of groups.values()) {
+    const fs = [...g.films];
+    for (let i = 0; i < fs.length; i++)
+      for (let j = i + 1; j < fs.length; j++) {
+        const ax = rx(fs[i]), ay = ry(fs[i]), bx = rx(fs[j]), by = ry(fs[j]);
+        const d = Math.hypot(bx - ax, by - ay);
+        if (d > BRIDGE || d < 1e-6) continue;
+        const n = Math.ceil(d / (R * 0.15));
+        for (let k = 1; k < n; k++) g.tube.push([ax + ((bx - ax) * k) / n, ay + ((by - ay) * k) / n]);
+      }
   }
 
   const shapes: StudioShape[] = [];
@@ -1632,9 +1840,11 @@ function studioShapes(): StudioShape[] {
     const ys1 = [...pts.map((p) => p.y + p.h), ...g.tube.map((t) => t[1])];
     const x0 = Math.min(...xs) - REACH, x1 = Math.max(...xs) + REACH;
     const y0 = Math.min(...ys0) - REACH, y1 = Math.max(...ys1) + REACH;
+    // grid spacing: finer when zoomed in, but never so fine that a big shape's grid gets huge
+    const CELL = Math.max(4 / detail, Math.sqrt(((x1 - x0) * (y1 - y0)) / 800000));
     // sample (i, j) sits at (x0 + (i - 1) * CELL, y0 + (j - 1) * CELL): a one-cell empty border keeps contours closed
     const gw = Math.ceil((x1 - x0) / CELL) + 3, gh = Math.ceil((y1 - y0) / CELL) + 3;
-    if (gw * gh > 1500000) continue;
+    if (gw * gh > 2000000) continue;
     const sum = new Float32Array(gw * gh), tube = new Float32Array(gw * gh);
     const splat = (field: Float32Array, px: number, py: number, h: number, w: number, max: boolean) => {
       const i0 = Math.max(0, Math.floor((px - REACH - x0) / CELL) + 1), i1 = Math.min(gw - 1, Math.ceil((px + REACH - x0) / CELL) + 1);
@@ -1660,12 +1870,13 @@ function studioShapes(): StudioShape[] {
     // (d3 returns the levels sorted, not in the order given: pick them by value)
     const shape = levels.find((c) => c.value === LEVEL)!, around = levels.find((c) => c.value === OUTLINE)!;
     const toRef = ([gx, gy]: number[]) => [x0 + (gx - 1.5) * CELL, y0 + (gy - 1.5) * CELL] as [number, number]; // d3 puts sample i at i + 0.5
-    const outline = around.coordinates.map((poly) => poly[0].map(toRef));
+    // smoothed (two rounds of corner cutting), so no stair-steps from the grid show
+    const outline = around.coordinates.map((poly) => smoothRing(poly[0].map(toRef)));
     const path = new Path2D();
     const labels: StudioShape["labels"] = [];
     const pieces: [number, number][][] = []; // each separate piece's outer ring
     for (const poly of shape.coordinates) {
-      const rings = poly.map((ring) => ring.map(([gx, gy]) => [x0 + (gx - 1.5) * CELL, y0 + (gy - 1.5) * CELL] as [number, number])); // d3 puts sample i at i + 0.5
+      const rings = poly.map((ring) => smoothRing(ring.map(toRef)));
       for (const ring of rings) {
         ring.forEach(([X, Y], k) => (k ? path.lineTo(X, Y) : path.moveTo(X, Y)));
         path.closePath();
@@ -1700,10 +1911,38 @@ function studioLabel(name: string) {
   return short.length >= 2 ? short : name;
 }
 
+/** How far each zone is pressed in (0-1), eased toward pressed or not each frame (redrawing until it settles). */
+const press = new Map<string, number>();
+let pressStep = 0.016; // seconds since the last frame (set once per frame in drawStudios)
+let pressAt = 0;
+function pressOf(studio: string, pressed: boolean) {
+  const target = pressed ? 1 : 0;
+  const cur = press.get(studio) ?? 0;
+  let next = cur + (target - cur) * Math.min(1, pressStep * 12); // eases in over ~0.25s
+  if (Math.abs(next - target) <= 0.01) next = target;
+  else requestDraw();
+  press.set(studio, next);
+  return next;
+}
+
 function drawStudios() {
+  const now = performance.now();
+  // (after a pause between frames, step as if from the previous frame, so an easing starts smoothly)
+  const gap = (now - pressAt) / 1000;
+  pressStep = pressAt && gap < 0.1 ? gap : 0.016;
+  pressAt = now;
   if (!graph?.nodes.length) return;
-  // biggest companies first, so smaller shapes lie on top of them where they overlap
-  const shapes = [...studioShapes()].sort((a, b) => b.size - a.size);
+  // biggest companies first, so smaller shapes lie on top of them where they overlap; but the companies of
+  // whatever you're looking at (the hovered film or person, else the isolated one) go on top of everything
+  const t = hover ?? selected;
+  const c = isoCenter();
+  const films: FilmNode[] = t
+    ? t.type === "film" ? [t.n] : t.line.films
+    : c?.type === "film" ? [graph.byFilm.get(c.id)].filter(Boolean) as FilmNode[] : c?.type === "line" ? graph.byPerson.get(c.key)?.films ?? [] : [];
+  const mine = new Set(films.map((n) => studioOf.get(n.m.id)).filter(Boolean));
+  if (c?.type === "company") mine.add(c.name);
+  const shapes = [...studioShapes()].sort((a, b) => +mine.has(a.studio) - +mine.has(b.studio) || +(a.studio === studioHover) - +(b.studio === studioHover) || b.size - a.size);
+  drawnStudios = shapes;
   const s = transform.k / refK();
   const big = new Path2D();
   big.rect(-1e6, -1e6, 2e6, 2e6);
@@ -1719,12 +1958,14 @@ function drawStudios() {
     ctx.clip(sh.path);
     const rim = new Path2D(big);
     rim.addPath(sh.path);
+    // a faint inner shadow; the hovered or clicked zone's deeper and wider, as if pressed in (eased, see pressOf)
+    const p = pressOf(sh.studio, sh.studio === studioHover || sh.studio === studioPinned);
     ctx.shadowColor = colors.shadow;
-    ctx.shadowBlur = 5;
-    ctx.shadowOffsetX = 1;
-    ctx.shadowOffsetY = 1.5;
+    ctx.shadowBlur = lerp(5, 9, p);
+    ctx.shadowOffsetX = lerp(1, 2, p);
+    ctx.shadowOffsetY = lerp(1.5, 3, p);
     ctx.fillStyle = colors.bg;
-    ctx.globalAlpha = 0.5; // a faint inner shadow
+    ctx.globalAlpha = lerp(0.5, 0.85, p);
     ctx.fill(rim, "evenodd");
     ctx.globalAlpha = 1;
     ctx.restore();
@@ -1969,22 +2210,23 @@ function hitTest(mx: number, my: number): Target | null {
 const tip = $("tip");
 const swatch = (k: Kind) => `<svg class="swatch" width="18" height="6"><line x1="1" y1="3" x2="17" y2="3" class="sw-${k}" /></svg>`;
 
+function placeTip(cx: number, cy: number) {
+  const pad = 14;
+  const r = tip.getBoundingClientRect();
+  const left = cx + pad + r.width > innerWidth ? cx - pad - r.width : cx + pad;
+  const top = cy + pad + r.height > innerHeight ? cy - pad - r.height : cy + pad;
+  tip.style.transform = `translate(${left}px, ${top}px)`;
+}
+
 function showTip(t: Target | null, cx: number, cy: number) {
   if (!t) return tip.classList.remove("show");
   if (t.type === "film") {
-    const m = t.n.m;
-    const rows = ROLES.map((kind) => {
-      const names = t.n.lines.filter((l) => (l.roles.get(m.id) ?? [l.kind]).includes(kind)).map((l) => l.name);
-      return names.length ? `<div class="tip-role">${swatch(kind)}${esc(names.join(", "))}</div>` : "";
-    }).join("");
-    tip.innerHTML = `<strong>${esc(m.title)}</strong>
-      <div>${fmtDate(t.n.t)}${m.runtimeMin ? ` · ${m.runtimeMin} min` : ""}${m.user.played ? ` · <b>${words().watched}</b>` : ""}${m.external ? ` · <b>${words().missing}</b>` : ""}</div>${rows}`;
+    // a small version of the film's panel: title, date, who's on it, watched, poster
+    tip.innerHTML = `<div class="mini-panel">${filmHead(t.n, "w185", true)}</div>`;
   } else {
-    const l = t.line;
-    const seen = l.films.filter((n) => n.m.user.played).length;
-    tip.innerHTML = `<strong>${esc(l.name)}</strong>
-      <div class="tip-role">${swatch(l.kind)}${roleSummary(l)}</div>
-      <div>${l.films.length} films · ${span(l)} · ${seen} watched</div>`;
+    // a small version of the person's panel (no bio), from the full graph so it counts all their films
+    const l = fullGraph.byPerson.get(t.line.key) ?? t.line;
+    tip.innerHTML = `<div class="mini-panel">${personHead(l, "w185")}</div>`;
   }
   tip.classList.add("show");
   const pad = 14;
@@ -2019,6 +2261,32 @@ function personLink(_kind: Kind, id: string, name: string) {
   return l ? `<a href="#" data-line="${l.key}" class="person">${esc(name)}</a>` : esc(name);
 }
 
+/** A film's panel header (title, date and runtime, watched; the poster beside it): the panel, and the hover card. */
+function filmHead(n: FilmNode, posterSize = "w342", roles = false, credits = "") {
+  const m = n.m;
+  // watched or not: just the film-strip icon, at the start of the date line (its title says which)
+  const statusIcon = `<span class="status-icon" title="${esc(m.external ? words().missing : m.user.played ? words().watched : "Unwatched")}">${strip(m.external ? "missing" : m.user.played ? "seen" : "unseen")}</span>`;
+  const poster = m.tmdb ? posters[m.tmdb] : undefined;
+  // (the hover card also lists who's on it, by role, like the person card's role list)
+  const who = roles
+    ? `<table class="sheet">${ROLES.map((k) => {
+        const names = n.lines.filter((l) => (l.roles.get(m.id) ?? [l.kind]).includes(k)).map((l) => l.name);
+        return names.length ? `<tr><td>${swatch(k)}${esc(names.join(", "))}</td></tr>` : "";
+      }).join("")}</table>`
+    : "";
+  return `
+    <div class="head">
+      <div>
+        <h2>${esc(m.title)}</h2>
+        ${m.originalTitle ? `<p class="orig">${esc(m.originalTitle)}</p>` : ""}
+        <p class="meta">${statusIcon}${[fmtDate(n.t), m.runtimeMin && `${m.runtimeMin} min`, m.rating].filter(Boolean).map((x) => `<span class="nw">${esc(String(x))}</span>`).join(" · ")}${m.user.favorite ? " · ★" : ""}</p>
+        ${who}
+        ${credits ? `<dl class="credits">${credits}</dl>` : ""}
+      </div>
+      ${poster ? `<span class="photo-frame" style="--src:url(https://image.tmdb.org/t/p/${posterSize}${poster})"><img class="photo" alt="" src="https://image.tmdb.org/t/p/${posterSize}${poster}" /></span>` : ""}
+    </div>`;
+}
+
 function filmHtml(n: FilmNode) {
   const m = n.m;
   const credits = (kind: Kind, limit: number) => {
@@ -2029,45 +2297,55 @@ function filmHtml(n: FilmNode) {
       .map((p) => personLink(kind, p.id, p.name))
       .join(", ");
   };
-  const row = (kind: Kind | null, k: string, v: string) => (v ? `<dt>${kind ? swatch(kind) : ""}${k}</dt><dd>${v}</dd>` : "");
-  // the same symbols as the graph and the person panel
-  const status = m.external
-    ? `<span class="tally">${strip("missing")}${esc(words().missing)}</span>`
-    : m.user.played
-      ? `<span class="tally">${strip("seen")}${esc(words().watched)}${m.user.playCount > 1 ? ` ×${m.user.playCount}` : ""}</span>`
-      : `<span class="tally">${strip("unseen")}Unwatched</span>`;
-  const poster = m.tmdb ? posters[m.tmdb] : undefined;
-  return `
-    <div class="head">
-      <div>
-        <h2>${esc(m.title)}</h2>
-        ${m.originalTitle ? `<p class="orig">${esc(m.originalTitle)}</p>` : ""}
-        <p class="meta">${[fmtDate(n.t), m.runtimeMin && `${m.runtimeMin} min`, m.rating].filter(Boolean).map((x) => `<span class="nw">${esc(String(x))}</span>`).join(" · ")}</p>
-        <p class="status">${status}${m.user.favorite ? `<span class="tally">★ Favorite</span>` : ""}</p>
-      </div>
-      ${poster ? `<span class="photo-frame" style="--src:url(https://image.tmdb.org/t/p/w342${poster})"><img class="photo" alt="" loading="lazy" src="https://image.tmdb.org/t/p/w342${poster}" /></span>` : ""}
-    </div>
+  // (no role-color swatches: they took width the names need)
+  const row = (_kind: Kind | null, k: string, v: string) => (v ? `<dt>${k}</dt><dd>${v}</dd>` : "");
+  // the key credits sit in the header beside the poster, as a person's roles do beside their photo
+  const top =
+    row("director", "Director", credits("director", 4)) +
+    row("writer", "Writers", credits("writer", 6)) +
+    row("cinematographer", "Camera", credits("cinematographer", 3)) +
+    row("editor", "Editing", credits("editor", 3)) +
+    row("composer", "Music", credits("composer", 3));
+  return `${filmHead(n, "w342", false, top)}
     <div class="scroll">
     ${m.tagline ? `<p class="tagline">${esc(m.tagline)}</p>` : ""}
     ${m.overview ? `<p class="overview">${esc(m.overview)}</p>` : ""}
     <dl>
-      ${row("director", "Director", credits("director", 4))}
-      ${row("writer", "Writers", credits("writer", 6))}
-      ${row("cinematographer", "Camera", credits("cinematographer", 3))}
-      ${row("editor", "Editing", credits("editor", 3))}
-      ${row("composer", "Music", credits("composer", 3))}
       ${row("production", "Design", credits("production", 3))}
       ${row("costume", "Costumes", credits("costume", 3))}
       ${row("producer", "Producers", credits("producer", 6))}
       ${row("casting", "Casting", credits("casting", 3))}
       ${row("vfx", "VFX", credits("vfx", 3))}
       ${row("actor", "Cast", credits("actor", 12))}
+      ${(() => {
+        // the companies behind it; the one its studio shading uses is in bold
+        const zone = studioOf.get(m.id);
+        const same = (c: string) => !!zone && companyFamily(c).toLowerCase() === zone.toLowerCase();
+        // each a link to the company's view
+        // (only companies you can go to are links: see companyNames)
+        // (exact credited names, linking to their family's view)
+        const link = (c: string) => (isListed(c) ? `<a href="#" class="person" data-company="${esc(companyFamily(c))}">${esc(c)}</a>` : esc(c));
+        const name = (c: string) => (same(c) ? `<b>${link(c)}</b>` : link(c));
+        const prod = m.studios?.length ? m.studios : m.tmdb ? (companiesByTmdb[m.tmdb] ?? []) : [];
+        const dist = distributorOf.get(m.id);
+        // (a production company can be shaded under the distributor name it matches: then say which)
+        const other = zone && !(dist && same(dist)) && !prod.some(same) ? `<b>${link(zone)}</b>` : "";
+        return row(null, "Distributor", dist ? name(dist) : "") + row(null, "Production", prod.map(name).join(", ")) + row(null, "Shaded as", other);
+      })()}
       ${row(null, "Genres", m.genres.map(esc).join(", "))}
       ${row(null, "Country", m.countries.map(esc).join(", "))}
       ${row(null, "Critics", m.critic != null ? `${m.critic}%` : "")}
       ${row(null, "Audience", m.community != null ? `${m.community.toFixed(1)} / 10` : "")}
     </dl>
-    <p class="links">${m.external ? `<a href="https://www.themoviedb.org/movie/${m.tmdb}" target="_blank" rel="noopener">TMDB ↗</a>` : lib.server ? `<a href="${lib.server}/web/#/details?id=${m.id}" target="_blank" rel="noopener">Open in Jellyfin ↗</a>` : m.tmdb ? `<a href="https://www.themoviedb.org/movie/${m.tmdb}" target="_blank" rel="noopener">TMDB ↗</a>` : ""}${m.imdb ? `<a href="https://www.imdb.com/title/${m.imdb}/" target="_blank" rel="noopener">IMDb ↗</a>` : ""}</p>
+    <p class="links">${(() => {
+      // the same links for every film: TMDB, IMDb when known, and Jellyfin for a film in your library
+      const imdbId = m.imdb ?? (m.tmdb ? imdbByTmdb[m.tmdb] : undefined);
+      return [
+        m.tmdb && `<a href="https://www.themoviedb.org/movie/${m.tmdb}" target="_blank" rel="noopener">TMDB ↗</a>`,
+        imdbId && `<a href="https://www.imdb.com/title/${imdbId}/" target="_blank" rel="noopener">IMDb ↗</a>`,
+        !m.external && lib.server && `<a href="${lib.server}/web/#/details?id=${m.id}" target="_blank" rel="noopener">Jellyfin ↗</a>`,
+      ].filter(Boolean).join("");
+    })()}</p>
     </div>`;
 }
 
@@ -2076,10 +2354,33 @@ function filmHtml(n: FilmNode) {
  * when watched, paper when not, a diamond hole when not in the corpus), half holes where it's cut.
  */
 function strip(kind: "seen" | "unseen" | "missing") {
-  const hole = kind === "missing" ? "M4 5.6 L6.4 8 L4 10.4 L1.6 8 Z" : "M4 5.8 a2.2 2.2 0 1 0 0.001 0 Z";
-  const top = kind === "missing" ? "M1.6 0 L4 2.4 L6.4 0 Z" : "M1.8 0 a2.2 2.2 0 0 0 4.4 0 Z";
-  const bottom = kind === "missing" ? "M1.6 16 L4 13.6 L6.4 16 Z" : "M1.8 16 a2.2 2.2 0 0 1 4.4 0 Z";
+  // (round holes for every kind, like the graph)
+  const hole = "M4 5.8 a2.2 2.2 0 1 0 0.001 0 Z";
+  const top = "M1.8 0 a2.2 2.2 0 0 0 4.4 0 Z";
+  const bottom = "M1.8 16 a2.2 2.2 0 0 1 4.4 0 Z";
   return `<svg class="strip ${kind}" viewBox="0 0 8 16" width="8" height="16" aria-hidden="true"><path fill-rule="evenodd" d="M0 0 H8 V16 H0 Z ${hole} ${top} ${bottom}"/></svg>`;
+}
+
+/** A company's panel: its name, what it did (distributed, produced), its years and the watched tally. */
+function companyHtml(name: string) {
+  const films = companyFilms(name);
+  const key = companyFamily(name).toLowerCase();
+  const fam = (c?: string) => (c ? companyFamily(c).toLowerCase() : "");
+  const dist = films.filter((n) => fam(distributorOf.get(n.m.id)) === key).length;
+  const prod = films.filter((n) => productionOf(n.m).some((c) => fam(c) === key)).length;
+  const watched = films.filter((n) => n.m.user.played && !n.m.external).length;
+  // under the name, as for a person: watched out of all its films on the chart
+  return `
+    <div class="head">
+      <div>
+        <h2>${esc(name)}</h2>
+        <p class="life"><span class="tally" title="watched">${strip("seen")}${watched}/${films.length}</span></p>
+        <table class="sheet">
+          ${dist ? `<tr><td>Distributed</td><td class="n">${dist}</td></tr>` : ""}
+          ${prod ? `<tr><td>Produced</td><td class="n">${prod}</td></tr>` : ""}
+        </table>
+      </div>
+    </div>`;
 }
 
 /** Birth/death years, biography and photo per person (scripts/people.mjs -> data/<db>/people.json). */
@@ -2088,43 +2389,36 @@ let peopleInfo: Record<string, PersonInfo> = {};
 /** TMDB poster path per film (scripts/posters.mjs -> data/<db>/posters.json). */
 let posters: Record<string, string> = {};
 
-function lineHtml(l: Line) {
+/** A person's panel header (name, years, roles, watched; the photo beside it): the panel, and the hover card. */
+function personHead(l: Line, photoSize = "w342") {
   const info = peopleInfo[l.key];
-  // every film they're credited on here, however low the billing (the line itself may leave some out)
   const all = new Map<string, FilmNode>();
   for (const n of [...l.films, ...(l.extra ?? [])]) all.set(n.m.id, n);
   const films = [...all.values()];
   const watched = films.filter((n) => n.m.user.played).length;
-  const missing = films.filter((n) => n.m.external).length;
-  const unwatched = films.length - watched - missing;
-  // a corpus where everything is watched (Blank Check) calls its missing films simply "unwatched"
-  const allWatched = lib.movies.every((m) => m.user.played);
-  const tally = [
-    watched && `<span class="tally">${strip("seen")}${watched} watched</span>`,
-    unwatched && `<span class="tally">${strip("unseen")}${unwatched} unwatched</span>`,
-    missing && `<span class="tally">${strip("missing")}${missing} ${allWatched ? "unwatched" : "not in library"}</span>`,
-  ].filter(Boolean).join("");
   const perRole = new Map<Kind, number>();
   for (const n of films) for (const k of l.roles.get(n.m.id) ?? [l.kind]) perRole.set(k, (perRole.get(k) ?? 0) + 1);
   const roles = [...perRole].sort((a, b) => b[1] - a[1]);
-  const life = info && (info.born || info.died) ? `${info.born ?? "?"} – ${info.died ?? ""}` : "";
-  // the biography's opening, with the rest a click away
-  const bio = info?.bio?.trim() ?? "";
-  const cut = bio.length > 420 ? bio.slice(0, 420).replace(/\s+\S*$/, "") : bio;
   return `
     <div class="head">
       <div>
         <h2>${esc(l.name)}</h2>
-        ${life ? `<p class="life">${life}</p>` : ""}
+        <p class="life"><span class="tally" title="watched">${strip("seen")}${watched}/${films.length}</span></p>
         <table class="sheet">
           ${roles.map(([k, n]) => `<tr><td>${swatch(k)}${ROLE_LABEL[k]}</td><td class="n">${n}</td></tr>`).join("")}
         </table>
-        <p class="status">${tally}</p>
       </div>
-      ${info?.photo ? `<span class="photo-frame" style="--src:url(https://image.tmdb.org/t/p/w342${info.photo})"><img class="photo" alt="" loading="lazy" src="https://image.tmdb.org/t/p/w342${info.photo}" /></span>` : ""}
-    </div>
+      ${info?.photo ? `<span class="photo-frame" style="--src:url(https://image.tmdb.org/t/p/${photoSize}${info.photo})"><img class="photo" alt="" src="https://image.tmdb.org/t/p/${photoSize}${info.photo}" /></span>` : ""}
+    </div>`;
+}
+
+function lineHtml(l: Line) {
+  const info = peopleInfo[l.key];
+  // the biography (as much as fits: the panel fades it out at the bottom)
+  const bio = info?.bio?.trim() ?? "";
+  return `${personHead(l)}
     <div class="scroll">
-    ${bio ? `<p class="bio">${esc(cut)}${cut !== bio ? `… <a href="#" class="bio-more" data-full="${esc(bio)}">More</a>` : ""}</p>` : ""}
+    ${bio ? `<p class="bio">${esc(bio)}</p>` : ""}
     ${info?.tmdb ? `<p class="links"><a href="https://www.themoviedb.org/person/${info.tmdb}" target="_blank" rel="noopener">TMDB ↗</a></p>` : ""}
     </div>`;
 }
@@ -2136,6 +2430,12 @@ panelBody.addEventListener("click", (e) => {
     more.parentElement!.textContent = more.dataset.full!;
     return;
   }
+  const co = (e.target as HTMLElement).closest<HTMLAnchorElement>("a[data-company]");
+  if (co) {
+    e.preventDefault();
+    goCompany(co.dataset.company!);
+    return;
+  }
   const a = (e.target as HTMLElement).closest<HTMLAnchorElement>("a[data-line], a[data-film]");
   if (!a) return;
   e.preventDefault();
@@ -2145,13 +2445,33 @@ panelBody.addEventListener("click", (e) => {
 
 /** Panel for the isolation's center, always drawn from the full graph so it lists complete credits. */
 function showDetails(c: IsoCenter | null) {
+  if (c?.type === "company") {
+    panelBody.innerHTML = companyHtml(c.name);
+    panel.classList.add("open");
+    return;
+  }
   const n = c?.type === "film" ? fullGraph.byFilm.get(c.id) : undefined;
   const l = c?.type === "line" ? fullGraph.byPerson.get(c.key) : undefined;
   if (!n && !l) return; // nothing to show: keep showing the last one
   panelBody.innerHTML = n ? filmHtml(n) : lineHtml(l!);
   panel.classList.add("open");
   panel.scrollTop = 0;
+  markOverflow();
 }
+/** The panel's text fades out at the bottom only when there's more of it than fits. */
+function markOverflow() {
+  const sc = panelBody.querySelector<HTMLElement>(".scroll");
+  if (sc) sc.classList.toggle("overflowing", sc.scrollHeight > sc.clientHeight + 1);
+}
+new ResizeObserver(markOverflow).observe(panel);
+// the text below the header is a link to the film's or person's TMDB page; links inside it (people, companies)
+// still go where they point, and everything above it works as usual
+panel.addEventListener("click", (e) => {
+  const t = e.target as HTMLElement;
+  if (t.closest("a") || !t.closest(".scroll")) return;
+  const a = panelBody.querySelector<HTMLAnchorElement>(".links a");
+  if (a) window.open(a.href, "_blank", "noopener");
+});
 
 // ---------- zoom & pointer ----------
 const zoom = d3
@@ -2304,24 +2624,38 @@ canvas.addEventListener("pointermove", (e) => {
       pending = null;
       const r = canvas.getBoundingClientRect();
       const t = hitTest(ev.clientX - r.left, ev.clientY - r.top);
+      // over a company zone (and nothing else): highlight that company's films
+      const st = t ? null : studioAt(ev.clientX - r.left, ev.clientY - r.top);
+      if (st !== studioHover) {
+        studioHover = st;
+        requestDraw();
+      }
       // hovering the isolated film itself changes nothing (the tooltip still shows)
       const c = isoCenter();
       requestHover(t?.type === "film" && c?.type === "film" && t.n.m.id === c.id ? null : t);
-      canvas.style.cursor = t ? "pointer" : "grab";
+      canvas.style.cursor = t || st ? "pointer" : "grab";
       showTip(t, ev.clientX, ev.clientY);
     });
   pending = e;
 });
 canvas.addEventListener("pointerleave", () => {
   requestHover(null);
+  studioHover = null;
   tip.classList.remove("show");
   requestDraw();
 });
 canvas.addEventListener("click", (e) => {
   const r = canvas.getBoundingClientRect();
   const t = hitTest(e.clientX - r.left, e.clientY - r.top);
-  // clicking a film or person re-solves the graph around it (the panel always shows the current one)
+  // clicking a film or person re-solves the graph around it (the panel always shows the current one); clicking
+  // a company's zone goes to that company
   if (t) isolateCenter(t);
+  else {
+    // clicking a company zone holds its highlight (clicking it again, or empty space, lets go)
+    const st = studioAt(e.clientX - r.left, e.clientY - r.top);
+    studioPinned = st && st !== studioPinned ? st : null;
+    requestDraw();
+  }
 });
 
 // ---------- isolation ----------
@@ -2330,19 +2664,25 @@ canvas.addEventListener("click", (e) => {
 // browser Back/Forward step through it.
 let fullGraph: Graph; // everyone who qualifies; isolations are built from this
 let landing: Graph; // level 0: the most prolific people only
-let trail: IsoCenter[] = []; // nested isolations, outermost first
+/** How many recent views are kept (shown at the top, and remembered in the link). */
+const RECENT = 5;
+let trail: IsoCenter[] = []; // recent views, oldest first
 let fullView: { t: d3.ZoomTransform; aspect: number } | null = null;
 
-const isoKey = (c: IsoCenter) => (c.type === "film" ? `film=${c.id}` : `person=${encodeURIComponent(c.key)}`);
+const isoKey = (c: IsoCenter) =>
+  c.type === "film" ? `film=${c.id}` : c.type === "company" ? `company=${encodeURIComponent(c.name)}` : `person=${encodeURIComponent(c.key)}`;
 const isoCenter = () => trail[trail.length - 1] ?? null;
 const toIso = (t: Target): IsoCenter => (t.type === "film" ? { type: "film", id: t.n.m.id } : { type: "line", key: t.line.key });
-const isoExists = (c: IsoCenter) => (c.type === "film" ? fullGraph.byFilm.has(c.id) : fullGraph.byPerson.has(c.key));
-const isoName = (c: IsoCenter) => (c.type === "film" ? fullGraph.byFilm.get(c.id)!.m.title : fullGraph.byPerson.get(c.key)!.name);
+const isoExists = (c: IsoCenter) =>
+  c.type === "film" ? fullGraph.byFilm.has(c.id) : c.type === "company" ? companyFilms(c.name).length > 0 : fullGraph.byPerson.has(c.key);
+const isoName = (c: IsoCenter) =>
+  c.type === "film" ? fullGraph.byFilm.get(c.id)!.m.title : c.type === "company" ? studioLabel(c.name) : fullGraph.byPerson.get(c.key)!.name;
 
 /** Display the graph for the end of the trail (or the full graph) and simulate it. */
 function showLevel(push: boolean) {
+  studioPinned = null; // a clicked company zone is let go when the view changes
   const c = isoCenter();
-  const sub = c ? isolateGraph(fullGraph, c, { minShared: collabOf(c) }) : null;
+  const sub = c ? isolateGraph(fullGraph, c, { minShared: collabOf(c), companyFilms }) : null;
   if (graph === landing && sub) fullView = { t: transform, aspect };
   graph = sub ?? landing;
   resetFitMargins(); // a new view's labels get measured afresh
@@ -2379,7 +2719,7 @@ function isolateCenter(t: Target) {
   const cur = isoCenter();
   if (!cur || isoKey(cur) !== isoKey(c)) {
     // each film or person appears once in the recent views: going back to one moves it to the end
-    trail = [...trail.filter((x) => isoKey(x) !== isoKey(c)), c];
+    trail = [...trail.filter((x) => isoKey(x) !== isoKey(c)), c].slice(-RECENT);
     showLevel(true);
   }
   showDetails(c);
@@ -2395,7 +2735,7 @@ function goToLevel(depth: number) {
 function renderTrail() {
   const el = $("trail");
   el.hidden = trail.length === 0;
-  const shown = 5; // the most recent films and people, each its own little panel
+  const shown = RECENT; // the most recent films and people, each its own little panel
   const from = Math.max(0, trail.length - shown);
   el.innerHTML = trail
     .slice(from)
@@ -2404,7 +2744,9 @@ function renderTrail() {
         // styled like their labels on the graph: films as title labels, people as name tags in their role color
         c.type === "line"
           ? `<button type="button" class="person" style="--tag:${tagColor(colors[fullGraph.byPerson.get(c.key)!.kind])};--line-c:${colors[fullGraph.byPerson.get(c.key)!.kind]}" data-level="${i + 1}" ${i === trail.length - 1 ? 'aria-current="true"' : ""}>${esc(isoName(c))}</button>`
-          : `<button type="button" class="film" data-level="${i + 1}" ${i === trail.length - 1 ? 'aria-current="true"' : ""}>${esc(isoName(c))}</button>`,
+          : c.type === "company"
+            ? `<button type="button" class="company" data-level="${i + 1}" ${i === trail.length - 1 ? 'aria-current="true"' : ""}>${esc(isoName(c))}</button>`
+            : `<button type="button" class="film" data-level="${i + 1}" ${i === trail.length - 1 ? 'aria-current="true"' : ""}>${esc(isoName(c))}</button>`,
     )
     .join("");
 }
@@ -2413,6 +2755,7 @@ $("trail").addEventListener("click", (e) => {
   const b = (e.target as HTMLElement).closest<HTMLElement>("[data-level]");
   const c = b && trail[+b.dataset.level! - 1];
   if (!c) return;
+  if (c.type === "company") return goCompany(c.name);
   const t: Target | null =
     c.type === "film"
       ? fullGraph.byFilm.has(c.id) ? { type: "film", n: fullGraph.byFilm.get(c.id)! } : null
@@ -2424,14 +2767,26 @@ function go(t: Target) {
   isolateCenter(t);
 }
 
+/** Go to a company's view (as if chosen afresh: it moves to the end of the recent list). */
+function goCompany(name: string) {
+  name = companyFamily(name);
+  const c: IsoCenter = { type: "company", name };
+  const cur = isoCenter();
+  if (cur && isoKey(cur) === isoKey(c)) return;
+  if (!companyFilms(name).length) return;
+  trail = [...trail.filter((x) => isoKey(x) !== isoKey(c)), c].slice(-RECENT);
+  showLevel(true);
+}
+
 
 // ---------- URL state ----------
 // #iso=film=<id>|person=<key>;sel=film=<id>  (both parts optional)
 const targetKey = (t: Target) => isoKey(toIso(t));
 
 function parseKey(s: string): IsoCenter | null {
-  const m = s.match(/^(film|person)=(.+)$/);
+  const m = s.match(/^(film|person|company)=(.+)$/);
   if (!m) return null;
+  if (m[1] === "company") return { type: "company", name: decodeURIComponent(m[2]) };
   // older links used "role:personId"
   return m[1] === "film" ? { type: "film", id: m[2] } : { type: "line", key: decodeURIComponent(m[2]).replace(/^[a-z]+:/, "") };
 }
@@ -2447,7 +2802,7 @@ function parseHash(hash: string): { trail: IsoCenter[]; sel: IsoCenter | null } 
 }
 
 function resolve(c: IsoCenter | null): Target | null {
-  if (!c) return null;
+  if (!c || c.type === "company") return null;
   if (c.type === "film") {
     const n = graph.byFilm.get(c.id);
     return n ? { type: "film", n } : null;
@@ -2468,7 +2823,7 @@ function writeHash(push = false) {
 
 addEventListener("popstate", () => {
   const h = parseHash(location.hash);
-  const next = h.trail.filter(isoExists);
+  const next = h.trail.filter(isoExists).slice(-RECENT);
   if (next.map(isoKey).join("|") !== trail.map(isoKey).join("|")) {
     trail = next;
     showLevel(false);
@@ -2478,7 +2833,7 @@ addEventListener("popstate", () => {
 // ---------- search ----------
 const q = $<HTMLInputElement>("q");
 const results = $("results");
-let matches: Target[] = [];
+let matches: (Target | { type: "company"; name: string; count: number; directors: number; listed: boolean })[] = [];
 let active = 0;
 
 function renderResults() {
@@ -2494,12 +2849,23 @@ function renderResults() {
   const films = fullGraph.nodes
     .filter((n) => n.m.title.toLowerCase().includes(s) || n.m.originalTitle?.toLowerCase().includes(s))
     .slice(0, 6);
-  matches = [...lines.map((line) => ({ type: "line", line }) as Target), ...films.map((n) => ({ type: "film", n }) as Target)];
+  // companies with 5+ films on the chart (studios, distributors, production companies)
+  const companies = companyNames()
+    .filter((c) => c.listed && c.name.toLowerCase().includes(s))
+    .sort((a, b) => +b.name.toLowerCase().startsWith(s) - +a.name.toLowerCase().startsWith(s) || b.count - a.count)
+    .slice(0, 4);
+  matches = [
+    ...lines.map((line) => ({ type: "line", line }) as Target),
+    ...films.map((n) => ({ type: "film", n }) as Target),
+    ...companies.map((c) => ({ type: "company" as const, ...c })),
+  ];
   active = 0;
   results.innerHTML = matches.length
     ? matches
         .map((m, i) =>
-          m.type === "line"
+          m.type === "company"
+            ? `<li data-i="${i}" class="${i === active ? "active" : ""}"><i class="dot co"></i>${esc(m.name)} <small>Company · ${m.count} films</small></li>`
+            : m.type === "line"
             ? `<li data-i="${i}" class="${i === active ? "active" : ""}">${swatch(m.line.kind)}${esc(m.line.name)} <small>${ROLE_LABEL[m.line.kind]} · ${m.line.films.length} films</small></li>`
             : `<li data-i="${i}" class="${i === active ? "active" : ""}"><i class="dot"></i>${esc(m.n.m.title)} <small>${m.n.year}</small></li>`,
         )
@@ -2514,7 +2880,8 @@ function choose(i: number) {
   results.hidden = true;
   q.value = ""; // chosen: clear the box for the next search
   q.blur();
-  go(m);
+  if (m.type === "company") goCompany(m.name);
+  else go(m);
 }
 
 q.addEventListener("input", renderResults);
@@ -2592,7 +2959,7 @@ function rebuild() {
   landing = landingGraph(fullGraph, settings.landing);
   trail = trail.filter(isoExists);
   const c = isoCenter();
-  graph = (c && isolateGraph(fullGraph, c, { minShared: collabOf(c) })) || landing;
+  graph = (c && isolateGraph(fullGraph, c, { minShared: collabOf(c), companyFilms })) || landing;
   cancelHover();
   const again = selKey && (graph.byFilm.get(selKey) ?? graph.byPerson.get(selKey));
   select(again ? ("m" in again ? { type: "film", n: again } : { type: "line", line: again }) : null);
@@ -2609,6 +2976,8 @@ function updateStatus() {
 
 const hasData = new Map<Kind, boolean>();
 function updateRoleCounts() {
+  const co = document.getElementById("companyCount");
+  if (co && fullGraph) co.textContent = String(companyNames().filter((c) => c.listed).length);
   for (const k of ROLES) {
     if (!hasData.has(k)) hasData.set(k, lib.movies.some((m) => m.people.some((p) => p.type === ROLE_TYPE[k])));
     const el = document.querySelector(`[data-count="${k}"]`)!;
@@ -2659,7 +3028,7 @@ function bindControls() {
   const step = (d: number) => {
     const c = isoCenter();
     const min = (graph as Graph & { minShared?: number }).minShared;
-    if (c?.type !== "line" || min === undefined) return;
+    if (!c || c.type === "film" || min === undefined) return; // people's and companies' views
     collabFor.set(isoKey(c), Math.min(12, Math.max(2, min + d)));
     showLevel(false);
   };
@@ -2667,17 +3036,28 @@ function bindControls() {
   $("collabMore").addEventListener("click", () => step(1));
 
   $("fit").addEventListener("click", () => fitAll(500));
-  $("randomFilm").addEventListener("click", () => { const t = randomFilm(); if (t) isolateCenter(t); });
   // random person, optionally of a chosen role: "Random [person ▾]"
   // "Random [person ▾]": the button picks someone (of the chosen role); the menu, in the button's own style,
   // picks a role and immediately someone with it
   const roleBtn = $<HTMLButtonElement>("randomRole");
   const roleMenu = $("roleMenu");
-  const roleName = (k: string) => (k ? ROLE_LABEL[k as Kind].toLowerCase() : "person");
+  const roleName = (k: string) => (k === "company" || k === "film" ? k : k ? ROLE_LABEL[k as Kind].toLowerCase() : "person");
   const showRole = () => (roleBtn.textContent = roleName(settings.randomRole));
   showRole();
-  roleMenu.innerHTML = ["", ...ROLES].map((k) => `<li><button type="button" data-role="${k}">${roleName(k)}</button></li>`).join("");
+  // film first, then anyone, each role, and last a company (one with 5+ films on the chart)
+  roleMenu.innerHTML = ["film", "", ...ROLES, "company"].map((k) => `<li><button type="button" data-role="${k}">${roleName(k)}</button></li>`).join("");
   const pick = () => {
+    if (settings.randomRole === "film") {
+      const t = randomFilm();
+      if (t) isolateCenter(t);
+      return;
+    }
+    if (settings.randomRole === "company") {
+      const cur = isoCenter();
+      const cos = companyNames().filter((c) => c.listed && !(cur?.type === "company" && cur.name.toLowerCase() === c.name.toLowerCase()));
+      if (cos.length) goCompany(cos[Math.floor(Math.random() * cos.length)].name);
+      return;
+    }
     const role = (settings.randomRole || undefined) as Kind | undefined;
     // a role that's switched off has no one on the chart: switch it on first (as if pressed in the Roles panel)
     if (role && !settings.roles[role].on) {
@@ -2711,6 +3091,34 @@ function bindControls() {
     if (!roleMenu.hidden && !(e.target as HTMLElement).closest(".rand-person")) closeMenu();
   });
   $("randomPerson").addEventListener("click", pick);
+
+  // the Roles panel's company row: a menu of the companies on the chart (as in search: 5+ films, 2+ directors),
+  // most films first; choosing one opens its view
+  const coBtn = $<HTMLButtonElement>("companyBtn");
+  const coMenu = $("companyMenu");
+  const listed = () => companyNames().filter((c) => c.listed).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  const closeCo = () => {
+    coMenu.hidden = true;
+    coBtn.setAttribute("aria-expanded", "false");
+  };
+  coBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (!coMenu.hidden) return closeCo();
+    coMenu.innerHTML = listed()
+      .map((c) => `<li><button type="button" data-company="${esc(c.name)}">${esc(c.name)}<span class="n">${c.count}</span></button></li>`)
+      .join("");
+    coMenu.hidden = false;
+    coBtn.setAttribute("aria-expanded", "true");
+  });
+  coMenu.addEventListener("click", (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>("[data-company]");
+    if (!b) return;
+    closeCo();
+    goCompany(b.dataset.company!);
+  });
+  addEventListener("click", (e) => {
+    if (!coMenu.hidden && !(e.target as HTMLElement).closest(".company-pick")) closeCo();
+  });
 }
 
 /** A film with a few people on it, or someone with a career here, at random. */
@@ -2723,14 +3131,15 @@ function randomFilm(): Target | null {
 function randomPerson(role?: Kind): Target | null {
   const cur = isoCenter();
   // (never the person already showing: picking them again would look like nothing happened)
-  const people = fullGraph.lines.filter((l) => (role ? l.credits[role] >= 3 : l.total >= 5) && !(cur?.type === "line" && cur.key === l.key));
+  // (only people with 3+ covered films: lines can come from uncovered films alone, but random picks don't)
+  const people = fullGraph.lines.filter((l) => (role ? l.credits[role] >= 3 : l.total >= 3) && !(cur?.type === "line" && cur.key === l.key));
   return people.length ? { type: "line", line: people[Math.floor(Math.random() * people.length)] } : null;
 }
 
 const initialHash = location.hash; // captured before the first rebuild clears the selection
 function restoreSelection() {
   const h = parseHash(initialHash);
-  trail = h.trail.filter(isoExists);
+  trail = h.trail.filter(isoExists).slice(-RECENT);
   // nothing in the link: start somewhere at random, a film with a few people on it or someone with a career here
   if (!trail.length) {
     const t = Math.random() < 0.5 ? randomFilm() : randomPerson();
@@ -2825,6 +3234,10 @@ async function init() {
     lib = await res.json();
     const ext = await fetch(`/${DB}/external.json`).catch(() => null);
     if (ext?.ok) loadExternals(await ext.json());
+    const im = await fetch(`/${DB}/imdb.json`).catch(() => null);
+    if (im?.ok) imdbByTmdb = await im.json();
+    const co = await fetch(`/${DB}/companies.json`).catch(() => null);
+    if (co?.ok) companiesByTmdb = await co.json();
     const rt = await fetch(`/${DB}/runtimes.json`).catch(() => null);
     if (rt?.ok) runtimes = await rt.json();
     const pst = await fetch(`/${DB}/posters.json`).catch(() => null);

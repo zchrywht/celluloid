@@ -215,6 +215,33 @@ async function main() {
     for (const [id, k] of count) if (k >= 3) extraPeople.add(id);
   }
   for (const id of extraPeople) known.add(id);
+
+  // And anyone with 3+ credits in some role across every film the chart shows: the corpus (no shorts) plus these
+  // films with 500+ TMDB votes (no shorts), actors within the top 12 billed. They can get a line in the app (which
+  // applies the same rule), so their credits are kept. (Runtimes from scripts/posters.mjs's cache.)
+  const runtime = (tmdbId) => {
+    const file = join(DATA, "tmdb-movie", `${tmdbId}.json`);
+    return existsSync(file) ? JSON.parse(readFileSync(file, "utf8"))?.runtime ?? null : null;
+  };
+  const isShort = (min) => !!min && min <= 40;
+  const tally = new Map(); // person id -> role -> films
+  const countIn = (people) => {
+    let billed = 0;
+    const seen = new Set();
+    for (const x of people) {
+      if (x.type === "Actor" && ++billed > BILLING) continue;
+      if (seen.has(x.type + x.id)) continue;
+      seen.add(x.type + x.id);
+      const r = tally.get(x.id) ?? tally.set(x.id, {}).get(x.id);
+      r[x.type] = (r[x.type] ?? 0) + 1;
+    }
+  };
+  for (const m of lib.movies) if (!isShort(m.runtimeMin)) countIn(m.people);
+  for (const f of Object.values(films)) if ((f.votes ?? 0) >= 500 && !isShort(runtime(f.tmdb))) countIn(f.people);
+  let wide = 0;
+  for (const [id, r] of tally) if (!known.has(id) && Object.values(r).some((k) => k >= 3)) known.add(id), wide++;
+  console.log(`${wide} more people with 3+ credits across every film shown`);
+
   // only people who can have a line are kept (keeps the file small)
   for (const f of Object.values(films)) f.people = f.people.filter((x) => known.has(x.id));
 

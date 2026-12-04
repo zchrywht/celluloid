@@ -79,8 +79,8 @@ for (const m of lib.movies) {
 const wanted = new Map(); // person id -> name
 for (const m of lib.movies) for (const p of m.people) if (Object.values(credits.get(p.id) ?? {}).some((k) => k >= 3)) wanted.set(p.id, p.name);
 for (const [id, d] of Object.entries(ext.directors ?? {})) if (d.pinned) wanted.set(id, d.name);
-for (const f of Object.values(ext.films ?? {}))
-  for (const p of f.people) if ((ext.pinnedPeople ?? []).includes(p.id)) wanted.set(p.id, p.name);
+// everyone kept in the films not in the corpus can have a line (tmdb-directors.mjs keeps only those)
+for (const f of Object.values(ext.films ?? {})) for (const p of f.people) wanted.set(p.id, p.name);
 
 // person id -> TMDB id
 const tmdbOf = new Map();

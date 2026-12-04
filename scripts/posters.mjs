@@ -72,6 +72,8 @@ for (const d of Object.values(ext.directors ?? {})) for (const f of d.films) ids
 
 const out = {};
 const runtimes = {};
+const companies = {};
+const imdb = {};
 const todo = [...ids];
 let i = 0, done = 0;
 await Promise.all(
@@ -81,10 +83,16 @@ await Promise.all(
       const d = await details(id);
       if (d?.poster) out[id] = d.poster;
       if (d?.runtime) runtimes[id] = d.runtime;
+      if (d?.companies?.length) companies[id] = d.companies;
+      if (d?.imdb_id) imdb[id] = d.imdb_id;
       if (++done % 1000 === 0 || done === todo.length) console.log(`posters ${done}/${todo.length}`);
     }
   }),
 );
 writeFileSync(join(DB_DIR, "posters.json"), JSON.stringify(out));
 writeFileSync(join(DB_DIR, "runtimes.json"), JSON.stringify(runtimes));
+// production companies of every film, for the film panel (films not in the corpus don't carry them)
+writeFileSync(join(DB_DIR, "companies.json"), JSON.stringify(companies));
+// IMDb ids, for the film panel's links (films not in the corpus don't carry them)
+writeFileSync(join(DB_DIR, "imdb.json"), JSON.stringify(imdb));
 console.log(`posters.json: ${Object.keys(out).length} of ${todo.length} films have a poster`);
