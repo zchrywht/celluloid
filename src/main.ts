@@ -502,6 +502,7 @@ function startSimulation(prevY: Map<string, number>, alpha?: number) {
     .alpha(alpha ?? (prevY.size ? 0.5 : 0.8))
     .on("tick", onTick)
     .on("end", () => {
+      requestDraw(); // (a last frame for the settled layout: the companies' zones are traced again for it)
       if (frameOnSettle && held.length) {
         frameOnSettle = false;
         isolate(held[0]);
@@ -1235,12 +1236,12 @@ function draw() {
   ctx.globalAlpha = 1;
 
   // films: plates with a sprocket hole where each person's line passes underneath (see drawFilms)
-  // hovering a company's zone, or in a company's view: that company's films stand out, the rest fade
+  // in a company's view: that company's films stand out, the rest fade. (A hovered or clicked zone dims nothing:
+  // its films already stand out in the cut-out, with their titles.)
   const isoCo = isoCenter();
   const coFilms = isoCo?.type === "company" ? new Set(companyFilms(isoCo.name).map((n) => n.m.id)) : null; // (by id: views copy nodes)
-  const sf = studioFocus();
-  const byStudio = !anyFocus && (!!sf || !!coFilms);
-  const ofStudio = (n: FilmNode) => (sf ? studioOf.get(n.m.id) === sf : !!coFilms?.has(n.m.id));
+  const byStudio = !anyFocus && !!coFilms;
+  const ofStudio = (n: FilmNode) => !!coFilms?.has(n.m.id);
   const dimmed = (n: FilmNode) =>
     (anyFocus && !inFocus(n)) || (byStudio && !ofStudio(n)) || (settings.dim && !n.m.user.played);
   for (const faded of [true, false]) {
@@ -1739,7 +1740,6 @@ let studioHover: string | null = null;
 /** A company zone that was clicked: its films stay highlighted (and only its zones show) until it's clicked again. */
 let studioPinned: string | null = null;
 /** The company whose films are highlighted: the clicked one, else the hovered one. */
-const studioFocus = () => studioPinned ?? studioHover;
 const hitCtx = document.createElement("canvas").getContext("2d")!;
 /** The company whose zone is at screen point (mx, my), topmost first (the order they were last drawn). */
 let drawnStudios: StudioShape[] = [];
@@ -1767,7 +1767,14 @@ function studioShapes(): StudioShape[] {
   // in a company's view, zones only from that company's own films
   const iso = isoCenter();
   const own = iso?.type === "company" ? new Set(companyFilms(iso.name).map((n) => n.m.id)) : null;
-  const key = `${refK()}|${aspect}|${detail}|${phase}|${iso?.type === "company" ? iso.name : ""}|${studioPinned ?? ""}`;
+  // (once settled, the films' positions too, so anything that moves them afterwards retraces the zones)
+  let where = "";
+  if (phase === "done") {
+    let h = 0;
+    for (const n of g0.nodes) h = (h * 31 + Math.round(n.x! * 4) * 7 + Math.round(n.y * 4)) | 0;
+    where = String(h);
+  }
+  const key = `${refK()}|${aspect}|${detail}|${phase}|${where}|${iso?.type === "company" ? iso.name : ""}|${studioPinned ?? ""}`;
   if (studioCache && studioCache.graph === g0 && studioCache.key === key) return studioCache.shapes;
 
   const R = 15, REACH = 2 * R; // a lone film's blob radius (reference px); bumps reach 2R
@@ -1780,6 +1787,39 @@ function studioShapes(): StudioShape[] {
   // runs: films on someone's line with the same company, next to each other or with one other film between
   // (the band then runs over that film)
   const GAP = 1;
+  // (a clicked company's films, joined into pieces as runs and bridges connect them: see "connections" below)
+  const parent = new Map<FilmNode, FilmNode>();
+  const find = (n: FilmNode): FilmNode => {
+    let r = n;
+    while (parent.get(r) && parent.get(r) !== r) r = parent.get(r)!;
+    parent.set(n, r);
+    return r;
+  };
+  const join = (a: FilmNode, b: FilmNode) => parent.set(find(a), find(b));
+  /** Points along a person's line between two of their films (by x), evenly spaced along its length. */
+  const curves = new Map<Line, { xs: number[]; ys: number[]; ms: number[] }>();
+  const alongLine = (l: Line, ax: number, bx: number, into: [number, number][]) => {
+    let curve = curves.get(l);
+    if (!curve) {
+      const k = pathPts.get(l) ?? l.films;
+      const xs = k.map(rx), ys = k.map(ry);
+      curves.set(l, (curve = { xs, ys, ms: tangents(xs, ys) }));
+    }
+    const c = curve;
+    const yAt = (x: number) => (c.xs.length > 1 ? evalAt(c.xs, c.ys, c.ms, x) : c.ys[0]);
+    const SPACING = R * 0.15, FINE = Math.max(0.05, Math.abs(bx - ax) / 2000);
+    let px = ax, py = yAt(ax), run = 0;
+    for (let x = ax + FINE; x < bx; x += FINE) {
+      const y = yAt(x);
+      run += Math.hypot(x - px, y - py);
+      px = x;
+      py = y;
+      if (run >= SPACING) {
+        into.push([x, y]);
+        run = 0;
+      }
+    }
+  };
   type Group = { films: Set<FilmNode>; tube: [number, number][]; runs: { x: number; y: number; angle: number; len: number }[] };
   const groups = new Map<string, Group>();
   for (const l of g0.lines) {
@@ -1798,6 +1838,7 @@ function studioShapes(): StudioShape[] {
       let g = groups.get(s);
       if (!g) groups.set(s, (g = { films: new Set(), tube: [], runs: [] }));
       g.films.add(a).add(b);
+      if (s === studioPinned) join(a, b);
       // sample the person's line between the two films
       if (!curve) {
         const k = pathPts.get(l) ?? l.films;
@@ -1850,8 +1891,41 @@ function studioShapes(): StudioShape[] {
         const ax = rx(fs[i]), ay = ry(fs[i]), bx = rx(fs[j]), by = ry(fs[j]);
         const d = Math.hypot(bx - ax, by - ay);
         if (d > BRIDGE || d < 1e-6) continue;
+        if (g === groups.get(studioPinned ?? "")) join(fs[i], fs[j]);
         const n = Math.ceil(d / (R * 0.15));
         for (let k = 1; k < n; k++) g.tube.push([ax + ((bx - ax) * k) / n, ay + ((by - ay) * k) / n]);
+      }
+  }
+
+  // connections: a clicked company's pieces all joined up, along timelines where someone's line runs from a film
+  // in one piece to a film in another (shortest first), then for any still apart, the shortest straight band
+  // between them
+  const pg = studioPinned ? groups.get(studioPinned) : undefined;
+  if (pg && pg.films.size > 1) {
+    const mine = (n: FilmNode) => pg.films.has(n);
+    const along: { l: Line; a: FilmNode; b: FilmNode; len: number }[] = [];
+    for (const l of g0.lines) {
+      const fs = l.films.filter(mine);
+      for (let i = 0; i + 1 < fs.length; i++) along.push({ l, a: fs[i], b: fs[i + 1], len: Math.abs(rx(fs[i + 1]) - rx(fs[i])) });
+    }
+    along.sort((p, q) => p.len - q.len);
+    for (const e of along)
+      if (find(e.a) !== find(e.b)) {
+        join(e.a, e.b);
+        alongLine(e.l, rx(e.a), rx(e.b), pg.tube);
+      }
+    const fs = [...pg.films];
+    const straight: { a: FilmNode; b: FilmNode; d: number }[] = [];
+    for (let i = 0; i < fs.length; i++)
+      for (let j = i + 1; j < fs.length; j++)
+        if (find(fs[i]) !== find(fs[j])) straight.push({ a: fs[i], b: fs[j], d: Math.hypot(rx(fs[j]) - rx(fs[i]), ry(fs[j]) - ry(fs[i])) });
+    straight.sort((p, q) => p.d - q.d);
+    for (const { a, b, d } of straight)
+      if (find(a) !== find(b)) {
+        join(a, b);
+        const ax = rx(a), ay = ry(a), bx = rx(b), by = ry(b);
+        const n = Math.ceil(d / (R * 0.15));
+        for (let k = 1; k < n; k++) pg.tube.push([ax + ((bx - ax) * k) / n, ay + ((by - ay) * k) / n]);
       }
   }
 
@@ -2279,8 +2353,16 @@ function drawYearGrid() {
     for (const year of placed) {
       const x = yearX.get(year)!, st = spans.get(year)!;
       const label = String(year % 100).padStart(2, "0"); // just the last two digits
-      ctx.fillText(label, x + SP / 2, st[0][0] - FONT * 0.9); // (centered: offset the trailing spacing)
-      ctx.fillText(label, x + SP / 2, st[st.length - 1][1] + FONT * 0.9);
+      // above and below every stretch of the line; where two stretches are too close for both, one number sits
+      // in the middle of the gap between them
+      const at: number[] = [st[0][0] - FONT * 0.9];
+      for (let i = 1; i < st.length; i++) {
+        const a = st[i - 1][1], b = st[i][0];
+        if (b - a < FONT * 3.2) at.push((a + b) / 2);
+        else at.push(a + FONT * 0.9, b - FONT * 0.9);
+      }
+      at.push(st[st.length - 1][1] + FONT * 0.9);
+      for (const y of at) ctx.fillText(label, x + SP / 2, y); // (centered: offset the trailing spacing)
     }
     ctx.letterSpacing = "0px";
   }
