@@ -64,6 +64,7 @@ export interface Line {
   name: string;
   kind: Kind; // main role (most credits), used for styling
   credits: Record<Kind, number>; // credits per role across the library
+  all?: Record<Kind, number>; // credits per role across every film on the chart (what qualifies them for a line)
   total: number; // films in the library (how prolific they are here; drives line weight)
   films: FilmNode[]; // in release order (may include films not in the library)
   roles: Map<string, Kind[]>; // film id -> their role(s) on it
@@ -217,7 +218,7 @@ export function buildGraph(movies: Movie[], p: GraphParams): Graph {
       ]),
     );
     const total = films.filter((n) => !n.m.external).length;
-    const line: Line = { key: c.id, id: c.id, name: c.name, kind, credits: c.credits, total, films, roles, weights };
+    const line: Line = { key: c.id, id: c.id, name: c.name, kind, credits: c.credits, all: c.all, total, films, roles, weights };
     lines.push(line);
     byPerson.set(line.key, line);
     for (const n of films) n.lines.push(line);

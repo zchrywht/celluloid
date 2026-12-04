@@ -2767,6 +2767,7 @@ function showLevel(push: boolean) {
   writeHash(push);
   updateStatus();
   syncCollab();
+  updateRoleCounts();
   showDetails(isoCenter());
 }
 
@@ -3071,14 +3072,69 @@ function updateStatus() {
 }
 
 const hasData = new Map<Kind, boolean>();
+/** A role as a lowercase noun, plural unless n is 1 ("casting" reads as "casting directors"). */
+function roleNoun(k: Kind, n: number): string {
+  const w = (k === "casting" ? "casting director" : ROLE_LABEL[k]).toLowerCase();
+  return n === 1 ? w : w + "s";
+}
+
+/**
+ * How many people switching role k on would add to the current view, read straight off the credits (through the
+ * everyone-on graph): people not in the view who'd have a line with the role on, credited on the view's films, in
+ * a role that'd be on, at least as many times as the collaborator threshold (a film's view: once).
+ */
+function wouldAdd(k: Kind): number {
+  const c = isoCenter();
+  if (!c) return 0; // (the landing view isn't built from a rule)
+  const ev = everyone();
+  let films: FilmNode[] = [];
+  let min = (graph as Graph & { minShared?: number }).minShared ?? 1;
+  if (c.type === "film") {
+    films = [ev.byFilm.get(c.id)].filter((n): n is FilmNode => !!n);
+    min = 1;
+  } else if (c.type === "line") {
+    const p = ev.byPerson.get(c.key);
+    if (p) films = p.extra ? [...p.films, ...p.extra] : p.films;
+  } else {
+    films = companyFilms(c.name).map((n) => ev.byFilm.get(n.m.id)).filter((n): n is FilmNode => !!n);
+  }
+  const counts = (r: Kind) => r === k || settings.roles[r].on;
+  const shared = new Map<string, number>();
+  for (const f of films)
+    for (const l of f.lines) {
+      if (graph.byPerson.has(l.key)) continue;
+      // a line with the role on: one already (just not in this view), or earned by this role
+      if (!fullGraph.byPerson.has(l.key) && (l.all?.[k] ?? 0) < settings.roles[k].min && !pinnedPeople.has(l.key)) continue;
+      if (!(l.roles.get(f.m.id) ?? []).some(counts)) continue;
+      shared.set(l.key, (shared.get(l.key) ?? 0) + 1);
+    }
+  let n = 0;
+  for (const v of shared.values()) if (v >= min) n++;
+  return n;
+}
+
 function updateRoleCounts() {
   const co = document.getElementById("companyCount");
   if (co && fullGraph) co.textContent = String(companyNames().filter((c) => c.listed || (c.owner && c.count >= 3)).length);
+  // each role's count is about the current view: for a role that's on, how many of its people have a line here;
+  // for one that's off, how many people switching it on would add, as "+N" (see wouldAdd)
   for (const k of ROLES) {
     if (!hasData.has(k)) hasData.set(k, lib.movies.some((m) => m.people.some((p) => p.type === ROLE_TYPE[k])));
-    const el = document.querySelector(`[data-count="${k}"]`)!;
-    el.textContent = hasData.get(k) ? String(graph.qualifying[k]) : "no data";
+    const el = document.querySelector<HTMLElement>(`[data-count="${k}"]`)!;
     el.classList.toggle("nodata", !hasData.get(k));
+    if (!hasData.get(k)) {
+      el.textContent = "no data";
+      continue;
+    }
+    if (settings.roles[k].on) {
+      const n = graph.lines.filter((l) => l.kind === k).length;
+      el.textContent = String(n);
+      el.title = `${n} ${roleNoun(k, n)} in this view`;
+    } else {
+      const n = wouldAdd(k);
+      el.textContent = `+${n}`;
+      el.title = `switching on ${roleNoun(k, 2)} would add ${n} ${n === 1 ? "person" : "people"} to this view`;
+    }
   }
 }
 
