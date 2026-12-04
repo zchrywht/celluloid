@@ -637,7 +637,12 @@ function focusOf(t: Target | null): Set<Line> {
  * What's isolated: a selection locks its lines in place; without one, hovering previews.
  * `emph` is the part of the isolated set under the cursor, drawn heavier.
  */
+/** A role hovered in the sidebar: every line of that role is highlighted, as if all were hovered at once. */
+let roleHover: Kind | null = null;
+
 function focusState() {
+  if (roleHover && !hover && !selected)
+    return { focus: new Set(graph.lines.filter((l) => l.kind === roleHover)), emph: new Set<Line>() };
   const iso = isoCenter();
   // isolated film, hovering a person: them, plus everyone who worked with them on another film besides this one
   if (!selected && hover?.type === "line" && iso?.type === "film") {
@@ -3092,12 +3097,26 @@ function buildRoleRows() {
     clearTimeout(t);
     t = window.setTimeout(fn, 250);
   };
+  // hovering a role highlights all its lines
+  stack.addEventListener("pointerover", (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>("[data-role]");
+    const k = b && settings.roles[b.dataset.role as Kind].on ? (b.dataset.role as Kind) : null;
+    if (k !== roleHover) {
+      roleHover = k;
+      requestDraw();
+    }
+  });
+  stack.addEventListener("pointerleave", () => {
+    roleHover = null;
+    requestDraw();
+  });
   stack.addEventListener("click", (e) => {
     const b = (e.target as HTMLElement).closest<HTMLElement>("[data-role]");
     if (!b) return;
     const k = b.dataset.role as Kind;
     settings.roles[k].on = !settings.roles[k].on;
     b.setAttribute("aria-pressed", String(settings.roles[k].on));
+    roleHover = settings.roles[k].on ? k : null; // (a role switched off has no lines to highlight)
     later(rebuild);
     save();
   });
