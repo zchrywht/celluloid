@@ -2794,7 +2794,7 @@ function renderTrail() {
       (c, j, _, i = from + j) =>
         // styled like their labels on the graph: films as title labels, people as name tags in their role color
         c.type === "line"
-          ? `<button type="button" class="person" style="--tag:${tagColor(colors[fullGraph.byPerson.get(c.key)!.kind])};--line-c:${colors[fullGraph.byPerson.get(c.key)!.kind]}" data-level="${i + 1}" ${i === trail.length - 1 ? 'aria-current="true"' : ""}>${esc(isoName(c))}</button>`
+          ? `<button type="button" class="person tag" style="--tag:${tagColor(colors[fullGraph.byPerson.get(c.key)!.kind])};--line-c:${colors[fullGraph.byPerson.get(c.key)!.kind]}" data-level="${i + 1}" ${i === trail.length - 1 ? 'aria-current="true"' : ""}>${esc(isoName(c))}</button>`
           : c.type === "company"
             ? `<button type="button" class="company" data-level="${i + 1}" ${i === trail.length - 1 ? 'aria-current="true"' : ""}>${esc(isoName(c))}</button>`
             : `<button type="button" class="film" data-level="${i + 1}" ${i === trail.length - 1 ? 'aria-current="true"' : ""}>${esc(isoName(c))}</button>`,
@@ -3081,8 +3081,9 @@ function buildRoleRows() {
   // a stack of toggle buttons, one per role: pressed in when on
   const stack = $("roleRows");
   stack.innerHTML = ROLES.map(
-    (k) => `<button type="button" class="role-btn" data-role="${k}" aria-pressed="${settings.roles[k].on}">
-      ${swatch(k)}<span class="label">${ROLE_LABEL[k]}</span><span class="num" data-count="${k}"></span>
+    // each a name tag like the graph's: outlined in the role's line color, lettered in its readable shade
+    (k) => `<button type="button" class="role-btn tag" data-role="${k}" aria-pressed="${settings.roles[k].on}" style="--line-c:${colors[k]};--tag:${tagColor(colors[k])}">
+      <span class="label">${ROLE_LABEL[k]}</span><span class="num" data-count="${k}"></span>
     </button>`,
   ).join("");
 

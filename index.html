@@ -35,11 +35,10 @@
         <section id="panel" class="box panel" aria-live="polite">
           <div id="panelBody"></div>
         </section>
-        <section class="box card">
-          <h2>Roles</h2>
+        <section class="roles-free" aria-label="Roles">
           <div id="roleRows" class="role-stack" title="People with 3 or more credits in a role get a line; the number is how many qualify"></div>
           <div class="company-pick">
-            <button id="companyBtn" type="button" class="role-btn" aria-haspopup="true" aria-expanded="false"><span class="label">Company</span><span class="num" id="companyCount"></span><span class="caret"></span></button>
+            <button id="companyBtn" type="button" class="role-btn tag" style="--line-c:var(--muted);--tag:var(--text)" aria-haspopup="true" aria-expanded="false"><span class="label">Company</span><span class="num" id="companyCount"></span><span class="caret"></span></button>
             <ul id="companyMenu" class="role-menu company-menu" hidden></ul>
           </div>
         </section>

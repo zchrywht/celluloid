@@ -834,3 +834,75 @@ a.photo-frame { cursor: pointer; }
 .panel .head .meta + .who-line { margin-top: 14px; }
 .panel .roles-line .swatch { margin-right: 6px; }
 .mini-panel .meta { display: flex; align-items: center; }
+
+/* ---------- one tag for people and roles ----------
+   The graph's name tag (pale paper, pointed where the line meets it, outlined in the line's color, lettered in
+   its readable shade) is used for the sidebar's roles and the top bar's people too. The outline is the tag's
+   background showing in a 1px rim around an inner paper layer, both cut to the tag's shape. */
+.tag {
+  --tip: 9px;
+  --rim: 1px;
+  position: relative;
+  isolation: isolate;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: var(--line-c) !important;
+  color: var(--tag) !important;
+  font: 400 12px var(--mono) !important;
+  letter-spacing: 0 !important;
+  text-transform: none !important;
+  clip-path: polygon(var(--tip) 0, 100% 0, 100% 100%, var(--tip) 100%, 0 50%);
+  padding-left: calc(var(--tip) + 10px) !important;
+  box-shadow: none !important;
+  filter: drop-shadow(0.5px 1px 1.5px rgba(0, 0, 0, 0.3));
+}
+.tag::after {
+  content: "";
+  position: absolute;
+  inset: var(--rim);
+  z-index: -1;
+  background: var(--panel-solid);
+  clip-path: polygon(calc(var(--tip) - var(--rim) * 0.6) 0, 100% 0, 100% 100%, calc(var(--tip) - var(--rim) * 0.6) 100%, 0 50%);
+}
+
+/* sidebar roles: separate tags with gaps; a role that's off fades to gray, like a background line */
+.role-stack { gap: 6px; padding: 10px 12px 12px; }
+.role-btn.tag { width: auto; align-self: flex-start; min-width: 72%; padding: 5px 12px 5px 0; justify-content: space-between; gap: 14px; }
+.role-btn.tag[aria-pressed="false"] { --line-c: var(--grid) !important; --tag: var(--muted) !important; opacity: 0.7; }
+.role-btn.tag:hover { opacity: 1; }
+.role-btn.tag .num { opacity: 0.85; }
+.role-btn.tag .num::before { content: "("; }
+.role-btn.tag .num::after { content: ")"; }
+.company-pick { border-top: 0; padding: 0 12px 12px; }
+.company-pick .role-btn { padding-left: 0; }
+
+/* top bar people: the same tags (a thicker rim for the current one or the one you're hovering) */
+.trail button.person { --tip: 10px; }
+.trail button.person { background: var(--line-c) !important; }
+.trail button.person[aria-current="true"], .trail button.person:hover { --rim: 2px; }
+
+/* roles stand free on the canvas (no panel), each tag the sidebar's full width; no points (they aren't attached to
+   a line here), and the top bar's people likewise */
+.roles-free { pointer-events: auto; display: flex; flex-direction: column; gap: 6px; flex: none; position: relative; }
+.roles-free .role-stack { padding: 0; gap: 6px; }
+.roles-free .role-btn.tag, .roles-free .company-pick .role-btn.tag { width: 100%; min-width: 0; align-self: stretch; padding: 7px 12px !important; }
+.roles-free .company-pick { padding: 0; }
+.tag.role-btn, .trail button.person.tag { --tip: 0px; }
+.trail button.person.tag { padding-left: 14px !important; }
+.roles-free .company-pick .caret { margin-left: 8px; }
+.roles-free:has(.role-menu:not([hidden])) { z-index: 50; }
+.roles-free .company-menu { top: calc(100% + 4px); }
+/* tags off the graph get the graph tags' treatment: the same soft drop shadow, and the same bloom on the outline
+   and lettering in their own color */
+.tag {
+  filter: drop-shadow(0 0 1.2px color-mix(in srgb, var(--line-c) 45%, transparent)) drop-shadow(1.5px 2px 2.5px var(--c-shadow)) !important;
+  text-shadow: 0 0 2.5px color-mix(in srgb, var(--tag) 45%, transparent);
+}
+/* (tags without points aren't cut to shape: a clip would also cut off their shadow and bloom, which the browser
+   draws before clipping. Their outline is an inset border instead.) */
+.tag.role-btn, .trail button.person.tag {
+  clip-path: none;
+  background: var(--panel-solid) !important;
+  box-shadow: inset 0 0 0 var(--rim) var(--line-c) !important;
+}
+.tag.role-btn::after, .trail button.person.tag::after { display: none; }
