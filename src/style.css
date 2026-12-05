@@ -1017,3 +1017,14 @@ a.photo-frame { cursor: pointer; }
 .mini-panel .meta + .who-line { margin-top: 14px; }
 .mini-panel .photo { width: 80px; }
 .mini-panel .meta { display: block; } /* (as in the panel: a flex row dropped the spaces around " · ") */
+
+/* History: "History: [current ▾]", formatted like Random, beside it; its menu's text lines up with the current item */
+.history[hidden] { display: none; }
+.history { margin-left: 0; }
+.history .role-pick { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rand-person.history .role-menu.company-menu { right: auto; min-width: 280px; max-width: 420px; }
+.history .role-menu button[aria-current="true"] { font-weight: 700; }
+.history .role-menu .n { flex: none; padding-left: 16px; }
+
+/* the wordmark's capitals as tall as the top bar's boxes */
+.wordmark { font-size: 36px; letter-spacing: 0.08em; margin-right: 14px; line-height: 1; }

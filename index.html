@@ -25,7 +25,11 @@
           <button id="randomRole" type="button" class="role-pick" aria-haspopup="true" aria-expanded="false" aria-label="Role of the random person"></button>
           <ul id="roleMenu" class="role-menu company-menu" hidden></ul>
         </div>
-        <nav id="trail" class="trail" aria-label="Recent films and people" hidden></nav>
+        <div id="trail" class="box rand rand-person history" hidden>
+          <button id="historyLabel" type="button" tabindex="-1">History:</button>
+          <button id="historyBtn" type="button" class="role-pick" aria-haspopup="true" aria-expanded="false" aria-label="Recent films and people"></button>
+          <ul id="historyMenu" class="role-menu company-menu" aria-label="Recent films and people" hidden></ul>
+        </div>
       </div>
       <aside class="sidebar">
         <section id="panel" class="box panel" aria-live="polite">

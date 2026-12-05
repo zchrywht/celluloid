@@ -3020,7 +3020,7 @@ canvas.addEventListener("dblclick", (e) => {
 let fullGraph: Graph; // everyone who qualifies; isolations are built from this
 let landing: Graph; // level 0: the most prolific people only
 /** How many recent views are kept (shown at the top, and remembered in the link). */
-const RECENT = 5;
+const RECENT = 10;
 let trail: IsoCenter[] = []; // recent views, oldest first
 let fullView: { t: d3.ZoomTransform; aspect: number } | null = null;
 
@@ -3089,37 +3089,65 @@ function goToLevel(depth: number) {
 }
 
 function renderTrail() {
-  const el = $("trail");
-  el.hidden = trail.length === 0;
-  const shown = RECENT; // the most recent films and people, each its own little panel
-  const from = Math.max(0, trail.length - shown);
-  // newest first, each pointing back to where you came from
-  el.innerHTML = trail
-    .slice(from)
-    .map(
-      (c, j, _, i = from + j) =>
-        // styled like their labels on the graph: films as title labels, people as name tags in their role color
-        c.type === "line"
-          ? `<button type="button" class="person tag" style="--tag:${tagColor(colors[fullGraph.byPerson.get(c.key)!.kind])};--line-c:${colors[fullGraph.byPerson.get(c.key)!.kind]}" data-level="${i + 1}" ${i === trail.length - 1 ? 'aria-current="true"' : ""}>${esc(isoName(c))}</button>`
-          : c.type === "company"
-            ? `<button type="button" class="company" data-level="${i + 1}" ${i === trail.length - 1 ? 'aria-current="true"' : ""}>${esc(isoName(c))}</button>`
-            : `<button type="button" class="film" data-level="${i + 1}" ${i === trail.length - 1 ? 'aria-current="true"' : ""}>${esc(isoName(c))}</button>`,
-    )
-    .reverse()
-    .join(`<span class="trail-arrow" aria-hidden="true">←</span>`);
+  $("trail").hidden = trail.length === 0;
+  // "History: [current ▾]"
+  const cur = isoCenter();
+  const btn = $("historyBtn");
+  btn.textContent = cur ? isoName(cur) : "";
+  btn.title = btn.textContent;
+  if (!$("historyMenu").hidden) fillHistory();
 }
-// clicking a recent film or person goes to it just as if chosen afresh (it moves to the end; nothing is dropped)
-$("trail").addEventListener("click", (e) => {
-  const b = (e.target as HTMLElement).closest<HTMLElement>("[data-level]");
-  const c = b && trail[+b.dataset.level! - 1];
-  if (!c) return;
-  if (c.type === "company") return goCompany(c.name);
-  const t: Target | null =
+/** The History menu: recent films, people and studios, newest (the current view) first, each with what it is. */
+function fillHistory() {
+  const kind = (c: IsoCenter) =>
     c.type === "film"
-      ? fullGraph.byFilm.has(c.id) ? { type: "film", n: fullGraph.byFilm.get(c.id)! } : null
-      : fullGraph.byPerson.has(c.key) ? { type: "line", line: fullGraph.byPerson.get(c.key)! } : null;
-  if (t) isolateCenter(t);
-});
+      ? "Film"
+      : c.type === "company"
+        ? isFranchise(c.name) ? "Franchise" : "Studio"
+        : ROLE_LABEL[fullGraph.byPerson.get(c.key)!.kind].replace(/\b[a-z]/g, (x) => x.toUpperCase());
+  $("historyMenu").innerHTML = trail
+    .map((c, i) => `<li><button type="button" data-level="${i + 1}" ${i === trail.length - 1 ? 'aria-current="true"' : ""}>${esc(isoName(c))}<span class="n">${kind(c)}</span></button></li>`)
+    .reverse()
+    .join("");
+}
+{
+  const btn = $<HTMLButtonElement>("historyBtn");
+  const menu = $("historyMenu");
+  const close = () => {
+    menu.hidden = true;
+    btn.setAttribute("aria-expanded", "false");
+  };
+  const toggle = (e: Event) => {
+    e.stopPropagation();
+    if (!menu.hidden) return close();
+    fillHistory();
+    // the options' text lines up with the current item's on the button (as in the Random menu)
+    const pad = (el: Element) => parseFloat(getComputedStyle(el).paddingLeft) || 0;
+    const first = menu.querySelector("button");
+    const x = btn.getBoundingClientRect().left + pad(btn) - menu.parentElement!.getBoundingClientRect().left;
+    menu.style.left = `${x - (first ? pad(first) : 0)}px`;
+    menu.hidden = false;
+    btn.setAttribute("aria-expanded", "true");
+  };
+  btn.addEventListener("click", toggle);
+  $("historyLabel").addEventListener("click", toggle);
+  addEventListener("click", (e) => {
+    if (!menu.hidden && !(e.target as HTMLElement).closest("#trail")) close();
+  });
+  // choosing one goes to it just as if chosen afresh (it moves to the top; nothing is dropped)
+  menu.addEventListener("click", (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>("[data-level]");
+    const c = b && trail[+b.dataset.level! - 1];
+    if (!c) return;
+    close();
+    if (c.type === "company") return goCompany(c.name);
+    const t: Target | null =
+      c.type === "film"
+        ? fullGraph.byFilm.has(c.id) ? { type: "film", n: fullGraph.byFilm.get(c.id)! } : null
+        : fullGraph.byPerson.has(c.key) ? { type: "line", line: fullGraph.byPerson.get(c.key)! } : null;
+    if (t) isolateCenter(t);
+  });
+}
 
 function go(t: Target) {
   isolateCenter(t);
