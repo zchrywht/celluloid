@@ -3,69 +3,20 @@
 // Needs a TMDB API key: TMDB_API_KEY (v3 key or v4 read-access token) in the environment or celluloid.env.
 // Responses are cached in data/tmdb/<tmdbId>.json, so re-runs only fetch new films.
 // Usage: node scripts/tmdb.mjs [--db jellyfin]
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-import { ROOT, DATA, DB_DIR, personIds } from "./db.mjs";
+import { DATA, DB_DIR, personIds } from "./db.mjs";
+import { tmdbKey, credits, JOBS as ALL_JOBS } from "./tmdb-client.mjs";
 const CACHE = join(DATA, "tmdb");
 
-// TMDB job -> person type stored on the movie
-const JOBS = {
-  "Director of Photography": "Cinematographer",
-  "Original Music Composer": "Composer",
-  Music: "Composer",
-  Editor: "Editor",
-  "Costume Design": "Costume Designer",
-  "Production Design": "Production Designer",
-  Producer: "Producer",
-  Casting: "Casting Director",
-  "Casting Director": "Casting Director",
-  "Visual Effects Supervisor": "Visual Effects Supervisor",
-};
+// TMDB job -> person type stored on the movie (all but directors, which the library has)
+const JOBS = Object.fromEntries(Object.entries(ALL_JOBS).filter(([job]) => job !== "Director"));
 const TYPES = new Set(Object.values(JOBS));
 
-function tmdbKey() {
-  if (process.env.TMDB_API_KEY) return process.env.TMDB_API_KEY.trim();
-  const envPath = join(ROOT, "celluloid.env");
-  if (existsSync(envPath))
-    for (const line of readFileSync(envPath, "utf8").split(/\r?\n/)) {
-      const m = line.match(/^\s*(TMDB_API_KEY|TMDB_TOKEN|TMDB)\s*[:=]\s*(.+?)\s*$/);
-      if (m) return m[2];
-    }
-  return null;
-}
-
-const key = tmdbKey();
-if (!key) {
+if (!tmdbKey()) {
   console.log("tmdb: no TMDB_API_KEY in environment or celluloid.env, skipping TMDB crew data");
   process.exit(0);
-}
-const bearer = key.startsWith("eyJ"); // v4 read-access tokens are JWTs
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-async function credits(tmdbId) {
-  const file = join(CACHE, `${tmdbId}.json`);
-  if (existsSync(file)) return JSON.parse(readFileSync(file, "utf8"));
-  const url = `https://api.themoviedb.org/3/movie/${tmdbId}/credits${bearer ? "" : `?api_key=${encodeURIComponent(key)}`}`;
-  for (let attempt = 0; attempt < 5; attempt++) {
-    const res = await fetch(url, { headers: bearer ? { Authorization: `Bearer ${key}` } : {} });
-    if (res.status === 429) {
-      await sleep((+res.headers.get("retry-after") || 2) * 1000);
-      continue;
-    }
-    if (res.status === 401) throw new Error("TMDB rejected the API key (401)");
-    if (res.status === 404) return null;
-    if (!res.ok) throw new Error(`TMDB ${res.status} for movie ${tmdbId}`);
-    const d = await res.json();
-    // keep a compact copy of the full credits for future use
-    const slim = {
-      crew: d.crew.map((c) => ({ id: c.id, name: c.name, job: c.job, department: c.department })),
-      cast: d.cast.map((c) => ({ id: c.id, name: c.name, character: c.character, order: c.order })),
-    };
-    writeFileSync(file, JSON.stringify(slim));
-    return slim;
-  }
-  throw new Error(`TMDB kept rate-limiting movie ${tmdbId}`);
 }
 
 async function main() {

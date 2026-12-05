@@ -7,53 +7,24 @@
 // Usage: node scripts/people.mjs [--db jellyfin]
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import { ROOT, DATA, DB_DIR } from "./db.mjs";
+import { DATA, DB_DIR } from "./db.mjs";
+import { tmdb } from "./tmdb-client.mjs";
 
 const CACHE = join(DATA, "tmdb-people");
 mkdirSync(CACHE, { recursive: true });
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function tmdbKey() {
-  if (process.env.TMDB_API_KEY) return process.env.TMDB_API_KEY.trim();
-  const envPath = join(ROOT, "celluloid.env");
-  if (existsSync(envPath))
-    for (const line of readFileSync(envPath, "utf8").split(/\r?\n/)) {
-      const m = line.match(/^\s*(TMDB_API_KEY|TMDB_TOKEN|TMDB)\s*[:=]\s*(.+?)\s*$/);
-      if (m) return m[2];
-    }
-  return null;
-}
-const key = tmdbKey();
-if (!key) throw new Error("No TMDB_API_KEY in environment or celluloid.env");
-const bearer = key.startsWith("eyJ");
-
+/** A person's details (cached in data/tmdb-people/; older entries without the biography and photo are refetched). */
 async function person(id) {
   const file = join(CACHE, `${id}.json`);
   if (existsSync(file)) {
     const c = JSON.parse(readFileSync(file, "utf8"));
-    if ("bio" in c) return c; // older cache entries lack the biography and photo: refetch those
+    if ("bio" in c) return c;
   }
-  const url = `https://api.themoviedb.org/3/person/${id}${bearer ? "" : `?api_key=${encodeURIComponent(key)}`}`;
-  for (let attempt = 0; attempt < 6; attempt++) {
-    let res;
-    try {
-      res = await fetch(url, { headers: bearer ? { Authorization: `Bearer ${key}` } : {}, signal: AbortSignal.timeout(30000) });
-    } catch {
-      await sleep(2000);
-      continue;
-    }
-    if (res.status === 429) {
-      await sleep((+res.headers.get("retry-after") || 2) * 1000);
-      continue;
-    }
-    if (res.status === 404) return null;
-    if (!res.ok) throw new Error(`TMDB ${res.status} for person ${id}`);
-    const d = await res.json();
-    const slim = { name: d.name, birthday: d.birthday || null, deathday: d.deathday || null, bio: d.biography || null, photo: d.profile_path || null };
-    writeFileSync(file, JSON.stringify(slim));
-    return slim;
-  }
-  throw new Error(`TMDB kept failing for person ${id}`);
+  const d = await tmdb(`/person/${id}`);
+  if (!d) return null;
+  const slim = { name: d.name, birthday: d.birthday || null, deathday: d.deathday || null, bio: d.biography || null, photo: d.profile_path || null };
+  writeFileSync(file, JSON.stringify(slim));
+  return slim;
 }
 
 const lib = JSON.parse(readFileSync(join(DB_DIR, "movies.json"), "utf8"));

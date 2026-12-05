@@ -8,7 +8,8 @@
 // Usage: node scripts/franchises.mjs [--db blankcheck]
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import { ROOT, DATA, DB_DIR, personIds } from "./db.mjs";
+import { DATA, DB_DIR, personIds } from "./db.mjs";
+import { tmdb, details, credits, JOBS } from "./tmdb-client.mjs";
 
 const FR = [
   // ---- covered on the show, at least in part
@@ -183,42 +184,6 @@ const STUDIOS = [{ name: "Happy Madison Productions", tmdb: 878 }];
 const CACHE = join(DATA, "tmdb-franchise");
 mkdirSync(CACHE, { recursive: true });
 mkdirSync(join(DATA, "tmdb"), { recursive: true });
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-function tmdbKey() {
-  if (process.env.TMDB_API_KEY) return process.env.TMDB_API_KEY.trim();
-  const envPath = join(ROOT, "celluloid.env");
-  if (existsSync(envPath))
-    for (const line of readFileSync(envPath, "utf8").split(/\r?\n/)) {
-      const m = line.match(/^\s*(TMDB_API_KEY|TMDB_TOKEN|TMDB)\s*[:=]\s*(.+?)\s*$/);
-      if (m) return m[2];
-    }
-  return null;
-}
-const key = tmdbKey();
-if (!key) throw new Error("No TMDB_API_KEY in environment or celluloid.env");
-const bearer = key.startsWith("eyJ");
-async function tmdb(path, q = {}) {
-  const u = new URL(`https://api.themoviedb.org/3${path}`);
-  for (const [k, v] of Object.entries(q)) u.searchParams.set(k, v);
-  if (!bearer) u.searchParams.set("api_key", key);
-  for (let attempt = 0; attempt < 6; attempt++) {
-    let res;
-    try {
-      res = await fetch(u, { headers: bearer ? { Authorization: `Bearer ${key}` } : {}, signal: AbortSignal.timeout(30000) });
-    } catch {
-      await sleep(2000);
-      continue;
-    }
-    if (res.status === 429 || res.status >= 500) {
-      await sleep((+res.headers.get("retry-after") || 2) * 1000);
-      continue;
-    }
-    if (res.status === 404) return null;
-    if (!res.ok) throw new Error(`TMDB ${res.status} for ${path}`);
-    return res.json();
-  }
-  throw new Error(`TMDB kept failing for ${path}`);
-}
 async function cached(name, fetcher) {
   const file = join(CACHE, `${name.replace(/[^\w.-]+/g, "_")}.json`);
   if (existsSync(file)) return JSON.parse(readFileSync(file, "utf8"));
@@ -233,25 +198,6 @@ const slim = (m) => ({
 
 const today = new Date().toISOString().slice(0, 10);
 const info = new Map(); // tmdb id -> slim film
-/** A film's details (runtime, genres, poster), in the same cache as posters.mjs. */
-mkdirSync(join(DATA, "tmdb-movie"), { recursive: true });
-async function details(id) {
-  const file = join(DATA, "tmdb-movie", `${id}.json`);
-  if (existsSync(file)) {
-    const c = JSON.parse(readFileSync(file, "utf8"));
-    if (c && "poster" in c) return c;
-  }
-  const d = await tmdb(`/movie/${id}`);
-  if (!d) return null;
-  const s = {
-    title: d.title, original_title: d.original_title, release_date: d.release_date, runtime: d.runtime,
-    genres: (d.genres ?? []).map((g) => g.name), overview: d.overview, tagline: d.tagline, imdb_id: d.imdb_id,
-    companies: (d.production_companies ?? []).map((c) => c.name), countries: (d.production_countries ?? []).map((c) => c.name),
-    vote_count: d.vote_count, vote_average: d.vote_average, poster: d.poster_path || null,
-  };
-  writeFileSync(file, JSON.stringify(s));
-  return s;
-}
 const out = [];
 for (const fr of FR) {
   const f = fr;
@@ -317,23 +263,6 @@ for (const st of STUDIOS) {
 }
 
 // full credits for films not in the corpus (the same people mapping as tmdb-directors.mjs, so lines join up)
-const JOBS = {
-  Director: "Director", "Director of Photography": "Cinematographer", Editor: "Editor", "Original Music Composer": "Composer",
-  Music: "Composer", "Costume Design": "Costume Designer", "Production Design": "Production Designer", Producer: "Producer",
-  Casting: "Casting Director", "Casting Director": "Casting Director", "Visual Effects Supervisor": "Visual Effects Supervisor",
-};
-async function credits(id) {
-  const file = join(DATA, "tmdb", `${id}.json`);
-  if (existsSync(file)) return JSON.parse(readFileSync(file, "utf8"));
-  const d = await tmdb(`/movie/${id}/credits`);
-  if (!d) return null;
-  const s = {
-    crew: d.crew.map((c) => ({ id: c.id, name: c.name, job: c.job, department: c.department })),
-    cast: d.cast.map((c) => ({ id: c.id, name: c.name, character: c.character, order: c.order })),
-  };
-  writeFileSync(file, JSON.stringify(s));
-  return s;
-}
 const lib = JSON.parse(readFileSync(join(DB_DIR, "movies.json"), "utf8"));
 const have = new Set(lib.movies.map((m) => m.tmdb).filter(Boolean));
 const pid = personIds(lib.movies);

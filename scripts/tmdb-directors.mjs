@@ -7,96 +7,36 @@
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
 
-import { ROOT, DATA, DB_DIR, personIds } from "./db.mjs";
+import { DATA, DB_DIR, personIds } from "./db.mjs";
+import { tmdbKey, tmdb, credits, JOBS } from "./tmdb-client.mjs";
 const CACHE = join(DATA, "tmdb-person");
 const MIN = +(process.argv[process.argv.indexOf("--min") + 1] || 3) || 3;
 
-function tmdbKey() {
-  if (process.env.TMDB_API_KEY) return process.env.TMDB_API_KEY.trim();
-  const envPath = join(ROOT, "celluloid.env");
-  if (existsSync(envPath))
-    for (const line of readFileSync(envPath, "utf8").split(/\r?\n/)) {
-      const m = line.match(/^\s*(TMDB_API_KEY|TMDB_TOKEN|TMDB)\s*[:=]\s*(.+?)\s*$/);
-      if (m) return m[2];
-    }
-  return null;
-}
-const key = tmdbKey();
-if (!key) {
+if (!tmdbKey()) {
   console.error("No TMDB_API_KEY in environment or celluloid.env");
   process.exit(1);
 }
-const bearer = key.startsWith("eyJ");
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** The films someone directed, per TMDB (cached in data/tmdb-person/). */
 async function directed(personId) {
   const file = join(CACHE, `${personId}.json`);
   if (existsSync(file)) return JSON.parse(readFileSync(file, "utf8"));
-  const url = `https://api.themoviedb.org/3/person/${personId}/movie_credits${bearer ? "" : `?api_key=${encodeURIComponent(key)}`}`;
-  for (let attempt = 0; attempt < 5; attempt++) {
-    const res = await fetch(url, { headers: bearer ? { Authorization: `Bearer ${key}` } : {} });
-    if (res.status === 429) {
-      await sleep((+res.headers.get("retry-after") || 2) * 1000);
-      continue;
-    }
-    if (res.status === 404) return [];
-    if (!res.ok) throw new Error(`TMDB ${res.status} for person ${personId}`);
-    const d = await res.json();
-    const films = d.crew
-      .filter((c) => c.job === "Director" && !c.video)
-      .map((c) => ({
-        tmdb: String(c.id),
-        title: c.title,
-        originalTitle: c.original_title,
-        date: c.release_date || null,
-        overview: c.overview || null,
-        votes: c.vote_count,
-        rating: c.vote_average,
-      }));
-    writeFileSync(file, JSON.stringify(films));
-    return films;
-  }
-  throw new Error(`TMDB kept rate-limiting person ${personId}`);
+  const d = await tmdb(`/person/${personId}/movie_credits`);
+  if (!d) return [];
+  const films = d.crew
+    .filter((c) => c.job === "Director" && !c.video)
+    .map((c) => ({
+      tmdb: String(c.id),
+      title: c.title,
+      originalTitle: c.original_title,
+      date: c.release_date || null,
+      overview: c.overview || null,
+      votes: c.vote_count,
+      rating: c.vote_average,
+    }));
+  writeFileSync(file, JSON.stringify(films));
+  return films;
 }
-
-// TMDB credit -> the person types used in movies.json (same mapping as tmdb.mjs, plus directors/writers/cast)
-const JOBS = {
-  Director: "Director",
-  "Director of Photography": "Cinematographer",
-  Editor: "Editor",
-  "Original Music Composer": "Composer",
-  Music: "Composer",
-  "Costume Design": "Costume Designer",
-  "Production Design": "Production Designer",
-  Producer: "Producer",
-  Casting: "Casting Director",
-  "Casting Director": "Casting Director",
-  "Visual Effects Supervisor": "Visual Effects Supervisor",
-};
-
-async function credits(movieId) {
-  const file = join(DATA, "tmdb", `${movieId}.json`);
-  if (existsSync(file)) return JSON.parse(readFileSync(file, "utf8"));
-  const url = `https://api.themoviedb.org/3/movie/${movieId}/credits${bearer ? "" : `?api_key=${encodeURIComponent(key)}`}`;
-  for (let attempt = 0; attempt < 5; attempt++) {
-    const res = await fetch(url, { headers: bearer ? { Authorization: `Bearer ${key}` } : {} });
-    if (res.status === 429) {
-      await sleep((+res.headers.get("retry-after") || 2) * 1000);
-      continue;
-    }
-    if (res.status === 404) return null;
-    if (!res.ok) throw new Error(`TMDB ${res.status} for movie ${movieId}`);
-    const d = await res.json();
-    const slim = {
-      crew: d.crew.map((c) => ({ id: c.id, name: c.name, job: c.job, department: c.department })),
-      cast: d.cast.map((c) => ({ id: c.id, name: c.name, character: c.character, order: c.order })),
-    };
-    writeFileSync(file, JSON.stringify(slim));
-    return slim;
-  }
-  throw new Error(`TMDB kept rate-limiting movie ${movieId}`);
-}
-
 
 async function main() {
   const lib = JSON.parse(readFileSync(join(DB_DIR, "movies.json"), "utf8"));

@@ -11,49 +11,13 @@
 // Usage: node --experimental-strip-types scripts/studios.mjs [--db jellyfin]
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import { ROOT, DATA, DB_DIR } from "./db.mjs";
+import { DATA, DB_DIR } from "./db.mjs";
+import { sleep, getJson, tmdb } from "./tmdb-client.mjs";
 import { companyFamily } from "../src/companies.ts";
 
 const UA = "celluloid-film-explorer/0.1 (personal project)";
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const CACHE = join(DATA, "tmdb-company");
 mkdirSync(CACHE, { recursive: true });
-
-function tmdbKey() {
-  if (process.env.TMDB_API_KEY) return process.env.TMDB_API_KEY.trim();
-  const envPath = join(ROOT, "celluloid.env");
-  if (existsSync(envPath))
-    for (const line of readFileSync(envPath, "utf8").split(/\r?\n/)) {
-      const m = line.match(/^\s*(TMDB_API_KEY|TMDB_TOKEN|TMDB)\s*[:=]\s*(.+?)\s*$/);
-      if (m) return m[2];
-    }
-  return null;
-}
-const key = tmdbKey();
-if (!key) throw new Error("No TMDB_API_KEY in environment or celluloid.env");
-const bearer = key.startsWith("eyJ");
-
-async function getJson(url, headers = {}) {
-  for (let attempt = 0; attempt < 6; attempt++) {
-    let res;
-    try {
-      res = await fetch(url, { headers, signal: AbortSignal.timeout(30000) });
-    } catch {
-      await sleep(2000);
-      continue;
-    }
-    if (res.status === 429 || res.status >= 500) {
-      await sleep((+res.headers.get("retry-after") || 3) * 1000);
-      continue;
-    }
-    if (res.status === 404) return null;
-    if (!res.ok) throw new Error(`${res.status} for ${url.replace(/api_key=[^&]+/, "api_key=…")}`);
-    return res.json();
-  }
-  throw new Error(`kept failing: ${url.replace(/api_key=[^&]+/, "api_key=…")}`);
-}
-const tmdb = (path) =>
-  getJson(`https://api.themoviedb.org/3${path}${bearer ? "" : `?api_key=${encodeURIComponent(key)}`}`, bearer ? { Authorization: `Bearer ${key}` } : {});
 
 /** A cached TMDB answer (fetched once). */
 async function cached(name, fetcher) {

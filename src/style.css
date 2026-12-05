@@ -2,60 +2,7 @@
    authorship (director, writer, producer): vermilion · cast (actor): prussian blue ·
    picture (cinematographer, editor, VFX): teal · craft (composer, production design, costume, casting): ochre.
    Roles within a family are told apart by lightness, and are always named in tooltips, the panel and the role table. */
-:root {
-  --bg: #f2f2f2;
-  --surface: #fafafa;
-  --surface-2: #e6e6e6;
-  --text: #222222;
-  --muted: #666666;
-  --line: #d9d9d9;
-  --shadow: 0 10px 40px rgba(0, 0, 0, 0.18);
-  --panel-shadow: 0 0 8px rgba(0, 0, 0, 0.36); /* soft and centered, like a cel lifted just off the background (a touch deeper: panels are faded as a whole, shadow too) */
-  --ink: #4a4a4a; /* panel borders and rules: dark gray */
-  --display: "bodega-serif", Georgia, serif;
-  --ui: "futura-pt", Futura, "Century Gothic", system-ui, sans-serif;
-  --mono: "courier-std", "Courier New", ui-monospace, monospace;
-  --title: "futura-pt", Futura, "Century Gothic", system-ui, sans-serif; /* film titles, on the graph and in the history */
-  --print: "bodega-serif", Georgia, serif; /* type printed on the background: the year numbers */
-
-  --director: #c4452c; /* authorship */
-  --writer: #e07a52; /* authorship */
-  --producer: #8e2f1f; /* authorship */
-  --actor: #2460a8; /* cast */
-  --cinematographer: #0f8e7c; /* picture */
-  --editor: #45b3a0; /* picture */
-  --vfx: #0a5f55; /* picture */
-  --composer: #d4952a; /* craft */
-  --production: #a8711b; /* craft */
-  --costume: #e6b85a; /* craft */
-  --casting: #7d5a14; /* craft */
-
-  /* canvas palette (read by main.ts) */
-  --c-panel: var(--panel-bg);
-  --c-bg: #f2f2f2;
-  --c-surface: #ffffff;
-  --c-cutout: #f6f6f6; /* production-company cut-outs: just lighter than the background */
-  --c-shadow: rgba(0, 0, 0, 0.3);
-  --c-ink: #1a1a1a;
-  --c-text: #222222;
-  --c-muted: #666666;
-  --c-grid: #dadada;
-  --c-grid-faint: #e9e9e9;
-  --c-axis: #f2f2f2;
-  --c-unseen: #999999;
-  --c-director: var(--director);
-  --c-writer: var(--writer);
-  --c-actor: var(--actor);
-  --c-cinematographer: var(--cinematographer);
-  --c-composer: var(--composer);
-  --c-editor: var(--editor);
-  --c-costume: var(--costume);
-  --c-production: var(--production);
-  --c-producer: var(--producer);
-  --c-casting: var(--casting);
-  --c-vfx: var(--vfx);
-  color-scheme: light;
-}
+:root { color-scheme: light; }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --bg: #1c1c1c;
@@ -92,6 +39,370 @@
     color-scheme: dark;
   }
 }
+:root[data-theme="dark"] { color-scheme: dark; }
+* { box-sizing: border-box; }
+html { height: 100%; margin: 0; }
+body {
+  height: 100%;
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 13px/1.4 var(--ui);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+button { font: inherit; color: inherit; }
+/* role swatches: same hue + dash as the canvas lines */
+.swatch { flex: none; vertical-align: middle; margin-right: 6px; overflow: visible; }
+.swatch line { stroke-width: 2.5; stroke-linecap: round; }
+.sw-director { stroke: var(--director); }
+.sw-writer { stroke: var(--writer); }
+.sw-actor { stroke: var(--actor); }
+.sw-cinematographer { stroke: var(--cinematographer); }
+.sw-composer { stroke: var(--composer); }
+.sw-editor { stroke: var(--editor); }
+.sw-costume { stroke: var(--costume); }
+.sw-production { stroke: var(--production); }
+.sw-producer { stroke: var(--producer); }
+.sw-casting { stroke: var(--casting); }
+.sw-vfx { stroke: var(--vfx); }
+.dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  border: 1px solid var(--muted);
+  margin-right: 6px;
+  flex: none;
+}
+.dot.seen { background: var(--text); border-color: var(--text); }
+.dot.ext { border-radius: 1px; transform: rotate(45deg) scale(0.85); }
+/* ---------- floating panels over the full-window canvas ---------- */
+.stage { position: fixed; inset: 0; }
+canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: grab;
+  touch-action: none;
+}
+canvas:active { cursor: grabbing; }
+.hud {
+  position: fixed;
+  inset: 0;
+  padding: 14px;
+  display: flex;
+  gap: 14px;
+  pointer-events: none;
+}
+.box { pointer-events: auto; }
+.top {
+  align-self: flex-start;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 10px;
+}
+.search { position: relative; }
+.search input { width: 240px; color: var(--text); }
+.results {
+  position: absolute;
+  left: 0;
+  width: 340px;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  z-index: 40;
+}
+.results li {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 5px 8px;
+  cursor: pointer;
+}
+.results li.active, .results li:hover { background: var(--surface-2); }
+.results li.none { color: var(--muted); cursor: default; }
+.results small {
+  color: var(--muted);
+  margin-left: auto;
+  padding-left: 8px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.settling { color: var(--text); }
+.sidebar {
+  width: 340px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+}
+.card { flex: none; }
+.roles { width: 100%; border-collapse: collapse; margin-bottom: 8px; }
+.roles th {
+  text-align: left;
+  font-weight: 500;
+  color: var(--muted);
+  font-size: 11px;
+  padding: 0 4px 4px;
+}
+.roles td { padding: 3px 4px; vertical-align: middle; white-space: nowrap; }
+.roles .num { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
+.roles .nodata { font-style: italic; }
+.roles tr.off .role, .roles tr.off td:not(:first-child) { opacity: 0.45; }
+.role { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+.role input { margin: 0 4px 0 0; accent-color: var(--text); }
+.roles select {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  color: var(--text);
+  font: inherit;
+  font-size: 11.5px;
+  margin-left: 6px;
+  padding: 1px 2px;
+}
+.roles input[type="number"] {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  color: var(--text);
+  font: inherit;
+  font-size: 11.5px;
+  width: 42px;
+  padding: 1px 4px;
+  font-variant-numeric: tabular-nums;
+}
+.roles input[type="range"] { width: 90px; accent-color: var(--text); }
+.key { display: inline-flex; color: var(--muted); margin-right: 8px; }
+.key[hidden] { display: none; }
+.key input { margin: 0 6px 0 0; accent-color: var(--text); }
+kbd {
+  font: inherit;
+  font-size: 10.5px;
+  padding: 0 4px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+}
+/* ---------- tooltip ---------- */
+.tip {
+  position: fixed;
+  top: 0;
+  left: 0;
+  max-width: 340px;
+  padding: 7px 10px;
+  background: var(--surface);
+}
+.tip.show { opacity: 1; }
+.tip strong { font-weight: 600; }
+.tip div { color: var(--muted); font-size: 12px; margin-top: 2px; }
+.tip b { color: var(--text); font-weight: 600; }
+/* ---------- details panel (top of the sidebar) ---------- */
+.panel { position: relative; flex: 0 1 auto; min-height: 0; }
+.panel:not(.open) #panelBody, .panel:not(.open) .close { display: none; }
+.close {
+  position: sticky;
+  top: 0;
+  float: right;
+  margin: -10px -10px 0 0;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--surface-2);
+  font-size: 19px;
+  line-height: 1;
+  cursor: pointer;
+}
+.panel .kind { display: flex; align-items: center; text-transform: uppercase; }
+.panel .meta { font-variant-numeric: tabular-nums; }
+.panel .also { margin: 0 0 8px; color: var(--muted); }
+.panel a { color: var(--text); }
+.panel a.person { text-decoration: underline; text-decoration-color: var(--muted); text-underline-offset: 2px; }
+.panel a.person:hover { text-decoration-color: var(--text); }
+.tagline { margin: 12px 0 6px; }
+.overview { margin: 6px 0 14px; line-height: 1.55; }
+.panel dl { display: grid; grid-template-columns: auto 1fr; gap: 5px 12px; margin: 0 0 8px; }
+.panel dt { color: var(--muted); display: flex; }
+.panel dd { margin: 0; }
+.links { display: flex; gap: 16px; }
+.links a { text-decoration: none; font-weight: 500; }
+.links a:hover { text-decoration: underline; }
+.filmography { list-style: none; padding: 0; margin: 8px 0 0; }
+.filmography small { display: block; color: var(--muted); font-size: 11px; }
+.filmography .t { overflow-wrap: anywhere; }
+.filmography a {
+  display: grid;
+  grid-template-columns: 40px 1fr auto;
+  gap: 8px;
+  padding: 3px 6px;
+  border-radius: 5px;
+  text-decoration: none;
+}
+.filmography a:hover { background: var(--surface-2); }
+.filmography .y { color: var(--muted); font-variant-numeric: tabular-nums; }
+.filmography a:not(.played) .t { color: var(--muted); }
+.filmography .seen { font-weight: 600; }
+.filmography a.ext .t { font-style: italic; }
+@media (max-width: 700px) {
+  .hud { flex-direction: column; padding: 10px; gap: 10px; }
+  .sidebar { width: auto; max-height: 45vh; }
+  .search { flex: 1; }
+  .search input { width: 100%; }
+}
+/* ---------- house style: classic cinema meets the exposure sheet ----------
+   Square, ink-bordered panels with hard offset shadows; a Didone for names (title cards), condensed sans for
+   labels, monospace for numbers and years (the dope sheet's frame counts); section heads in tracked capitals
+   over a double rule. */
+.box { border-radius: 0; box-shadow: var(--panel-shadow); }
+.results { border-radius: 0; border: 1px solid var(--ink); box-shadow: var(--panel-shadow); }
+.tip {
+  z-index: 100;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.08s;
+  border-radius: 0;
+  border: 1px solid var(--ink);
+  box-shadow: var(--panel-shadow);
+}
+.search input { border-radius: 0; border: 1px solid var(--line); font: 13px var(--ui); padding: 5px 8px; }
+.search input:focus { outline: none; border-color: var(--ink); }
+.results li { border-radius: 0; }
+.results small { font: 11px var(--mono); }
+.card { padding: 0; }
+.card h2 {
+  margin: 0;
+  padding: 8px 12px 6px;
+  font: 600 10.5px var(--ui);
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  border-bottom: 3px double var(--ink);
+}
+.panel .section { padding: 8px 12px 6px; font: 600 10.5px var(--ui); letter-spacing: 0.2em; color: var(--text); }
+.card > :not(h2) { margin-left: 12px; margin-right: 12px; }
+.card > :last-child { margin-bottom: 10px; }
+#collabValue { min-width: 52px; text-align: right; }
+.key { align-items: center; font: 11px var(--ui); }
+.panel #panelBody > * { margin-left: 14px; margin-right: 14px; }
+.panel .head {
+  display: grid;
+  gap: 14px;
+  align-items: start;
+  padding: 14px 14px 10px;
+  margin: 0 !important;
+}
+.panel h2 { overflow-wrap: anywhere; font: 700 28px/1.02 var(--display); letter-spacing: -0.005em; margin: 0 0 6px; }
+.panel .kind { font: 600 10.5px var(--ui); letter-spacing: 0.18em; margin: 0 0 6px; color: var(--muted); }
+.panel .life, .panel .meta { font: 11.5px var(--mono); color: var(--muted); margin: 0; }
+.panel .section {
+  text-transform: uppercase;
+  border-bottom: 3px double var(--ink);
+  margin: 14px 0 0 !important;
+  padding-left: 14px;
+}
+.panel dl { margin-top: 10px; }
+.panel dt {
+  align-items: center;
+  white-space: nowrap;
+  font: 500 10.5px var(--ui);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.tagline { color: var(--muted); font: italic 500 15px/1.35 var(--display); }
+/* a person's credits as a small sheet: role, films */
+.sheet { width: 100%; border-collapse: collapse; margin-top: 10px; }
+.panel .status { margin: 10px 0 0; display: flex; flex-wrap: wrap; row-gap: 4px; }
+.panel .head > div { min-width: 0; }
+.sheet td:first-child { display: flex; align-items: center; }
+.sheet tr.total td { display: table-cell; border-top: 1px solid var(--ink); border-bottom: 0; color: var(--muted); }
+.bio { margin-top: 12px; line-height: 1.5; }
+.bio-more { font: 500 10.5px var(--ui); letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
+.tip strong { font-family: var(--ui); }
+.panel, .sidebar { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+.tally { display: inline-flex; margin-right: 14px; font: 11.5px var(--mono); color: var(--text); }
+.tally .dot { margin-right: 6px; }
+.nw { white-space: nowrap; }
+/* details panel: the header stays put; only the text below it scrolls */
+.panel { display: flex; flex-direction: column; overflow: hidden; padding: 0; }
+.panel #panelBody { display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto; }
+.panel .head { flex: none; padding-bottom: 4px; }
+.panel .scroll { flex: 1 1 auto; min-height: 0; padding: 4px 14px 14px; }
+.panel .scroll > :first-child { margin-top: 6px; }
+.panel .photo {
+  width: 118px;
+  aspect-ratio: 2 / 3;
+  height: auto;
+  object-fit: cover;
+  background: var(--surface-2);
+  border: 0;
+}
+.sheet td { border: 0; padding: 2px 0; }
+.sheet td.n {
+  font: 11.5px var(--mono);
+  text-align: right;
+  width: 56px;
+  border: 0;
+  padding: 2px 0;
+}
+/* layout controls: steppers and a row of buttons */
+.stepper { display: inline-flex; align-items: center; margin-left: auto; }
+/* the collaborator stepper reads as one control: − [ value ] + */
+.stepper button {
+  width: 26px;
+  padding: 2px 0;
+  font: 500 13px var(--mono);
+  letter-spacing: 0;
+  height: 24px;
+  box-sizing: border-box;
+}
+.stepper .end {
+  text-align: center;
+  height: 24px;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 76px;
+  padding: 0 8px;
+  border-top: 1px solid var(--ink);
+  border-bottom: 1px solid var(--ink);
+  color: var(--text);
+}
+/* random picks beside the search box */
+.rand {
+  border: 1px solid var(--ink);
+  border-radius: 0;
+  font: 600 10.5px var(--ui);
+  text-transform: uppercase;
+  padding: 0 10px;
+  cursor: pointer;
+}
+.rand:hover { background: var(--ink); color: var(--surface); }
+/* roles: a stack of full-width toggle buttons; a role that's on is pressed in (darker, with an inner shadow like
+   the company cut-outs) */
+.role-stack { display: flex; flex-direction: column; margin: 0 !important; }
+.role-btn { padding: 6px 12px; }
+.role-btn:first-child { border-top: 0; }
+.role-btn[aria-pressed="true"] { color: var(--text); }
+.role-btn .swatch { margin-right: 0; }
+.role-btn .label { flex: 1; }
+.role-btn .num { font: 11.5px var(--mono); color: inherit; opacity: 0.8; }
+.role-btn .nodata { font-style: italic; }
+.card .role-stack + * { margin-top: 0; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --frame-ink: #7a7a7a;
+    --panel-bg: rgba(36, 36, 36, 0.86);
+    --panel-solid: rgb(36, 36, 36);
+  }
+}
 :root[data-theme="dark"] {
   --bg: #1c1c1c;
   --surface: #242424;
@@ -124,500 +435,85 @@
   --c-grid-faint: #242424;
   --c-axis: #1c1c1c;
   --c-unseen: #777777;
-  color-scheme: dark;
+  --frame-ink: #7a7a7a;
+  --panel-bg: rgba(36, 36, 36, 0.86);
+  --panel-solid: rgb(36, 36, 36);
 }
-
-* { box-sizing: border-box; }
-html, body { height: 100%; margin: 0; }
-body {
-  background: var(--bg);
-  color: var(--text);
-  font: 13px/1.4 var(--ui);
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
+.box { position: relative; }
+.box::before {
+  background: radial-gradient(circle at 100% 100%, transparent calc(var(--frame-r) - 0.5px), var(--frame-ink) var(--frame-r)) top left / var(--frame-r) var(--frame-r) no-repeat, radial-gradient(circle at 0 100%, transparent calc(var(--frame-r) - 0.5px), var(--frame-ink) var(--frame-r)) top right / var(--frame-r) var(--frame-r) no-repeat, radial-gradient(circle at 100% 0, transparent calc(var(--frame-r) - 0.5px), var(--frame-ink) var(--frame-r)) bottom left / var(--frame-r) var(--frame-r) no-repeat, radial-gradient(circle at 0 0, transparent calc(var(--frame-r) - 0.5px), var(--frame-ink) var(--frame-r)) bottom right / var(--frame-r) var(--frame-r) no-repeat;
 }
-button { font: inherit; color: inherit; }
-
-/* role swatches: same hue + dash as the canvas lines */
-.swatch { flex: none; vertical-align: middle; margin-right: 6px; overflow: visible; }
-.swatch line { stroke-width: 2.5; stroke-linecap: round; }
-.sw-director { stroke: var(--director); }
-.sw-writer { stroke: var(--writer); }
-.sw-actor { stroke: var(--actor); }
-.sw-cinematographer { stroke: var(--cinematographer); }
-.sw-composer { stroke: var(--composer); }
-.sw-editor { stroke: var(--editor); }
-.sw-costume { stroke: var(--costume); }
-.sw-production { stroke: var(--production); }
-.sw-producer { stroke: var(--producer); }
-.sw-casting { stroke: var(--casting); }
-.sw-vfx { stroke: var(--vfx); }
-.dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; border: 1px solid var(--muted); margin-right: 6px; flex: none; }
-.dot.seen { background: var(--text); border-color: var(--text); }
-.dot.ext { border-radius: 1px; transform: rotate(45deg) scale(0.85); }
-.pill.ext { border: 1px dashed var(--muted); background: transparent; }
-
-/* ---------- floating panels over the full-window canvas ---------- */
-.stage { position: fixed; inset: 0; }
-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
-canvas:active { cursor: grabbing; }
-.hud {
-  position: fixed;
-  inset: 0;
-  padding: 14px;
-  display: flex;
-  gap: 14px;
-  pointer-events: none; /* the canvas gets everything except the panels themselves */
-}
-.box {
-  pointer-events: auto;
-  background: var(--surface);
-  border-radius: 10px;
-  box-shadow: var(--panel-shadow);
-}
-.top { align-self: flex-start; flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: flex-start; align-content: flex-start; gap: 10px; }
-.search-box { display: flex; align-items: center; gap: 14px; padding: 8px 10px 8px 14px; }
-.search-box h1 { font: 650 20px/1 var(--display); letter-spacing: -0.01em; margin: 0; }
-.search { position: relative; }
-.search input {
-  width: 240px;
-  background: var(--bg);
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  color: var(--text);
-  padding: 6px 9px;
-  font: inherit;
-}
-.results {
-  position: absolute;
-  top: calc(100% + 8px);
-  left: 0;
-  width: 340px;
-  margin: 0;
-  padding: 4px;
-  list-style: none;
-  background: var(--surface);
-  border-radius: 8px;
-  box-shadow: var(--panel-shadow);
-  z-index: 40;
-}
-.results li { display: flex; align-items: center; gap: 2px; padding: 5px 8px; border-radius: 5px; cursor: pointer; }
-.results li.active, .results li:hover { background: var(--surface-2); }
-.results li.none { color: var(--muted); cursor: default; }
-.results small { color: var(--muted); margin-left: auto; padding-left: 8px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.stats { color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.stats:empty { display: none; }
-.settling { color: var(--text); }
-.stats b { color: var(--text); font-weight: 600; }
-
-/* recent films and people: one small panel each, the current one inverted */
-.trail { display: flex; flex-wrap: wrap; gap: 10px; min-width: 0; }
-.trail[hidden] { display: none; }
-.trail button {
-  pointer-events: auto;
-  display: inline-flex;
-  align-items: center;
-  border: 0;
-  border-radius: 10px;
-  background: var(--surface);
-  box-shadow: var(--panel-shadow);
-  padding: 11px 14px;
-  cursor: pointer;
-  color: var(--muted);
-  max-width: 240px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.trail button:hover { color: var(--text); }
-.trail button[aria-current="true"] { background: var(--text); color: var(--bg); }
-.explore {
-  display: block;
-  margin: 0 0 14px;
-  padding: 6px 12px;
-  border: 1px solid var(--text);
-  border-radius: 6px;
-  background: var(--text);
-  color: var(--bg);
-  font-weight: 500;
-  cursor: pointer;
-}
-.explore:hover { opacity: 0.85; }
-
-.sidebar { width: 340px; flex: none; display: flex; flex-direction: column; gap: 12px; min-height: 0; }
-.card { flex: none; padding: 12px 14px 10px; }
-.card h2 { margin: 0 0 8px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
-
-.roles { width: 100%; border-collapse: collapse; margin-bottom: 8px; }
-.roles th { text-align: left; font-weight: 500; color: var(--muted); font-size: 11px; padding: 0 4px 4px; }
-.roles td { padding: 3px 4px; vertical-align: middle; white-space: nowrap; }
-.roles .num { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
-.roles .nodata { font-style: italic; }
-.roles tr.off .role, .roles tr.off td:not(:first-child) { opacity: 0.45; }
-.role { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
-.role input { margin: 0 4px 0 0; accent-color: var(--text); }
-.roles select, .roles input[type="number"], .ctl button {
-  background: var(--bg);
-  border: 1px solid var(--line);
-  border-radius: 5px;
-  color: var(--text);
-  font: inherit;
-  font-size: 11.5px;
-}
-.roles select { margin-left: 6px; padding: 1px 2px; }
-.roles input[type="number"] { width: 42px; padding: 1px 4px; font-variant-numeric: tabular-nums; }
-.roles input[type="range"] { width: 90px; accent-color: var(--text); }
-
-.ctl { display: flex; align-items: center; gap: 8px; padding: 4px 0; flex-wrap: wrap; }
-.ctl-label { color: var(--muted); min-width: 70px; }
-.ctl .end { color: var(--muted); font-size: 11px; }
-.ctl input[type="range"] { flex: 1; min-width: 80px; accent-color: var(--text); }
-.ctl input[type="range"]:disabled { opacity: 0.35; }
-.ctl #fit { margin-left: auto; }
-.ctl button { padding: 2px 10px; cursor: pointer; }
-.ctl button:hover { background: var(--surface-2); }
-.key { display: inline-flex; align-items: center; color: var(--muted); margin-right: 8px; }
-.key[hidden] { display: none; }
-.key input { margin: 0 6px 0 0; accent-color: var(--text); }
-.hint { margin: 6px 0 0; color: var(--muted); font-size: 11px; }
-kbd { font: inherit; font-size: 10.5px; padding: 0 4px; border: 1px solid var(--line); border-radius: 3px; }
-.linkish { background: none; border: 0; padding: 0; color: var(--muted); text-decoration: underline; cursor: pointer; font-size: 11px; }
-
-/* ---------- tooltip ---------- */
-.tip {
-  position: fixed;
-  top: 0;
-  left: 0;
-  z-index: 100;
-  max-width: 340px;
-  padding: 7px 10px;
-  border-radius: 7px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  box-shadow: var(--shadow);
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity 0.08s;
-}
-.tip.show { opacity: 1; }
-.tip strong { font-weight: 600; }
-.tip div { color: var(--muted); font-size: 12px; margin-top: 2px; }
-.tip .tip-role { display: flex; align-items: center; color: var(--text); }
-.tip b { color: var(--text); font-weight: 600; }
-
-/* ---------- details panel (top of the sidebar) ---------- */
-.panel {
-  position: relative;
-  flex: 0 1 auto; /* as tall as its content, scrolling once the column is full */
-  min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-  padding: 22px 22px 28px;
-}
-.panel:not(.open) #panelBody, .panel:not(.open) .close { display: none; }
-.close {
-  position: sticky;
-  top: 0;
-  float: right;
-  margin: -10px -10px 0 0;
-  width: 30px;
-  height: 30px;
-  border: 0;
-  border-radius: 50%;
-  background: var(--surface-2);
-  font-size: 19px;
-  line-height: 1;
-  cursor: pointer;
-}
-.panel h2 { font: 650 22px/1.15 var(--display); margin: 0 0 4px; }
-.panel .kind { display: flex; align-items: center; margin: 0 0 4px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
-.panel .orig { margin: 0 0 4px; color: var(--muted); font-style: italic; }
-.panel .meta { margin: 0 0 8px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.panel .also { margin: 0 0 8px; color: var(--muted); }
-.panel a { color: var(--text); }
-.panel a.person { text-decoration: underline; text-decoration-color: var(--muted); text-underline-offset: 2px; }
-.panel a.person:hover { text-decoration-color: var(--text); }
-.pill { display: inline-block; padding: 2px 8px; border-radius: 99px; background: var(--surface-2); color: var(--muted); font-size: 11px; font-weight: 500; }
-.pill.on { background: var(--text); color: var(--bg); }
-.tagline { font: italic 500 14px/1.4 var(--display); color: var(--muted); margin: 12px 0 6px; }
-.overview { margin: 6px 0 14px; line-height: 1.55; }
-.panel dl { display: grid; grid-template-columns: auto 1fr; gap: 5px 12px; margin: 0 0 8px; }
-.panel dt { color: var(--muted); display: flex; align-items: center; white-space: nowrap; }
-.panel dd { margin: 0; }
-.panel .hint { margin: 0 0 12px; }
-.links { display: flex; gap: 16px; }
-.links a { text-decoration: none; font-weight: 500; }
-.links a:hover { text-decoration: underline; }
-
-.panel .section { margin: 18px 0 4px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
-.filmography, .threads { list-style: none; padding: 0; margin: 8px 0 0; }
-.filmography small, .threads small { display: block; color: var(--muted); font-size: 11px; }
-.threads a { display: grid; grid-template-columns: 40px 1fr; gap: 8px; padding: 4px 6px; border-radius: 5px; text-decoration: none; }
-.threads a:hover { background: var(--surface-2); }
-.threads .y { color: var(--muted); font-variant-numeric: tabular-nums; }
-.filmography .t, .threads .t, .panel h2 { overflow-wrap: anywhere; }
-.panel { overflow-x: hidden; }
-.filmography a { display: grid; grid-template-columns: 40px 1fr auto; gap: 8px; padding: 3px 6px; border-radius: 5px; text-decoration: none; }
-.filmography a:hover { background: var(--surface-2); }
-.filmography .y { color: var(--muted); font-variant-numeric: tabular-nums; }
-.filmography a:not(.played) .t { color: var(--muted); }
-.filmography .seen { font-weight: 600; }
-.filmography a.ext .t { font-style: italic; }
-
-@media (max-width: 700px) {
-  .hud { flex-direction: column; padding: 10px; gap: 10px; }
-  .sidebar { width: auto; max-height: 45vh; }
-  .search { flex: 1; }
-  .search input { width: 100%; }
-  .stats { display: none; }
-}
-
-/* ---------- house style: classic cinema meets the exposure sheet ----------
-   Square, ink-bordered panels with hard offset shadows; a Didone for names (title cards), condensed sans for
-   labels, monospace for numbers and years (the dope sheet's frame counts); section heads in tracked capitals
-   over a double rule. */
-.box, .trail button, .results, .tip { border-radius: 0; border: 1px solid var(--ink); box-shadow: var(--panel-shadow); }
-.search-box { padding: 7px 8px 7px 14px; gap: 12px; }
-.search-box h1 { font: 700 16px/1 var(--display); text-transform: uppercase; letter-spacing: 0.2em; }
-.search input { border-radius: 0; border: 1px solid var(--line); font: 13px var(--ui); padding: 5px 8px; }
-.search input:focus { outline: none; border-color: var(--ink); }
-.stats { font: 11px var(--mono); letter-spacing: 0.02em; }
-.results li { border-radius: 0; }
-.results small { font: 11px var(--mono); }
-
-.trail button { padding: 9px 12px; font: 500 13px var(--ui); color: var(--text); }
-
-.card { padding: 0; }
-.card h2, .panel .section {
-  margin: 0;
-  padding: 8px 12px 6px;
-  font: 600 10.5px var(--ui);
-  letter-spacing: 0.2em;
-  text-transform: uppercase;
-  color: var(--text);
-  border-bottom: 3px double var(--ink);
-}
-.card > :not(h2) { margin-left: 12px; margin-right: 12px; }
-.card > :last-child { margin-bottom: 10px; }
-.card .ctl:first-of-type { margin-top: 6px; }
-
-
-.ctl-label { font: 500 11px var(--ui); letter-spacing: 0.1em; text-transform: uppercase; min-width: 96px; }
-.ctl .end { font: 10.5px var(--mono); }
-#collabValue { min-width: 52px; text-align: right; }
-.ctl { flex-wrap: nowrap; }
-.ctl input[type="range"] { accent-color: var(--ink); }
-.ctl button, .explore {
-  border-radius: 0;
-  border: 1px solid var(--ink);
-  background: var(--surface);
-  font: 600 10.5px var(--ui);
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-  padding: 4px 12px;
-}
-.ctl button:hover { background: var(--ink); color: var(--surface); }
-.key { font: 11px var(--ui); }
-
-/* details panel */
-.panel { padding: 0 0 14px; }
-.panel #panelBody > * { margin-left: 14px; margin-right: 14px; }
-.panel .head { display: grid; grid-template-columns: 1fr auto; gap: 14px; align-items: start; padding: 14px 14px 10px; margin: 0 !important; border-bottom: 3px double var(--ink); }
-.panel h2 { font: 700 28px/1.02 var(--display); letter-spacing: -0.005em; margin: 0 0 6px; }
-.panel .kind { font: 600 10.5px var(--ui); letter-spacing: 0.18em; margin: 0 0 6px; color: var(--muted); }
-.panel .life, .panel .meta { font: 11.5px var(--mono); color: var(--muted); margin: 0; }
-/* portrait or poster, the same 2:3 frame for both */
-.panel .photo { width: 118px; aspect-ratio: 2 / 3; height: auto; object-fit: cover; border: 1px solid var(--ink); background: var(--surface-2); }
-.panel .section { margin: 14px 0 0 !important; padding-left: 14px; }
-.panel dl { margin-top: 10px; }
-.panel dt { font: 500 10.5px var(--ui); letter-spacing: 0.12em; text-transform: uppercase; }
-.pill { border-radius: 0; border: 1px solid var(--ink); background: transparent; color: var(--text); font: 500 10px var(--mono); letter-spacing: 0.08em; text-transform: uppercase; }
-.pill.on { background: var(--ink); color: var(--surface); }
-.tagline { font: italic 500 15px/1.35 var(--display); }
-
-/* a person's credits as a small sheet: role, films */
-.sheet { width: 100%; border-collapse: collapse; margin-top: 10px; }
-.panel .status { margin: 10px 0 0; display: flex; flex-wrap: wrap; row-gap: 4px; }
-.panel .head > div { min-width: 0; }
-.sheet td { padding: 4px 0; border-bottom: 1px solid var(--line); }
-.sheet td.n { font: 11.5px var(--mono); text-align: right; width: 56px; border-left: 1px solid var(--line); }
-.sheet td:first-child { display: flex; align-items: center; }
-.sheet tr.total td { display: table-cell; border-top: 1px solid var(--ink); border-bottom: 0; color: var(--muted); }
-.sheet .yrs { font: 11.5px var(--mono); }
-.bio { margin-top: 12px; line-height: 1.5; }
-.bio-more { font: 500 10.5px var(--ui); letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
-.tip strong { font-family: var(--ui); }
-.panel, .sidebar { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
-/* everything along the top shares one height */
-:root { --top-h: 46px; }
-.search-box, .trail button { height: var(--top-h); }
-.search-box { padding-top: 0; padding-bottom: 0; }
-.trail button { padding-top: 0; padding-bottom: 0; }
-.tally { display: inline-flex; align-items: center; margin-right: 14px; font: 11.5px var(--mono); color: var(--text); }
-.tally .dot { margin-right: 6px; }
-.ctl:has(> #fit:only-child) { justify-content: flex-end; }
-
-.nw { white-space: nowrap; }
-
-/* details panel: the header stays put; only the text below it scrolls */
-.panel { display: flex; flex-direction: column; overflow: hidden; padding: 0; }
-.panel #panelBody { display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto; }
-.panel .head { flex: none; border-bottom: 0 !important; padding-bottom: 4px; }
-.panel .scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 4px 14px 14px; margin: 0 !important; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
-.panel .scroll > :first-child { margin-top: 6px; }
-.panel .photo { border: 0; }
-.sheet td, .sheet td.n { border: 0; padding: 2px 0; }
-
-/* layout controls: steppers and a row of buttons */
-.stepper { display: inline-flex; align-items: center; margin-left: auto; }
-.stepper button { width: 26px; padding: 2px 0; font: 500 13px var(--mono); letter-spacing: 0; }
-.stepper .end { min-width: 64px; text-align: center; }
-.ctl button:disabled { opacity: 0.3; cursor: default; }
-.ctl button:disabled:hover { background: var(--surface); color: inherit; }
-.ctl.buttons { gap: 6px; }
-.ctl.buttons button { flex: 1; }
-.ctl.buttons #fit { margin-left: 0; }
-
-/* the collaborator stepper reads as one control: − [ value ] + */
-.stepper button, .stepper .end { height: 24px; box-sizing: border-box; }
-.stepper .end { display: inline-flex; align-items: center; justify-content: center; min-width: 76px; padding: 0 8px; border-top: 1px solid var(--ink); border-bottom: 1px solid var(--ink); color: var(--text); }
-
-/* random picks beside the search box */
-.rand {
-  height: 28px;
-  border: 1px solid var(--ink);
-  border-radius: 0;
-  background: var(--surface);
-  font: 600 10.5px var(--ui);
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  padding: 0 10px;
-  cursor: pointer;
-  white-space: nowrap;
-}
-.rand:hover { background: var(--ink); color: var(--surface); }
-
-/* roles: a stack of full-width toggle buttons; a role that's on is pressed in (darker, with an inner shadow like
-   the company cut-outs) */
-.role-stack { display: flex; flex-direction: column; margin: 0 !important; }
+.card h2 { color: var(--text); padding-top: 10px; }
+.panel .head { grid-template-columns: 1fr auto; border-bottom: 0 !important; padding-top: 16px; }
+/* panels are very slightly translucent, like cels: the graph shows faintly through (softened, so text stays legible) */
+.box { background: var(--panel-solid); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); }
+.results { background: var(--panel-solid); }
 .role-btn {
   display: flex;
   align-items: center;
   gap: 8px;
   width: 100%;
-  padding: 6px 12px;
   border: 0;
   border-top: 1px solid var(--line);
-  background: var(--surface);
   color: var(--muted);
   font: 500 13px var(--ui);
   text-align: left;
   cursor: pointer;
+  padding-left: 14px;
+  padding-right: 14px;
+  background: transparent;
 }
-.role-btn:first-child { border-top: 0; }
-.role-btn:hover { background: color-mix(in srgb, var(--surface) 92%, var(--text)); }
+.role-btn:hover { background: color-mix(in srgb, var(--text) 5%, transparent); }
 .role-btn[aria-pressed="true"] {
-  background: color-mix(in srgb, var(--surface) 86%, var(--text));
-  color: var(--text);
   box-shadow: inset 1.5px 2.5px 5px rgba(0, 0, 0, 0.28);
+  background: color-mix(in srgb, var(--text) 11%, transparent);
 }
-.role-btn .swatch { margin-right: 0; }
-.role-btn .label { flex: 1; }
-.role-btn .num { font: 11.5px var(--mono); color: inherit; opacity: 0.8; }
-.role-btn .nodata { font-style: italic; }
-.card .role-stack + * { margin-top: 0; }
-
-
-/* panels as film frames: square on the outside, rounded on the inside. The frame is an overlay (::before): a
-   border plus four corner fillets, so no panel's content needs restructuring or clipping. */
-:root { --frame: 1px; --frame-r: 3px; --frame-ink: #4a4a4a; --panel-bg: rgba(250, 250, 250, 0.86); --panel-solid: rgb(250, 250, 250); --panel-alpha: 0.86; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --frame-ink: #7a7a7a; --panel-bg: rgba(36, 36, 36, 0.86); --panel-solid: rgb(36, 36, 36); } }
-:root[data-theme="dark"] { --frame-ink: #7a7a7a; --panel-bg: rgba(36, 36, 36, 0.86); --panel-solid: rgb(36, 36, 36); }
-.box, .trail button { position: relative; border: 0 !important; }
-.box::before, .trail button::before {
+.rand {
+  height: 28px;
+  letter-spacing: 0.14em;
+  white-space: nowrap;
+  background: color-mix(in srgb, var(--surface) 55%, transparent);
+}
+.search input { background: color-mix(in srgb, var(--surface) 55%, transparent); }
+/* the watched / unwatched key: one-hole strips of film, like the graph's plates (no outline, a tight shadow) */
+.strip { flex: none; margin-right: 7px; filter: drop-shadow(0 0.5px 1px rgba(0, 0, 0, 0.35)); }
+.strip.seen path { fill: var(--text); }
+.strip.unseen path, .strip.missing path { fill: var(--surface); }
+.tally { align-items: center; }
+/* stripped down: panels are just translucent paper with a shadow, no frame (like the film labels) */
+.box::before {
   content: "";
   position: absolute;
   inset: 0;
   z-index: 3;
   pointer-events: none;
   border: var(--frame) solid var(--frame-ink);
-  background:
-    radial-gradient(circle at 100% 100%, transparent calc(var(--frame-r) - 0.5px), var(--frame-ink) var(--frame-r)) top left / var(--frame-r) var(--frame-r) no-repeat,
-    radial-gradient(circle at 0 100%, transparent calc(var(--frame-r) - 0.5px), var(--frame-ink) var(--frame-r)) top right / var(--frame-r) var(--frame-r) no-repeat,
-    radial-gradient(circle at 100% 0, transparent calc(var(--frame-r) - 0.5px), var(--frame-ink) var(--frame-r)) bottom left / var(--frame-r) var(--frame-r) no-repeat,
-    radial-gradient(circle at 0 0, transparent calc(var(--frame-r) - 0.5px), var(--frame-ink) var(--frame-r)) bottom right / var(--frame-r) var(--frame-r) no-repeat;
+  display: none;
 }
-/* content clears the frame */
-.search-box { padding-left: 16px; padding-right: 10px; }
-.trail button { padding-left: 15px; padding-right: 15px; }
-.card h2 { padding-top: 10px; }
-.panel .head { padding-top: 16px; }
-.role-btn { padding-left: 14px; padding-right: 14px; }
-
-/* panels are very slightly translucent, like cels: the graph shows faintly through (softened, so text stays legible) */
-.box, .trail button, .results { background: var(--panel-solid); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); }
-.trail button[aria-current="true"] { background: color-mix(in srgb, var(--text) 90%, transparent); }
-.role-btn { background: transparent; }
-.role-btn:hover { background: color-mix(in srgb, var(--text) 5%, transparent); }
-.role-btn[aria-pressed="true"] { background: color-mix(in srgb, var(--text) 11%, transparent); }
-.ctl button, .rand, .search input { background: color-mix(in srgb, var(--surface) 55%, transparent); }
-
-
-/* the watched / unwatched key: one-hole strips of film, like the graph's plates (no outline, a tight shadow) */
-.strip { flex: none; margin-right: 7px; filter: drop-shadow(0 0.5px 1px rgba(0, 0, 0, 0.35)); }
-.strip.seen path { fill: var(--text); }
-.strip.unseen path, .strip.missing path { fill: var(--surface); }
-.tally { align-items: center; }
-
-/* stripped down: panels are just translucent paper with a shadow, no frame (like the film labels) */
-.box::before, .trail button::before { display: none; }
-
 /* the top row: the wordmark as plain type, then search and the random picks as separate boxes */
 .top { align-items: center; }
 .wordmark {
-  height: var(--top-h);
   display: flex;
   align-items: center;
   margin: 0 10px 0 4px;
   font: 700 18px/1 var(--display);
-  letter-spacing: 0.2em;
   text-transform: uppercase;
   pointer-events: none;
 }
-.box.search { height: var(--top-h); display: flex; align-items: center; padding: 0 12px; }
-.box.search input { width: 240px; border: 0; background: transparent; padding: 0; font: 14px var(--ui); color: var(--text); }
+.box.search { height: var(--top-h); display: flex; align-items: center; }
+.box.search input { width: 240px; border: 0; background: transparent; padding: 0; }
 .box.search input:focus { outline: none; }
-.box.rand {
-  height: var(--top-h);
-  padding: 0 16px;
-  border: 0;
-  background: var(--panel-solid);
-  color: var(--text);
-  font: 600 11px var(--ui);
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-}
-.box.rand:hover { background: var(--text); color: var(--surface); }
+.box.rand { height: var(--top-h); border: 0; }
 .results { top: calc(100% + 10px); }
-
-/* recent films and people, styled like their labels on the graph (a size up) */
-.trail button.film { font: 600 12px var(--ui); letter-spacing: 1.2px; text-transform: uppercase; color: var(--text); }
-.trail button.film[aria-current="true"] { background: var(--text); color: var(--surface); }
-/* outlined in the person's line color at their line's width: 1px like a background line, 3.2px for the
-   isolated person (the current one) */
-.trail button.person { color: var(--tag); font: 400 12.5px var(--mono); letter-spacing: 0; box-shadow: inset 0 0 0 1px var(--line-c), var(--panel-shadow); }
-.trail button.person:hover { color: var(--tag); background: color-mix(in srgb, var(--tag) 8%, var(--panel-solid)); }
-/* the current person: a heavier outline and bold name, like a highlighted name tag */
-.trail button.person[aria-current="true"] { background: var(--panel-solid); color: var(--tag); font-weight: 700; box-shadow: inset 0 0 0 3.2px var(--line-c), 2px 3px 9px rgba(0, 0, 0, 0.35); }
-
-/* search: a rounded well pressed into the background, like the company cut-outs */
-.box.search { border-radius: 999px; background: var(--c-cutout); box-shadow: inset 1.5px 2.5px 5px rgba(0, 0, 0, 0.28); padding: 0 18px; }
 /* the random picks: inverted */
-.box.rand, .box.rand:hover { background: var(--text); color: var(--surface); }
-.box.rand:hover { background: color-mix(in srgb, var(--text) 85%, var(--surface)); }
-.rand-person { display: flex; align-items: center; gap: 0; padding: 0 6px 0 16px; }
-.rand-person { position: relative; display: flex; align-items: center; padding: 0 14px 0 16px; }
+.box.rand:hover { color: var(--surface); }
+.rand-person {
+  gap: 0;
+  position: relative;
+  display: flex;
+  align-items: center;
+  padding: 0 14px 0 16px;
+}
 .rand-person > button {
   height: 100%;
   border: 0;
@@ -629,41 +525,30 @@ kbd { font: inherit; font-size: 10.5px; padding: 0 4px; border: 1px solid var(--
   cursor: pointer;
   padding: 0 4px 0 0;
 }
-.rand-person .role-pick { padding: 0 0 0 4px; text-decoration: underline; text-underline-offset: 3px; }
-.rand-person .role-pick::after { content: ""; display: inline-block; margin-left: 7px; vertical-align: 2px; border: 4px solid transparent; border-top-color: currentColor; border-bottom: 0; }
-/* the role menu: the button's own black panel and type */
-.role-menu {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  min-width: 100%;
-  margin: 0;
-  padding: 4px 0;
-  list-style: none;
-  background: var(--text);
-  box-shadow: var(--panel-shadow);
-  z-index: 40;
+.rand-person .role-pick { padding: 0 0 0 4px; }
+.rand-person .role-pick::after {
+  content: "";
+  display: inline-block;
+  border: 4px solid transparent;
+  border-top-color: currentColor;
+  border-bottom: 0;
 }
+/* the role menu: the button's own black panel and type */
+.role-menu { position: absolute; top: calc(100% + 6px); right: 0; }
 .role-menu[hidden] { display: none; }
 .role-menu button {
   display: block;
-  width: 100%;
-  padding: 7px 16px;
-  border: 0;
   background: transparent;
-  color: var(--surface);
   font: 600 11px var(--ui);
   letter-spacing: 0.14em;
   text-transform: uppercase;
   text-align: left;
-  cursor: pointer;
 }
 .role-menu button:hover { background: color-mix(in srgb, var(--surface) 14%, transparent); }
-
 /* translucency applies to whole panels, everything in them (photos, posters, text, controls): each panel is drawn
    solid and then faded as one, to the same opacity as the graph's labels (--panel-bg, used by the canvas) */
-.box, .trail button, .results { opacity: var(--panel-alpha); }
-
+.box { border: 0 !important; opacity: var(--panel-alpha); }
+.results { backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); opacity: var(--panel-alpha); }
 /* photos and posters get a little bloom, like the timelines: a blurred copy of the image laid over it,
    translucent and cropped to the image (so no halo outside it), and a soft white edge */
 .photo-frame { position: relative; display: block; align-self: start; overflow: hidden; }
@@ -671,88 +556,102 @@ kbd { font: inherit; font-size: 10.5px; padding: 0 4px; border: 1px solid var(--
 .photo-frame::before {
   content: "";
   position: absolute;
-  inset: -8px; /* overscan, so the blur doesn't fade out at the image's edges */
+  inset: -8px;
   background: var(--src) center / cover no-repeat;
   filter: blur(4px);
   opacity: 0.35;
   pointer-events: none;
 }
-.photo-frame::after { content: ""; position: absolute; inset: 0; box-shadow: inset 0 0 5px 1px rgba(255, 255, 255, 0.55); pointer-events: none; }
-
+.photo-frame::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  box-shadow: inset 0 0 5px 1px rgba(255, 255, 255, 0.55);
+  pointer-events: none;
+}
 /* companies: in the search results (a small square), and as boxes in the recent list (spaced capitals on the
    cut-out color, like the zones they draw) */
 .dot.co { border-radius: 0; background: var(--c-cutout); border-color: var(--muted); }
-.trail button.company { font: 600 12px var(--ui); letter-spacing: 1.2px; text-transform: uppercase; color: var(--muted); background: var(--c-cutout); box-shadow: inset 1.5px 2.5px 5px rgba(0, 0, 0, 0.22), var(--panel-shadow); }
-.trail button.company[aria-current="true"] { color: var(--text); }
-
 /* the Roles panel's company row: like a role button, with a caret; it opens a scrolling menu of companies */
-.company-pick { position: relative; margin: 0 !important; border-top: 1px solid var(--line); }
+.company-pick { position: relative; }
 .company-pick .role-btn { color: var(--text); }
-.company-pick .caret { width: 0; height: 0; margin-left: 2px; border: 4px solid transparent; border-top-color: currentColor; border-bottom: 0; }
-.company-menu { left: 0; right: 0; top: 100%; max-height: 340px; overflow-y: auto; scrollbar-width: thin; }
-.company-menu button { display: flex; justify-content: space-between; gap: 12px; font: 400 12px var(--mono); letter-spacing: 0; text-transform: none; }
+.company-pick .caret {
+  width: 0;
+  height: 0;
+  margin-left: 2px;
+  border: 4px solid transparent;
+  border-top-color: currentColor;
+  border-bottom: 0;
+}
+.company-menu {
+  left: 0;
+  right: 0;
+  top: 100%;
+  max-height: 340px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.company-menu button {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font: 400 12px var(--mono);
+  letter-spacing: 0;
+  text-transform: none;
+}
 .company-pick .label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .company-menu .n { font: 11px var(--mono); opacity: 0.7; letter-spacing: 0; }
 /* a panel with an open menu sits above the panels after it */
 .box:has(.role-menu:not([hidden])) { z-index: 50; opacity: 1; }
-
-/* search: a black, square box like the random picker */
-.box.search { border-radius: 0; background: var(--text); box-shadow: var(--panel-shadow); }
-.box.search input { color: var(--surface); font: 600 12px var(--ui); letter-spacing: 0.14em; text-transform: uppercase; }
-.box.search input::placeholder { color: color-mix(in srgb, var(--surface) 70%, transparent); }
-.box.search input::-webkit-search-cancel-button { filter: invert(1); }
-
-/* companies in the recent list: recessed into the background like the zones, with filleted corners */
-.trail button.company { border-radius: 8px; box-shadow: inset 1.5px 2.5px 5px rgba(0, 0, 0, 0.3); }
-
-/* one outside shadow everywhere: the panels' (dark boxes get it a little deeper, since a dark shadow barely
-   shows around a black box) */
-.box.rand, .trail button.film, .trail button.person:not([aria-current="true"]) { box-shadow: var(--panel-shadow); }
-.box.rand, .trail button.film[aria-current="true"] { box-shadow: 0 0 10px rgba(0, 0, 0, 0.5); }
-/* except the search box, which is pressed in: a dark inner shadow, no outside one */
-.box.search { box-shadow: inset 2px 3px 7px rgba(0, 0, 0, 0.7), inset 0 0 2px rgba(0, 0, 0, 0.5); }
-
-/* recent views: all with the panels' shadow; the current one, and one you're hovering, get a thin outline (in
-   the person's line color; dark gray, the text color, for films and companies) */
-.trail button { transition: box-shadow 0.15s ease; }
-.trail button.film[aria-current="true"] { background: var(--panel-solid); color: var(--text); }
-.trail button.person[aria-current="true"] { background: var(--panel-solid); }
-.trail button.person:hover { background: var(--panel-solid); }
-.trail button.film, .trail button.person { box-shadow: var(--panel-shadow); }
-.trail button.film[aria-current="true"], .trail button.film:hover { box-shadow: inset 0 0 0 1px var(--text), var(--panel-shadow); }
-.trail button.person[aria-current="true"], .trail button.person:hover { box-shadow: inset 0 0 0 1px var(--line-c), var(--panel-shadow); }
-.trail button.company[aria-current="true"], .trail button.company:hover { box-shadow: inset 1.5px 2.5px 5px rgba(0, 0, 0, 0.3), inset 0 0 0 1px var(--text); }
-
 /* the graph's soft bloom, in their own colors, on the top boxes, the search box and the dropdowns: lettering and
    outlines glow a little (like the timelines and name tags) */
-.trail button, .box.search input, .box.rand, .role-menu button, .results li { text-shadow: 0 0 2px color-mix(in srgb, currentColor 45%, transparent); }
-.box.search input::placeholder { text-shadow: 0 0 2px color-mix(in srgb, currentColor 45%, transparent); }
-.trail button.film[aria-current="true"], .trail button.film:hover { box-shadow: inset 0 0 0 1px var(--text), 0 0 2.5px color-mix(in srgb, var(--text) 45%, transparent), var(--panel-shadow); }
-.trail button.person[aria-current="true"], .trail button.person:hover { box-shadow: inset 0 0 0 1px var(--line-c), 0 0 2.5px color-mix(in srgb, var(--line-c) 45%, transparent), var(--panel-shadow); }
-.trail button.company[aria-current="true"], .trail button.company:hover { box-shadow: inset 1.5px 2.5px 5px rgba(0, 0, 0, 0.3), inset 0 0 0 1px var(--text), 0 0 2.5px color-mix(in srgb, var(--text) 45%, transparent); }
+.role-menu button {
+  width: 100%;
+  padding: 7px 16px;
+  border: 0;
+  color: var(--surface);
+  cursor: pointer;
+  text-shadow: 0 0 2px color-mix(in srgb, currentColor 45%, transparent);
+}
+.results li { text-shadow: 0 0 2px color-mix(in srgb, currentColor 45%, transparent); }
 /* the black boxes' edges glow faintly too */
-.box.rand, .role-menu { box-shadow: 0 0 2.5px color-mix(in srgb, var(--text) 50%, transparent), 0 0 10px rgba(0, 0, 0, 0.5); }
-.box.search { box-shadow: inset 2px 3px 7px rgba(0, 0, 0, 0.7), inset 0 0 2px rgba(0, 0, 0, 0.5), 0 0 2.5px color-mix(in srgb, var(--text) 45%, transparent); }
-/* the current company (and one you're hovering) isn't outlined: it's pressed in deeper, like a hovered zone */
-.trail button.company { transition: box-shadow 0.25s ease; }
-.trail button.company[aria-current="true"], .trail button.company:hover { box-shadow: inset 2px 3px 9px rgba(0, 0, 0, 0.55); }
-
-/* details panel: no scrollbar; the text below the header fades out where the panel ends, and the panel keeps the
-   same margin at the bottom as at the top and sides */
-.panel { padding-bottom: 14px; }
-.panel .scroll { overflow: hidden; padding-bottom: 0; }
+.role-menu {
+  min-width: 100%;
+  margin: 0;
+  padding: 4px 0;
+  list-style: none;
+  background: var(--text);
+  z-index: 40;
+  box-shadow: 0 0 2.5px color-mix(in srgb, var(--text) 50%, transparent), 0 0 10px rgba(0, 0, 0, 0.5);
+}
 .panel .scroll.overflowing {
   -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 48px), transparent);
   mask-image: linear-gradient(to bottom, #000 calc(100% - 48px), transparent);
 }
 /* the external links take the text's place when you hover the panel (which lifts with a heavier shadow) */
-.panel { transition: box-shadow 0.18s ease; }
+.panel { padding-bottom: 14px; transition: box-shadow 0.18s ease; }
 .panel:has(.scroll.linky:hover) { box-shadow: 0 0 18px rgba(0, 0, 0, 0.5); }
-.panel .scroll { position: relative; }
+.panel .scroll {
+  margin: 0 !important;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+  overflow: hidden;
+  padding-bottom: 0;
+  position: relative;
+}
 .panel .scroll .links { display: none; }
 .panel .scroll.linky.overflowing:hover { -webkit-mask-image: none; mask-image: none; }
 /* (the text stays, under a translucent paper overlay; names and companies in it remain clickable) */
-.panel .scroll::after { content: ""; position: absolute; inset: 0; background: var(--panel-solid); opacity: 0; transition: opacity 0.18s ease; pointer-events: none; z-index: 1; }
+.panel .scroll::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--panel-solid);
+  opacity: 0;
+  transition: opacity 0.18s ease;
+  pointer-events: none;
+  z-index: 1;
+}
 .panel .scroll.linky:hover::after { opacity: 0.75; }
 .panel .scroll.linky { cursor: pointer; }
 .panel .scroll.linky:hover .links {
@@ -767,85 +666,171 @@ kbd { font: inherit; font-size: 10.5px; padding: 0 4px; border: 1px solid var(--
   letter-spacing: 0.14em;
   text-transform: uppercase;
   z-index: 2;
-  pointer-events: none; /* the whole panel is the link (see main.ts) */
+  pointer-events: none;
 }
-.panel .scroll.linky:hover .links a { font-weight: 700; text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1.5px; }
-
+.panel .scroll.linky:hover .links a {
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1.5px;
+}
 /* hovering a person: a small version of their panel */
-.tip:has(.mini-panel) { padding: 0; max-width: none; border: 0; border-radius: 0; background: var(--panel-solid); box-shadow: var(--panel-shadow); }
-.mini-panel .head { display: grid; grid-template-columns: auto auto; gap: 12px; align-items: start; padding: 10px 12px; }
-.mini-panel h2 { font: 700 20px/1.02 var(--display); margin: 0 0 4px; max-width: 200px; }
-.mini-panel .life { font: 11px var(--mono); color: var(--muted); margin: 0; }
-.mini-panel .sheet { width: 100%; min-width: 170px; border-collapse: collapse; margin-top: 8px; }
-.mini-panel .sheet td { padding: 1px 0; border: 0; color: var(--text); font-size: 12px; }
-.mini-panel .sheet td:first-child { display: flex; align-items: center; }
+.tip:has(.mini-panel) {
+  padding: 0;
+  max-width: none;
+  border: 0;
+  border-radius: 0;
+  background: var(--panel-solid);
+  box-shadow: var(--panel-shadow);
+}
+.mini-panel .head { display: grid; align-items: start; }
+.mini-panel .sheet { width: 100%; min-width: 170px; }
+.mini-panel .sheet td { border: 0; color: var(--text); }
+.mini-panel .sheet td:first-child { display: flex; }
 .mini-panel .sheet td.n { font: 11px var(--mono); text-align: right; padding-left: 14px; }
 .mini-panel .status { margin: 8px 0 0; }
-.mini-panel .photo { width: 72px; aspect-ratio: 2 / 3; object-fit: cover; display: block; }
-.mini-panel .meta, .mini-panel .orig { font: 11px var(--mono); color: var(--muted); margin: 0; }
-.mini-panel .orig { font-style: italic; font-family: var(--ui); }
-
+.mini-panel .photo { object-fit: cover; display: block; }
 /* film panel: the watched icon starts the date line; key credits sit beside the poster */
 .status-icon { display: inline-flex; vertical-align: -3px; }
 .status-icon .strip { margin-right: 6px; }
-.panel .head dl.credits { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; margin: 10px 0 0; font-size: 12px; }
-.panel .head dl.credits dt { font: 500 10px var(--ui); letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); padding-top: 1px; }
-.panel .head dl.credits dd { margin: 0; line-height: 1.3; }
-
-/* credits: each role label sits at the top of its names (so it's clear where one role ends and the next begins) */
-.panel dl dt { align-items: flex-start; align-self: start; padding-top: 2px; }
+.panel .head dl.credits {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 3px 10px;
+  margin: 10px 0 0;
+  font-size: 12px;
+}
 /* the poster or photo is a link to its page */
 a.photo-frame { cursor: pointer; }
-
-/* film panel: director and companies under the title (no labels), the links under the poster, the rest below.
-   One typeface and size for every credit, wherever it sits. */
-.panel .who-line { margin: 8px 0 0; font: 13px/1.35 var(--ui); }
-.panel .who-line.co { margin-top: 4px; color: var(--muted); }
 .panel .poster-col { display: flex; flex-direction: column; align-items: stretch; gap: 6px; }
-.panel .links.under { display: flex; justify-content: center; gap: 12px; margin: 0; font: 600 10.5px var(--ui); letter-spacing: 0.12em; text-transform: uppercase; }
 .panel .links.under a { text-decoration: underline; text-underline-offset: 3px; }
-.panel dl dd, .panel .head dl.credits dd { font: 13px/1.35 var(--ui); }
-.panel dl dt, .panel .head dl.credits dt { font: 500 10px var(--ui); letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
+.panel .head dl.credits dd { margin: 0; font: 13px/1.35 var(--ui); }
+.panel dl dt {
+  align-items: flex-start;
+  align-self: start;
+  padding-top: 2px;
+  font: 500 10px var(--ui);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.panel .head dl.credits dt {
+  padding-top: 1px;
+  font: 500 10px var(--ui);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
 /* the rest of the credits scroll if they don't fit, without a scrollbar */
 .panel .scroll.scrolls { overflow-y: auto; scrollbar-width: none; }
 .panel .scroll.scrolls::-webkit-scrollbar { display: none; }
-
 /* the film panel's links sit under the companies, at the left */
-.panel .who-line + .links.under, .panel .links.under { justify-content: flex-start; margin-top: 8px; }
+.panel .who-line + .links.under { justify-content: flex-start; margin-top: 8px; }
+.panel .links.under {
+  display: flex;
+  gap: 12px;
+  margin: 0;
+  font: 600 10.5px var(--ui);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  justify-content: flex-start;
+  margin-top: 8px;
+}
 /* scroll fades: bottom while there's more below, top once there's more above, both in the middle */
-.panel .scroll.scrolled { -webkit-mask-image: linear-gradient(to bottom, transparent, #000 40px); mask-image: linear-gradient(to bottom, transparent, #000 40px); }
-.panel .scroll.scrolled.overflowing { -webkit-mask-image: linear-gradient(to bottom, transparent, #000 40px, #000 calc(100% - 48px), transparent); mask-image: linear-gradient(to bottom, transparent, #000 40px, #000 calc(100% - 48px), transparent); }
+.panel .scroll.scrolled {
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 40px);
+  mask-image: linear-gradient(to bottom, transparent, #000 40px);
+}
+.panel .scroll.scrolled.overflowing {
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 40px, #000 calc(100% - 48px), transparent);
+  mask-image: linear-gradient(to bottom, transparent, #000 40px, #000 calc(100% - 48px), transparent);
+}
 /* every name and company in the panel the same: one face, size and color, links underlined alike, no bold */
-.panel .who-line, .panel .who-line.co, .panel dl dd { font: 400 13px/1.35 var(--ui); color: var(--text); }
+.panel .who-line { margin: 8px 0 0; font: 400 13px/1.35 var(--ui); color: var(--text); }
+.panel dl dd { font: 400 13px/1.35 var(--ui); color: var(--text); }
 .panel .who-line b, .panel dl dd b { font-weight: inherit; }
 /* film panel: one company per line; the external links sit at the bottom, level with the poster's bottom edge */
-.panel .who-line.co { margin-top: 2px; }
+.panel .who-line.co { font: 400 13px/1.35 var(--ui); color: var(--text); margin-top: 2px; }
 .panel .who-line.co:first-of-type, .panel .who-line:not(.co) + .who-line.co { margin-top: 6px; }
 /* film panel spacing: a little air under the title, more before the director and companies */
 .panel .head:has(.poster-col) h2 { margin-bottom: 10px; }
 .panel .head:has(.poster-col) .meta + .who-line { margin-top: 14px; }
-
 /* a person's films: year, then the film (its watched strip, title as a link, and their role when they have several) */
 .panel dl.filmo dt { font: 11px var(--mono); letter-spacing: 0; color: var(--muted); padding-top: 3px; }
 .panel dl.filmo dd { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
 .panel dl.filmo dd .strip { align-self: center; margin-right: 2px; }
-.panel dl.filmo .role { font: 500 10px var(--ui); letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
-
+.panel dl.filmo .role {
+  font: 500 10px var(--ui);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
 /* the same spacing under the title or name in every panel: the title or name, its date line, then the rest */
 .panel .head h2 { margin-bottom: 10px; }
 .panel .head .life { margin: -4px 0 6px; font: 11.5px var(--mono); color: var(--muted); }
 .panel .head .meta + .who-line { margin-top: 14px; }
 .panel .roles-line .swatch { margin-right: 6px; }
-.mini-panel .meta { display: flex; align-items: center; }
-
+.mini-panel .meta { align-items: center; }
 /* ---------- one tag for people and roles ----------
    The graph's name tag (pale paper, pointed where the line meets it, outlined in the line's color, lettered in
    its readable shade) is used for the sidebar's roles and the top bar's people too. The outline is the tag's
    background showing in a 1px rim around an inner paper layer, both cut to the tag's shape. */
+.tag { position: relative; }
+.tag::after {
+  content: "";
+  position: absolute;
+  inset: var(--rim);
+  z-index: -1;
+  background: var(--panel-solid);
+  clip-path: polygon(calc(var(--tip) - var(--rim) * 0.6) 0, 100% 0, 100% 100%, calc(var(--tip) - var(--rim) * 0.6) 100%, 0 50%);
+}
+/* sidebar roles: separate tags with gaps; a role that's off fades to gray, like a background line */
+.role-stack { gap: 6px; padding: 10px 12px 12px; }
+.role-btn.tag {
+  width: auto;
+  align-self: flex-start;
+  min-width: 72%;
+  padding: 5px 12px 5px 0;
+  justify-content: space-between;
+  gap: 14px;
+}
+.role-btn.tag[aria-pressed="false"] {
+  --line-c: var(--grid) !important;
+  --tag: var(--muted) !important;
+  opacity: 0.7;
+}
+.role-btn.tag:hover { opacity: 1; }
+.role-btn.tag .num { opacity: 0.85; }
+.role-btn.tag .num::before { content: "("; }
+.role-btn.tag .num::after { content: ")"; }
+.company-pick { margin: 0 !important; border-top: 0; padding: 0 12px 12px; }
+.company-pick .role-btn { padding-left: 0; }
+/* roles stand free on the canvas (no panel), each tag the sidebar's full width; no points (they aren't attached to
+   a line here), and the top bar's people likewise */
+.roles-free {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: none;
+  position: relative;
+}
+.roles-free .role-stack { padding: 0; gap: 6px; }
+.roles-free .role-btn.tag, .roles-free .company-pick .role-btn.tag {
+  width: 100%;
+  min-width: 0;
+  align-self: stretch;
+  padding: 7px 12px !important;
+}
+.roles-free .company-pick { padding: 0; }
+.roles-free .company-pick .caret { margin-left: 8px; }
+.roles-free:has(.role-menu:not([hidden])) { z-index: 50; }
+.roles-free .company-menu { top: calc(100% + 4px); }
+/* tags off the graph get the graph tags' treatment: the same soft drop shadow, and the same bloom on the outline
+   and lettering in their own color */
 .tag {
   --tip: 9px;
   --rim: 1px;
-  position: relative;
   isolation: isolate;
   border: 0 !important;
   border-radius: 0 !important;
@@ -857,85 +842,65 @@ a.photo-frame { cursor: pointer; }
   clip-path: polygon(var(--tip) 0, 100% 0, 100% 100%, var(--tip) 100%, 0 50%);
   padding-left: calc(var(--tip) + 10px) !important;
   box-shadow: none !important;
-  filter: drop-shadow(0.5px 1px 1.5px rgba(0, 0, 0, 0.3));
-}
-.tag::after {
-  content: "";
-  position: absolute;
-  inset: var(--rim);
-  z-index: -1;
-  background: var(--panel-solid);
-  clip-path: polygon(calc(var(--tip) - var(--rim) * 0.6) 0, 100% 0, 100% 100%, calc(var(--tip) - var(--rim) * 0.6) 100%, 0 50%);
-}
-
-/* sidebar roles: separate tags with gaps; a role that's off fades to gray, like a background line */
-.role-stack { gap: 6px; padding: 10px 12px 12px; }
-.role-btn.tag { width: auto; align-self: flex-start; min-width: 72%; padding: 5px 12px 5px 0; justify-content: space-between; gap: 14px; }
-.role-btn.tag[aria-pressed="false"] { --line-c: var(--grid) !important; --tag: var(--muted) !important; opacity: 0.7; }
-.role-btn.tag:hover { opacity: 1; }
-.role-btn.tag .num { opacity: 0.85; }
-.role-btn.tag .num::before { content: "("; }
-.role-btn.tag .num::after { content: ")"; }
-.company-pick { border-top: 0; padding: 0 12px 12px; }
-.company-pick .role-btn { padding-left: 0; }
-
-/* top bar people: the same tags (a thicker rim for the current one or the one you're hovering) */
-.trail button.person { --tip: 10px; }
-.trail button.person { background: var(--line-c) !important; }
-.trail button.person[aria-current="true"], .trail button.person:hover { --rim: 2px; }
-
-/* roles stand free on the canvas (no panel), each tag the sidebar's full width; no points (they aren't attached to
-   a line here), and the top bar's people likewise */
-.roles-free { pointer-events: auto; display: flex; flex-direction: column; gap: 6px; flex: none; position: relative; }
-.roles-free .role-stack { padding: 0; gap: 6px; }
-.roles-free .role-btn.tag, .roles-free .company-pick .role-btn.tag { width: 100%; min-width: 0; align-self: stretch; padding: 7px 12px !important; }
-.roles-free .company-pick { padding: 0; }
-.tag.role-btn, .trail button.person.tag { --tip: 0px; }
-.trail button.person.tag { padding-left: 14px !important; }
-.roles-free .company-pick .caret { margin-left: 8px; }
-.roles-free:has(.role-menu:not([hidden])) { z-index: 50; }
-.roles-free .company-menu { top: calc(100% + 4px); }
-/* tags off the graph get the graph tags' treatment: the same soft drop shadow, and the same bloom on the outline
-   and lettering in their own color */
-.tag {
   filter: drop-shadow(0 0 1.2px color-mix(in srgb, var(--line-c) 45%, transparent)) drop-shadow(1.5px 2px 2.5px var(--c-shadow)) !important;
   text-shadow: 0 0 2.5px color-mix(in srgb, var(--tag) 45%, transparent);
 }
 /* (tags without points aren't cut to shape: a clip would also cut off their shadow and bloom, which the browser
    draws before clipping. Their outline is an inset border instead.) */
-.tag.role-btn, .trail button.person.tag {
+.tag.role-btn {
+  --tip: 0px;
   clip-path: none;
   background: var(--panel-solid) !important;
   box-shadow: inset 0 0 0 var(--rim) var(--line-c) !important;
 }
-.tag.role-btn::after, .trail button.person.tag::after { display: none; }
-
+.tag.role-btn::after { display: none; }
 /* the details panel is always the same height, whatever it shows: it takes all the sidebar's height that the
    controls below it don't (and scrolls inside, see .scroll), so nothing below it moves */
 .sidebar > .panel { flex: 1 1 0; }
 .sidebar > .panel:not(.open) { visibility: hidden; }
-
 /* a studio's panel: its logo above its name, as large as fits without crowding (logos are all shapes) */
-.panel .co-logo { display: block; max-width: 70%; max-height: 64px; margin: 2px 0 14px; object-fit: contain; object-position: left center; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .panel .co-logo { filter: invert(1) hue-rotate(180deg); } }
+.panel .co-logo {
+  display: block;
+  max-width: 70%;
+  max-height: 64px;
+  margin: 2px 0 14px;
+  object-fit: contain;
+  object-position: left center;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .panel .co-logo { filter: invert(1) hue-rotate(180deg); }
+}
 :root[data-theme="dark"] .panel .co-logo { filter: invert(1) hue-rotate(180deg); }
 .panel .scroll .bio { margin: 6px 0 12px; font: 400 13px/1.45 var(--ui); }
-
 /* layout controls: tags like the roles above (no heading, the same type), each with a stepper on the right: −, a
    readout, + (the collaborator threshold as a number, tension as a gauge between its ends) */
 .roles-free.layout { gap: 6px; }
 .ctl-tag { cursor: default; align-items: center; }
 .ctl-tag .stepper { margin-left: auto; display: inline-flex; align-items: center; gap: 0; }
 .ctl-tag .stepper button {
-  width: 22px; height: 20px; padding: 0; border: 1px solid var(--muted); background: var(--panel-solid);
-  color: var(--text); font: 400 12px var(--mono); cursor: pointer;
+  width: 22px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--muted);
+  background: var(--panel-solid);
+  color: var(--text);
+  font: 400 12px var(--mono);
+  cursor: pointer;
 }
 .ctl-tag .stepper button:hover:not(:disabled) { background: var(--text); color: var(--surface); }
 .ctl-tag .stepper button:disabled { opacity: 0.3; cursor: default; }
 .ctl-tag .stepper .end {
-  display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; width: 84px; height: 20px;
-  padding: 0 6px; border-top: 1px solid var(--muted); border-bottom: 1px solid var(--muted);
-  font: 400 11.5px var(--mono); color: var(--text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 84px;
+  height: 20px;
+  padding: 0 6px;
+  border-top: 1px solid var(--muted);
+  border-bottom: 1px solid var(--muted);
+  font: 400 11.5px var(--mono);
+  color: var(--text);
 }
 .ctl-tag .stepper .track { justify-content: flex-start; }
 .ctl-tag .stepper .track .fill { display: block; height: 6px; background: var(--text); opacity: 0.75; }
@@ -943,81 +908,120 @@ a.photo-frame { cursor: pointer; }
 .roles-free.layout #fit .label { flex: none; }
 /* (the same height as the role tags: the stepper takes the place of their padding) */
 .roles-free .role-btn.tag.ctl-tag { padding: 4px 7px 4px 12px !important; min-height: 30px; box-sizing: border-box; }
-
 /* the top bar, like the sidebar's tags: as tall as they are, white panels with a thin outline, the same type */
-:root { --top-h: 30px; }
-.box.search, .box.rand, .trail button {
-  border-radius: 0 !important;
-  background: var(--panel-solid) !important;
-  filter: drop-shadow(0 0 1.2px color-mix(in srgb, var(--muted) 45%, transparent)) drop-shadow(1.5px 2px 2.5px var(--c-shadow));
+:root {
+  --bg: #f2f2f2;
+  --surface: #fafafa;
+  --surface-2: #e6e6e6;
+  --text: #222222;
+  --muted: #666666;
+  --line: #d9d9d9;
+  --shadow: 0 10px 40px rgba(0, 0, 0, 0.18);
+  --panel-shadow: 0 0 8px rgba(0, 0, 0, 0.36);
+  --ink: #4a4a4a;
+  --display: "bodega-serif", Georgia, serif;
+  --ui: "futura-pt", Futura, "Century Gothic", system-ui, sans-serif;
+  --mono: "courier-std", "Courier New", ui-monospace, monospace;
+  --title: "futura-pt", Futura, "Century Gothic", system-ui, sans-serif;
+  --print: "bodega-serif", Georgia, serif;
+  --director: #c4452c;
+  --writer: #e07a52;
+  --producer: #8e2f1f;
+  --actor: #2460a8;
+  --cinematographer: #0f8e7c;
+  --editor: #45b3a0;
+  --vfx: #0a5f55;
+  --composer: #d4952a;
+  --production: #a8711b;
+  --costume: #e6b85a;
+  --casting: #7d5a14;
+  --c-panel: var(--panel-bg);
+  --c-bg: #f2f2f2;
+  --c-surface: #ffffff;
+  --c-cutout: #f6f6f6;
+  --c-shadow: rgba(0, 0, 0, 0.3);
+  --c-ink: #1a1a1a;
+  --c-text: #222222;
+  --c-muted: #666666;
+  --c-grid: #dadada;
+  --c-grid-faint: #e9e9e9;
+  --c-axis: #f2f2f2;
+  --c-unseen: #999999;
+  --c-director: var(--director);
+  --c-writer: var(--writer);
+  --c-actor: var(--actor);
+  --c-cinematographer: var(--cinematographer);
+  --c-composer: var(--composer);
+  --c-editor: var(--editor);
+  --c-costume: var(--costume);
+  --c-production: var(--production);
+  --c-producer: var(--producer);
+  --c-casting: var(--casting);
+  --c-vfx: var(--vfx);
+  --frame: 1px;
+  --frame-r: 3px;
+  --frame-ink: #4a4a4a;
+  --panel-bg: rgba(250, 250, 250, 0.86);
+  --panel-solid: rgb(250, 250, 250);
+  --panel-alpha: 0.86;
+  --top-h: 30px;
 }
-.box.search, .box.rand { box-shadow: inset 0 0 0 1px var(--text) !important; color: var(--text) !important; }
-.box.search { padding: 0 12px; }
-.box.search input { color: var(--text); font: 400 12px var(--mono); letter-spacing: 0; text-transform: none; }
-.box.search input::placeholder { color: var(--muted); }
+.box.search { border-radius: 0 !important; }
+.box.search { color: var(--text) !important; }
 .box.search input::-webkit-search-cancel-button { filter: none; }
-.box.rand { font: 400 12px var(--mono) !important; letter-spacing: 0 !important; text-transform: none !important; padding: 0 12px !important; }
 .box.rand:hover { background: color-mix(in srgb, var(--text) 5%, var(--panel-solid)) !important; }
-.rand-person .role-pick::after { margin-left: 6px; }
-.trail button.film { font: 400 12px var(--mono); letter-spacing: 0; text-transform: none; padding: 0 12px; box-shadow: inset 0 0 0 1px var(--grid) !important; }
-.trail button.film[aria-current="true"], .trail button.film:hover { color: var(--text); box-shadow: inset 0 0 0 1px var(--text) !important; }
-.trail button.person { padding-top: 0; padding-bottom: 0; }
-/* a studio: like the others, outlined like the Studio menu's tag */
-.trail button.company {
-  font: 400 12px var(--mono); letter-spacing: 0; text-transform: none; color: var(--text); padding: 0 12px;
-  box-shadow: inset 0 0 0 1px var(--muted) !important; transition: none;
-}
-.trail button.company[aria-current="true"], .trail button.company:hover { box-shadow: inset 0 0 0 2px var(--muted) !important; }
-
-/* search and random in the panels' reading face */
-.box.search input, .box.rand { font: 400 13px var(--ui) !important; }
-/* the history: set apart from search and random, newest first, with arrows back to where you came from */
-.trail { margin-left: 22px; gap: 6px; align-items: center; }
-.trail-arrow { color: var(--muted); font: 400 16px var(--ui); user-select: none; }
-/* films as their title labels on the graph: condensed spaced capitals on a white label, no outline; the current
-   one inverted, like the current film's label */
-.trail button.film { font: 600 11px var(--title); letter-spacing: 1px; text-transform: uppercase; color: var(--text); box-shadow: none !important; }
-.trail button.film:hover { box-shadow: inset 0 0 0 1px var(--text) !important; }
-.trail button.film[aria-current="true"] { background: var(--text) !important; color: var(--surface); box-shadow: none !important; }
-
+.rand-person .role-pick::after { vertical-align: 2px; margin-left: 6px; }
 /* top bar, revised: search a well pressed into the background (shadow inside, no outline); search and random
    in the role tags' type, with the same bloom; random outlined like the Studio menu's tag; the history at the
    right, beside the panel */
-.box.search { box-shadow: inset 1.5px 2.5px 5px rgba(0, 0, 0, 0.28) !important; background: var(--c-cutout) !important; filter: none; }
-.box.search input, .box.rand { font: 400 12px var(--mono) !important; letter-spacing: 0 !important; color: var(--text) !important; text-shadow: 0 0 2.5px color-mix(in srgb, var(--text) 45%, transparent); }
-.box.search input::placeholder { color: var(--muted); text-shadow: 0 0 2.5px color-mix(in srgb, var(--muted) 45%, transparent); }
-.box.rand { box-shadow: inset 0 0 0 1px var(--muted) !important; }
-.rand-person .role-pick { text-decoration: none; }
+.box.search { box-shadow: inset 1.5px 2.5px 5px rgba(0, 0, 0, 0.28) !important; }
+.box.search input {
+  text-transform: none;
+  font: 400 12px var(--mono) !important;
+  letter-spacing: 0 !important;
+  color: var(--text) !important;
+  text-shadow: 0 0 2.5px color-mix(in srgb, var(--text) 45%, transparent);
+}
+.box.search input::placeholder {
+  color: var(--muted);
+  text-shadow: 0 0 2.5px color-mix(in srgb, var(--muted) 45%, transparent);
+}
+.box.rand {
+  border-radius: 0 !important;
+  background: var(--panel-solid) !important;
+  filter: drop-shadow(0 0 1.2px color-mix(in srgb, var(--muted) 45%, transparent)) drop-shadow(1.5px 2px 2.5px var(--c-shadow));
+  text-transform: none !important;
+  padding: 0 12px !important;
+  font: 400 12px var(--mono) !important;
+  letter-spacing: 0 !important;
+  color: var(--text) !important;
+  text-shadow: 0 0 2.5px color-mix(in srgb, var(--text) 45%, transparent);
+  box-shadow: inset 0 0 0 1px var(--muted) !important;
+}
 .rand-person .role-menu { left: 0; right: auto; min-width: 220px; }
-.trail { margin-left: auto; }
-.trail button.film[aria-current="true"] { background: var(--panel-solid) !important; color: var(--text); box-shadow: inset 0 0 0 1px var(--text) !important; }
-.rand-person .role-menu.company-menu { max-height: none; overflow: visible; }
-.box.search { background: var(--panel-solid) !important; }
+.box.search { padding: 0 12px; filter: none; background: var(--panel-solid) !important; }
 .rand-person .role-pick { text-decoration: underline; text-underline-offset: 3px; }
-.rand-person .role-menu.company-menu { top: calc(100% + 4px); right: auto; }
-
+.rand-person .role-menu.company-menu { max-height: none; overflow: visible; top: calc(100% + 4px); right: auto; }
 /* hover cards: in the panel's ink (the plain tooltip's gray lines don't apply inside them) */
-.tip .mini-panel, .tip .mini-panel div { color: var(--text); margin-top: 0; }
-.tip .mini-panel div { font-size: inherit; }
+.tip .mini-panel { color: var(--text); margin-top: 0; }
+.tip .mini-panel div { color: var(--text); margin-top: 0; font-size: inherit; }
 /* (long credit lists wrap instead of stretching the card) */
 .mini-panel .head > div:first-child { max-width: 320px; }
 .mini-panel .sheet td:first-child { align-items: flex-start; }
-
 /* hover cards spaced like the panel's header: the same margins, type and line spacing (a slightly smaller title
    and picture) */
 .mini-panel { font: 400 13px/1.35 var(--ui); }
-.mini-panel .head { gap: 14px; padding: 14px; }
+.mini-panel .head { grid-template-columns: auto auto; gap: 14px; padding: 14px; }
 .mini-panel h2 { font: 700 24px/1.02 var(--display); margin: 0 0 10px; max-width: none; }
 .mini-panel .life { font: 11.5px var(--mono); color: var(--muted); margin: -4px 0 6px; }
-.mini-panel .meta { font: 11.5px var(--mono); color: var(--muted); margin: 0; }
-.mini-panel .sheet { margin-top: 14px; }
+.mini-panel .meta { font: 11.5px var(--mono); margin: 0; }
+.mini-panel .sheet { border-collapse: collapse; margin-top: 14px; }
 .mini-panel .sheet td { padding: 0; font: 400 13px/1.35 var(--ui); }
 .mini-panel .sheet td .swatch { margin-top: 5.75px; flex: none; }
 .mini-panel .who-line { margin: 8px 0 0; font: 400 13px/1.35 var(--ui); }
 .mini-panel .meta + .who-line { margin-top: 14px; }
-.mini-panel .photo { width: 80px; }
-.mini-panel .meta { display: block; } /* (as in the panel: a flex row dropped the spaces around " · ") */
-
+.mini-panel .photo { aspect-ratio: 2 / 3; width: 80px; }
+.mini-panel .meta { color: var(--muted); display: block; }
 /* History: "History: [current ▾]", formatted like Random, beside it; its menu's text lines up with the current item */
 .history[hidden] { display: none; }
 .history { margin-left: 0; }
@@ -1025,6 +1029,11 @@ a.photo-frame { cursor: pointer; }
 .rand-person.history .role-menu.company-menu { right: auto; min-width: 280px; max-width: 420px; }
 .history .role-menu button[aria-current="true"] { font-weight: 700; }
 .history .role-menu .n { flex: none; padding-left: 16px; }
-
 /* the wordmark's capitals as tall as the top bar's boxes */
-.wordmark { font-size: 36px; letter-spacing: 0.08em; margin-right: 14px; line-height: 1; }
+.wordmark {
+  height: var(--top-h);
+  font-size: 36px;
+  letter-spacing: 0.08em;
+  margin-right: 14px;
+  line-height: 1;
+}

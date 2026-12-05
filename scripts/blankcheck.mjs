@@ -9,14 +9,14 @@
 // Usage: node scripts/blankcheck.mjs [--refresh]
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
+import { tmdb } from "./tmdb-client.mjs";
 process.argv.push("--db", "blankcheck");
-const { ROOT, DATA, DB_DIR } = await import("./db.mjs");
+const { DATA, DB_DIR } = await import("./db.mjs");
 
 const WIKI = "https://blank-check.fandom.com/api.php";
 const UA = "celluloid-film-explorer/0.1 (personal project)";
 const SOURCE = join(DB_DIR, "source");
 const REFRESH = process.argv.includes("--refresh");
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 for (const d of ["tmdb", "tmdb-movie", "tmdb-search"]) mkdirSync(join(DATA, d), { recursive: true });
 mkdirSync(SOURCE, { recursive: true });
 
@@ -83,41 +83,6 @@ function tableRows(wiki, from, ncol) {
 }
 
 // ---------- TMDB ----------
-function tmdbKey() {
-  if (process.env.TMDB_API_KEY) return process.env.TMDB_API_KEY.trim();
-  const envPath = join(ROOT, "celluloid.env");
-  if (existsSync(envPath))
-    for (const line of readFileSync(envPath, "utf8").split(/\r?\n/)) {
-      const m = line.match(/^\s*(TMDB_API_KEY|TMDB_TOKEN|TMDB)\s*[:=]\s*(.+?)\s*$/);
-      if (m) return m[2];
-    }
-  return null;
-}
-const key = tmdbKey();
-if (!key) throw new Error("No TMDB_API_KEY in environment or celluloid.env");
-const bearer = key.startsWith("eyJ");
-async function tmdb(path, params = {}) {
-  const q = new URLSearchParams(params);
-  if (!bearer) q.set("api_key", key);
-  const url = `https://api.themoviedb.org/3${path}?${q}`;
-  for (let attempt = 0; attempt < 6; attempt++) {
-    let res;
-    try {
-      res = await fetch(url, { headers: bearer ? { Authorization: `Bearer ${key}` } : {}, signal: AbortSignal.timeout(30000) });
-    } catch {
-      await sleep(2000);
-      continue;
-    }
-    if (res.status === 429) {
-      await sleep((+res.headers.get("retry-after") || 2) * 1000);
-      continue;
-    }
-    if (res.status === 404) return null;
-    if (!res.ok) throw new Error(`TMDB ${res.status} for ${path}`);
-    return res.json();
-  }
-  throw new Error(`TMDB kept failing for ${path}`);
-}
 async function cached(dir, id, get) {
   const file = join(DATA, dir, `${String(id).replace(/[^\w.-]+/g, "_")}.json`);
   if (existsSync(file)) return JSON.parse(readFileSync(file, "utf8"));

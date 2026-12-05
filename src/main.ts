@@ -3,7 +3,6 @@ import {
   buildGraph,
   isolateGraph,
   landingGraph,
-  rolesOn,
   ROLE_LABEL,
   ROLE_TYPE,
   ROLES,
@@ -26,11 +25,6 @@ const ESC: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ESC[c]);
 const fmtDate = (t: number) =>
   new Date(t).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" });
-const span = (l: Line) => {
-  const a = l.films[0].year;
-  const b = l.films[l.films.length - 1].year;
-  return a === b ? `${a}` : `${a}–${b}`;
-};
 
 const AXIS_H = 0; // no top axis any more: years are marked behind the graph (drawYearGrid)
 const STORE_KEY = "celluloid.network.v2";
@@ -118,6 +112,7 @@ const isHeld = (t: Target | null) =>
 const heldPeople = (): Target[] => held.flatMap((t): Target[] => (t.type === "line" ? [t] : t.n.lines.map((line) => ({ type: "line", line }))));
 const sameTarget = (a: Target, b: Target) => (a.type === "film" ? b.type === "film" && a.n.m.id === b.n.m.id : b.type === "line" && a.line.key === b.line.key);
 let quadtree: d3.Quadtree<FilmNode>;
+let quadDirty = true; // films have moved since the quadtree was built (it's rebuilt when next used)
 
 // ---------- canvas & view ----------
 const canvas = $<HTMLCanvasElement>("canvas");
@@ -203,6 +198,10 @@ type Control = FilmNode & { ctrlOf: [FilmNode, FilmNode] };
 let controls: Control[] = [];
 /** line -> the points its curve passes through: key films and controls, in order */
 let pathPts = new Map<Line, FilmNode[]>();
+/** line -> each path point's connection-point offset (pathPts order; 0 for controls), kept in step with slots
+ *  so the forces read a number instead of looking it up in two maps (see syncPathOff) */
+let pathOff = new Map<Line, Float64Array>();
+type PathLink = Link & { off: Float64Array; i: number }; // (the link from path point i - 1 to point i)
 const isControl = (n: FilmNode): n is Control => "ctrlOf" in n;
 
 function computeKeyFilms() {
@@ -244,15 +243,15 @@ function placeControlsX() {
 }
 
 /** Links between consecutive points on each line's path (what stiffness acts on). */
-function keyLinks(): Link[] {
-  const out: Link[] = [];
+function keyLinks(): PathLink[] {
+  const out: PathLink[] = [];
   const w = (line: Line, n: FilmNode) => (isControl(n) ? undefined : line.weights.get(n.m.id));
   for (const [line, f] of pathPts)
     for (let i = 1; i < f.length; i++) {
       const a = f[i - 1], b = f[i];
       // a control shares the weight of the key films on either side of it
       const wa = w(line, a) ?? w(line, b) ?? 1, wb = w(line, b) ?? w(line, a) ?? 1;
-      out.push({ a, b, line, gapYears: (b.t - a.t) / 3.156e10, weight: (wa + wb) / 2 });
+      out.push({ a, b, line, gapYears: (b.t - a.t) / 3.156e10, weight: (wa + wb) / 2, off: pathOff.get(line)!, i });
     }
   return out;
 }
@@ -296,38 +295,52 @@ function orderSlots(immediate = false) {
     slotTarget.set(n, m);
     if (immediate || !slots.has(n)) slots.set(n, new Map(m));
   }
+  syncPathOff();
 }
 /** Move each connection point a step toward its place in its film's order. */
 function easeSlots() {
   const STEP = SLOT_GAP * 0.2;
+  let moved = false;
   for (const [n, target] of slotTarget) {
     const cur = slots.get(n)!;
     for (const [l, t] of target) {
       const v = cur.get(l)!;
-      if (v !== t) cur.set(l, Math.abs(t - v) <= STEP ? t : v + Math.sign(t - v) * STEP);
+      if (v !== t) {
+        cur.set(l, Math.abs(t - v) <= STEP ? t : v + Math.sign(t - v) * STEP);
+        moved = true;
+      }
     }
+  }
+  if (moved) syncPathOff();
+}
+/** Copy the slots' offsets into pathOff (after they change). */
+function syncPathOff() {
+  for (const [l, f] of pathPts) {
+    const o = pathOff.get(l)!;
+    for (let i = 0; i < f.length; i++) o[i] = off(f[i], l);
   }
 }
 
 /** Stiffness, part 1: pulls each person's consecutive connection points toward the same height. */
 function tensionForce() {
-  let links: Link[] = [];
+  let links: PathLink[] = [];
   const force = (alpha: number) => {
     for (const l of links) {
       const k = Math.min(0.5, ((settings.tension / 100) * l.weight * alpha) / (1 + l.gapYears / 10)); // long gaps pull less
-      const dy = (py(l.b, l.line) - py(l.a, l.line)) * k * 0.5;
+      const dy = (l.b.y + l.off[l.i] - (l.a.y + l.off[l.i - 1])) * k * 0.5;
       l.a.vy! += dy;
       l.b.vy! -= dy;
     }
   };
-  force.links = (ls: Link[]) => ((links = ls), force);
+  force.links = (ls: PathLink[]) => ((links = ls), force);
   return force;
 }
 const tension = tensionForce();
 
 let byX: FilmNode[] = []; // films sorted by x
 
-const shares = (a: FilmNode, b: FilmNode) => a.lines.some((l) => b.lines.includes(l));
+/** film -> the films (and controls) it shares a person with, for the simulation's films (see repelForce) */
+let sharing = new Map<FilmNode, Set<FilmNode>>();
 
 /**
  * Films that share no one push each other apart, vertically only (x is fixed, so a diagonal push would mostly
@@ -347,7 +360,7 @@ function repelForce() {
         if (dx >= R) break;
         let dy = b.y - a.y;
         const d = Math.hypot(dx, Math.max(0, Math.abs(dy) - half(a) - half(b)));
-        if (d >= R || shares(a, b)) continue;
+        if (d >= R || sharing.get(a)!.has(b)) continue;
         // (exactly level: a fixed tie-break, not a random kick)
         if (Math.abs(dy) < 1e-3) dy = (a.index ?? 0) < (b.index ?? 0) ? 1e-3 : -1e-3;
         // full strength once they're a few units apart, fading to nothing as they come level, so two films
@@ -358,7 +371,13 @@ function repelForce() {
       }
     }
   };
-  force.initialize = (ns: FilmNode[]) => (byX = [...ns].sort((a, b) => a.x! - b.x!));
+  force.initialize = (ns: FilmNode[]) => {
+    byX = [...ns].sort((a, b) => a.x! - b.x!);
+    const onLine = new Map<Line, FilmNode[]>();
+    for (const n of ns) for (const l of n.lines) (onLine.get(l) ?? onLine.set(l, []).get(l)!).push(n);
+    sharing = new Map(ns.map((n) => [n, new Set<FilmNode>()]));
+    for (const group of onLine.values()) for (const a of group) for (const b of group) if (a !== b) sharing.get(a)!.add(b);
+  };
   return force;
 }
 
@@ -368,11 +387,12 @@ function straightForce() {
     const s = settings.straightness / 100;
     if (!s) return;
     for (const [l, f] of pathPts) {
+      const o = pathOff.get(l)!;
       for (let i = 1; i < f.length - 1; i++) {
         const a = f[i - 1], b = f[i], c = f[i + 1];
         const span = c.x! - a.x!;
         const wa = span > 1e-6 ? (c.x! - b.x!) / span : 0.5;
-        const d = (wa * py(a, l) + (1 - wa) * py(c, l) - py(b, l)) * s * alpha * 0.5;
+        const d = (wa * (a.y + o[i - 1]) + (1 - wa) * (c.y + o[i + 1]) - (b.y + o[i])) * s * alpha * 0.5;
         b.vy! += d;
         a.vy! -= d * wa;
         c.vy! -= d * (1 - wa);
@@ -488,6 +508,7 @@ function startSimulation(prevY: Map<string, number>, alpha?: number) {
   }
   computeKeyFilms();
   linePos = new Map([...pathPts].map(([l, f]) => [l, new Map(f.map((n, i) => [n, i]))]));
+  pathOff = new Map([...pathPts].map(([l, f]) => [l, new Float64Array(f.length)]));
   slots = new Map();
   xOrder = [...graph.nodes].sort((a, b) => a.t - b.t || a.m.title.localeCompare(b.m.title));
 
@@ -514,7 +535,10 @@ function startSimulation(prevY: Map<string, number>, alpha?: number) {
       for (const n of simNodes) n.vy = Math.max(-MAX_STEP, Math.min(MAX_STEP, n.vy!));
     }) as unknown as d3.Force<FilmNode, undefined>);
   orderSlots(true);
-  if (!prevY.size)
+  // a new layout, or one most of whose films weren't in the last (e.g. a different view): an unseen warm-up first
+  const known = graph.nodes.filter((n) => prevY.has(n.m.id)).length;
+  const fresh = known < graph.nodes.length / 2;
+  if (fresh)
     for (let i = 0; i < 150; i++) {
       sim.tick();
       if (i % 25 === 0) orderSlots(true);
@@ -524,7 +548,7 @@ function startSimulation(prevY: Map<string, number>, alpha?: number) {
   quietTicks = 0;
   // (after the unseen solve it carries on from where that left off, rather than being kicked back to full heat)
   sim
-    .alpha(prevY.size ? (alpha ?? 0.5) : Math.min(alpha ?? 0.8, Math.max(0.3, sim.alpha())))
+    .alpha(!fresh ? (alpha ?? 0.5) : Math.min(alpha ?? 0.8, Math.max(0.3, sim.alpha())))
     .on("tick", onTick)
     .on("end", () => {
       requestDraw(); // (a last frame for the settled layout: the companies' zones are traced again for it)
@@ -535,7 +559,6 @@ function startSimulation(prevY: Map<string, number>, alpha?: number) {
         finalFitDone = true;
         fitAll(350);
       }
-      updateStatus();
     });
   if (PRESETTLE) {
     for (let i = 0; i < 600 && sim.alpha() > sim.alphaMin(); i++) {
@@ -550,6 +573,7 @@ function startSimulation(prevY: Map<string, number>, alpha?: number) {
 }
 
 function rebuildQuadtree() {
+  quadDirty = false;
   quadtree = d3
     .quadtree<FilmNode>()
     .x((n) => n.x!)
@@ -582,8 +606,7 @@ function onTick() {
   easeSlots();
   settled();
   placeInactive();
-  rebuildQuadtree();
-  if (ticks % 10 === 0) updateStatus();
+  quadDirty = true;
   // one fit (including room for labels), shortly after the layout starts; no zooming after that
   if (!userMoved && !finalFitDone && ticks - startTick >= EARLY_FIT_TICKS) {
     finalFitDone = true;
@@ -707,14 +730,6 @@ function focusState() {
 const LINE_W = 1; // every line is thin; only an isolated person's own line is drawn heavy
 /** An emphasized line (hovered while something is held). */
 const HIGHLIGHT_W = 2.6;
-
-function diamond(p: Path2D | CanvasRenderingContext2D, x: number, y: number, s: number) {
-  p.moveTo(x, y - s);
-  p.lineTo(x + s, y);
-  p.lineTo(x, y + s);
-  p.lineTo(x - s, y);
-  p.closePath();
-}
 
 /** Labels drawn last frame and what they point at, so names and titles can be hovered and clicked.
  *  Diagonal (film title) boxes are stored in a frame rotated 45°, where they're axis-aligned. */
@@ -1113,7 +1128,6 @@ function drawFilms(nodes: FilmNode[], r: number) {
 }
 
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
-const smooth = (t: number) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
 
 
 // ---------- hover timing ----------
@@ -2480,6 +2494,7 @@ function hitTest(mx: number, my: number): Target | null {
     if (h >= 0.5 && Math.abs(mx - sx(n)) <= 6 && Math.abs(my - sy(n)) <= h + 6) return { type: "film", n };
   }
   const k = transform.k;
+  if (quadDirty) rebuildQuadtree();
   const n = quadtree.find((mx - transform.x) / k, (my - transform.y) / k, 7 / k);
   if (n) return { type: "film", n };
 
@@ -2508,14 +2523,6 @@ function hitTest(mx: number, my: number): Target | null {
 const tip = $("tip");
 const swatch = (k: Kind) => `<svg class="swatch" width="18" height="6"><line x1="1" y1="3" x2="17" y2="3" class="sw-${k}" /></svg>`;
 
-function placeTip(cx: number, cy: number) {
-  const pad = 14;
-  const r = tip.getBoundingClientRect();
-  const left = cx + pad + r.width > innerWidth ? cx - pad - r.width : cx + pad;
-  const top = cy + pad + r.height > innerHeight ? cy - pad - r.height : cy + pad;
-  tip.style.transform = `translate(${left}px, ${top}px)`;
-}
-
 function showTip(t: Target | null, cx: number, cy: number) {
   if (!t) return tip.classList.remove("show");
   if (t.type === "film") {
@@ -2540,24 +2547,21 @@ const panelBody = $("panelBody");
 
 /** Hold films or people on the graph. The panel shows the one just clicked; letting go of anything goes back to the
  *  view's own film or person. */
-function select(ts: Target[]) {
+/** Hold these films and people; the panel shows the one just added, or else the view's own page (`details`
+ *  false: the caller shows it). */
+function select(ts: Target[], details = true) {
   const added = ts.length > held.length;
   held = ts;
   relabel = true; // labels are placed afresh for what's held (see draw)
   const t = added ? held[held.length - 1] : undefined;
   const c = t ? toIso(t) : isoCenter();
-  if (c) showDetails(c);
+  if (!details) {
+    // (shown by the caller)
+  } else if (c) showDetails(c);
   else panel.classList.remove("open"); // (an overview: nobody's page to go back to)
   requestDraw();
 }
 
-/** "Director (12) · Writer (10)": a person's roles across the library, most credits first. */
-function roleSummary(l: Line) {
-  return ROLES.filter((k) => l.credits[k])
-    .sort((a, b) => l.credits[b] - l.credits[a])
-    .map((k) => `${ROLE_LABEL[k]} (${l.credits[k]})`)
-    .join(" · ");
-}
 
 function personLink(_kind: Kind, id: string, name: string) {
   // (people whose roles are hidden are links too: following one switches their role on)
@@ -3079,12 +3083,11 @@ function showLevel(push: boolean) {
   graph = sub ?? landing;
   resetFitMargins(); // a new view's labels get measured afresh
   cancelHover();
-  select([]);
+  select([], false);
   if (sub) {
     userMoved = false; // follow the new layout while it settles
     // solve from scratch: starting from full-graph heights let the hidden films' arrangement linger
     startSimulation(new Map(), 1);
-    showDetails(c);
     fitAll();
   } else {
     const simulated = landing.nodes.some((n) => n.y !== 0);
@@ -3101,7 +3104,6 @@ function showLevel(push: boolean) {
   }
   renderTrail();
   writeHash(push);
-  updateStatus();
   syncCollab();
   updateRoleCounts();
   showDetails(isoCenter());
@@ -3113,9 +3115,8 @@ function isolateCenter(t: Target) {
   if (!cur || isoKey(cur) !== isoKey(c)) {
     // each film or person appears once in the recent views: going back to one moves it to the end
     trail = [...trail.filter((x) => isoKey(x) !== isoKey(c)), c].slice(-RECENT);
-    showLevel(true);
-  }
-  showDetails(c);
+    showLevel(true); // (which shows its page)
+  } else showDetails(c);
 }
 
 /** Keep the first `depth` isolations (0 = back to everything). */
@@ -3125,6 +3126,43 @@ function goToLevel(depth: number) {
   showLevel(true);
 }
 
+/**
+ * A dropdown menu: its button (and any `also`) opens and closes it, filled afresh by `fill` each time; choosing an
+ * option (an element with data-pick) closes it and calls `pick` with the value; a click anywhere outside the
+ * menu's box closes it (another menu's button included). `align`: the options' text lines up with the button's
+ * own text (Random and History). Returns `refresh`, to refill it while it's open.
+ */
+function dropdown(o: { btn: HTMLElement; menu: HTMLElement; fill: () => string; pick: (v: string) => void; also?: HTMLElement[]; align?: boolean }) {
+  const box = o.menu.parentElement!;
+  const close = () => {
+    o.menu.hidden = true;
+    o.btn.setAttribute("aria-expanded", "false");
+  };
+  const toggle = () => {
+    if (!o.menu.hidden) return close();
+    o.menu.innerHTML = o.fill();
+    if (o.align) {
+      const pad = (el: Element) => parseFloat(getComputedStyle(el).paddingLeft) || 0;
+      const first = o.menu.querySelector("button");
+      const x = o.btn.getBoundingClientRect().left + pad(o.btn) - box.getBoundingClientRect().left;
+      o.menu.style.left = `${x - (first ? pad(first) : 0)}px`;
+    }
+    o.menu.hidden = false;
+    o.btn.setAttribute("aria-expanded", "true");
+  };
+  for (const b of [o.btn, ...(o.also ?? [])]) b.addEventListener("click", toggle);
+  o.menu.addEventListener("click", (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>("[data-pick]");
+    if (!b) return;
+    close();
+    o.pick(b.dataset.pick!);
+  });
+  addEventListener("click", (e) => {
+    if (!o.menu.hidden && !box.contains(e.target as Node)) close();
+  });
+  return { refresh: () => !o.menu.hidden && (o.menu.innerHTML = o.fill()) };
+}
+
 function renderTrail() {
   $("trail").hidden = trail.length === 0;
   // "History: [current ▾]"
@@ -3132,57 +3170,38 @@ function renderTrail() {
   const btn = $("historyBtn");
   btn.textContent = cur ? isoName(cur) : "";
   btn.title = btn.textContent;
-  if (!$("historyMenu").hidden) fillHistory();
+  historyMenu?.refresh();
 }
-/** The History menu: recent films, people and studios, newest (the current view) first, each with what it is. */
-function fillHistory() {
+/** The History menu: recent films, people and studios, newest (the current view) first, each with what it is;
+ *  choosing one goes to it just as if chosen afresh (it moves to the top; nothing is dropped). */
+let historyMenu: { refresh: () => unknown } | undefined;
+function bindHistory() {
   const kind = (c: IsoCenter) =>
     c.type === "film"
       ? "Film"
       : c.type === "company"
         ? isFranchise(c.name) ? "Franchise" : "Studio"
         : ROLE_LABEL[fullGraph.byPerson.get(c.key)!.kind].replace(/\b[a-z]/g, (x) => x.toUpperCase());
-  $("historyMenu").innerHTML = trail
-    .map((c, i) => `<li><button type="button" data-level="${i + 1}" ${i === trail.length - 1 ? 'aria-current="true"' : ""}>${esc(isoName(c))}<span class="n">${kind(c)}</span></button></li>`)
-    .reverse()
-    .join("");
-}
-{
-  const btn = $<HTMLButtonElement>("historyBtn");
-  const menu = $("historyMenu");
-  const close = () => {
-    menu.hidden = true;
-    btn.setAttribute("aria-expanded", "false");
-  };
-  const toggle = (e: Event) => {
-    e.stopPropagation();
-    if (!menu.hidden) return close();
-    fillHistory();
-    // the options' text lines up with the current item's on the button (as in the Random menu)
-    const pad = (el: Element) => parseFloat(getComputedStyle(el).paddingLeft) || 0;
-    const first = menu.querySelector("button");
-    const x = btn.getBoundingClientRect().left + pad(btn) - menu.parentElement!.getBoundingClientRect().left;
-    menu.style.left = `${x - (first ? pad(first) : 0)}px`;
-    menu.hidden = false;
-    btn.setAttribute("aria-expanded", "true");
-  };
-  btn.addEventListener("click", toggle);
-  $("historyLabel").addEventListener("click", toggle);
-  addEventListener("click", (e) => {
-    if (!menu.hidden && !(e.target as HTMLElement).closest("#trail")) close();
-  });
-  // choosing one goes to it just as if chosen afresh (it moves to the top; nothing is dropped)
-  menu.addEventListener("click", (e) => {
-    const b = (e.target as HTMLElement).closest<HTMLElement>("[data-level]");
-    const c = b && trail[+b.dataset.level! - 1];
-    if (!c) return;
-    close();
-    if (c.type === "company") return goCompany(c.name);
-    const t: Target | null =
-      c.type === "film"
-        ? fullGraph.byFilm.has(c.id) ? { type: "film", n: fullGraph.byFilm.get(c.id)! } : null
-        : fullGraph.byPerson.has(c.key) ? { type: "line", line: fullGraph.byPerson.get(c.key)! } : null;
-    if (t) isolateCenter(t);
+  historyMenu = dropdown({
+    btn: $("historyBtn"),
+    also: [$("historyLabel")],
+    menu: $("historyMenu"),
+    align: true,
+    fill: () =>
+      trail
+        .map((c, i) => `<li><button type="button" data-pick="${i}" ${i === trail.length - 1 ? 'aria-current="true"' : ""}>${esc(isoName(c))}<span class="n">${kind(c)}</span></button></li>`)
+        .reverse()
+        .join(""),
+    pick: (v) => {
+      const c = trail[+v];
+      if (!c) return;
+      if (c.type === "company") return goCompany(c.name);
+      const t: Target | null =
+        c.type === "film"
+          ? fullGraph.byFilm.has(c.id) ? { type: "film", n: fullGraph.byFilm.get(c.id)! } : null
+          : fullGraph.byPerson.has(c.key) ? { type: "line", line: fullGraph.byPerson.get(c.key)! } : null;
+      if (t) isolateCenter(t);
+    },
   });
 }
 
@@ -3207,7 +3226,6 @@ function goCompany(name: string) {
 
 // ---------- URL state ----------
 // #iso=film=<id>|person=<key>;sel=film=<id>  (both parts optional)
-const targetKey = (t: Target) => isoKey(toIso(t));
 
 function parseKey(s: string): IsoCenter | null {
   const m = s.match(/^(film|person|company)=(.+)$/);
@@ -3227,29 +3245,40 @@ function parseHash(hash: string): { trail: IsoCenter[]; sel: IsoCenter | null } 
   return out;
 }
 
-function resolve(c: IsoCenter | null): Target | null {
-  if (!c || c.type === "company") return null;
-  if (c.type === "film") {
-    const n = graph.byFilm.get(c.id);
-    return n ? { type: "film", n } : null;
-  }
-  const line = graph.byPerson.get(c.key);
-  return line ? { type: "line", line } : null;
-}
+/** What a history entry keeps besides the views in its URL: the settings and hand-set collaborator thresholds, so
+ *  Back and Forward put back exactly what was on screen (roles, spread, stiffness and all). */
+type HistState = { settings: string; collab: [string, number][] };
+const histState = (): HistState => ({ settings: JSON.stringify(settings), collab: [...collabFor] });
 
 function writeHash(push = false) {
   const parts: string[] = [];
   if (trail.length) parts.push(`iso=${trail.map(isoKey).join("|")}`);
   const hash = parts.length ? `#${parts.join(";")}` : "";
-  if (hash === location.hash) return;
+  const st = histState();
+  const prev = history.state as HistState | null;
+  if (hash === location.hash && prev?.settings === st.settings && JSON.stringify(prev.collab) === JSON.stringify(st.collab)) return;
   const url = location.pathname + location.search + hash;
-  push ? history.pushState(null, "", url) : history.replaceState(null, "", url);
+  // (a new entry only when something actually changed since the current one)
+  push && (hash !== location.hash || prev) ? history.pushState(st, "", url) : history.replaceState(st, "", url);
 }
 
 addEventListener("popstate", () => {
   const h = parseHash(location.hash);
+  const st = history.state as HistState | null;
+  if (st) {
+    collabFor.clear();
+    for (const [k, v] of st.collab) collabFor.set(k, v);
+  }
+  if (st && st.settings !== JSON.stringify(settings)) {
+    Object.assign(settings, JSON.parse(st.settings));
+    save();
+    syncControls();
+    trail = h.trail.slice(-RECENT);
+    rebuild("none");
+    return;
+  }
   const next = h.trail.filter(isoExists).slice(-RECENT);
-  if (next.map(isoKey).join("|") !== trail.map(isoKey).join("|")) {
+  if (next.map(isoKey).join("|") !== trail.map(isoKey).join("|") || st) {
     trail = next;
     showLevel(false);
   }
@@ -3385,6 +3414,12 @@ function syncTension() {
   $<HTMLButtonElement>("stiffMore").disabled = settings.straightness >= 100;
 }
 
+/** The sidebar's controls showing the current settings (after Back or Forward has put earlier ones back). */
+function syncControls() {
+  for (const k of ROLES) document.querySelector(`#roleRows [data-role="${k}"]`)?.setAttribute("aria-pressed", String(settings.roles[k].on));
+  syncTension();
+}
+
 /** Collaborator threshold chosen by hand for a person's view, by view (otherwise automatic: see isolateGraph). */
 const collabFor = new Map<string, number>();
 const collabOf = (c: IsoCenter | null) => (c ? collabFor.get(isoKey(c)) : undefined);
@@ -3425,18 +3460,30 @@ function goPerson(key: string) {
       document.querySelector(`#roleRows [data-role="${k}"]`)?.setAttribute("aria-pressed", "true");
     }
     save();
-    rebuild();
+    rebuild("push");
   }
   const line = fullGraph.byPerson.get(key);
   if (line) isolateCenter({ type: "line", line });
 }
 
-function rebuild() {
+/**
+ * Build the graphs afresh for the current settings and show the current view again. `url`: a settings change
+ * adds a history entry ("push", so Back undoes it), others just update the current one; "none" when it's Back
+ * or Forward itself that changed them.
+ */
+function rebuild(url: "push" | "replace" | "none" = "replace") {
   const prevY = new Map(graph?.nodes.map((n) => [n.m.id, n.y]));
   const heldKeys = held.map((t) => (t.type === "film" ? t.n.m.id : t.line.key));
   fullGraph = buildGraph(allMovies(), { roles: settings.roles, billing: settings.billing, billingWeight: settings.billingWeight, pinned: pinnedPeople });
   landing = landingGraph(fullGraph, settings.landing);
+  // views that no longer exist (e.g. someone whose only role was just switched off) drop out of the history;
+  // if none is left, somewhere new at random (never the bare overview, with no history and no warm-up)
+  const had = trail.length;
   trail = trail.filter(isoExists);
+  if (had && !trail.length && fullGraph.lines.length) {
+    const t = randomStart();
+    if (t) trail = [toIso(t)];
+  }
   const c = isoCenter();
   graph = (c && isolateGraph(fullGraph, c, { minShared: collabOf(c), companyFilms })) || landing;
   cancelHover();
@@ -3445,17 +3492,16 @@ function rebuild() {
       const again = graph.byFilm.get(k) ?? graph.byPerson.get(k);
       return !again ? [] : "m" in again ? [{ type: "film", n: again }] : [{ type: "line", line: again }];
     }),
+    false, // (the view's page is shown below)
   );
   startSimulation(prevY);
   updateRoleCounts();
   renderTrail();
   syncCollab();
   showDetails(isoCenter());
+  if (url !== "none") writeHash(url === "push");
 }
 
-function updateStatus() {
-  // (no status line any more)
-}
 
 const hasData = new Map<Kind, boolean>();
 /** A role as a lowercase noun, plural unless n is 1 ("casting" reads as "casting directors"). */
@@ -3576,7 +3622,7 @@ function buildRoleRows() {
     settings.roles[k].on = !settings.roles[k].on;
     b.setAttribute("aria-pressed", String(settings.roles[k].on));
     roleHover = settings.roles[k].on ? k : null; // (a role switched off has no lines to highlight)
-    later(rebuild);
+    later(() => rebuild("push"));
     save();
   });
 }
@@ -3591,6 +3637,7 @@ function bindControls() {
     syncTension();
     reheat(0.3);
     save();
+    writeHash();
   };
   $("tighter").addEventListener("click", () => nudge(-10));
   $("looser").addEventListener("click", () => nudge(10));
@@ -3612,6 +3659,7 @@ function bindControls() {
     syncTension();
     reheat(0.3);
     save();
+    writeHash();
   };
   $("stiffLess").addEventListener("click", () => stiffen(-10));
   $("stiffMore").addEventListener("click", () => stiffen(10));
@@ -3640,9 +3688,9 @@ function bindControls() {
           ? everyone().lines.filter((l) => l.credits[k as Kind] >= 3).length // (a role that's off is switched on to pick)
           : fullGraph.lines.filter((l) => l.total >= 3).length;
   const fillRoleMenu = () =>
-    (roleMenu.innerHTML = ["film", "", ...ROLES, "company", "franchise"]
-      .map((k) => `<li><button type="button" data-role="${k}">${roleName(k)}<span class="n">${pool(k)}</span></button></li>`)
-      .join(""));
+    ["film", "", ...ROLES, "company", "franchise"]
+      .map((k) => `<li><button type="button" data-pick="${k}">${roleName(k)}<span class="n">${pool(k)}</span></button></li>`)
+      .join("");
   const pick = () => {
     if (settings.randomRole === "film") {
       const t = randomFilm();
@@ -3667,71 +3715,35 @@ function bindControls() {
       settings.roles[role].on = true;
       document.querySelector(`#roleRows [data-role="${role}"]`)?.setAttribute("aria-pressed", "true");
       save();
-      rebuild();
+      rebuild("push");
     }
     const t = randomPerson(role);
     if (t) isolateCenter(t);
   };
-  const closeMenu = () => {
-    roleMenu.hidden = true;
-    roleBtn.setAttribute("aria-expanded", "false");
-  };
-  roleBtn.addEventListener("click", (e) => {
-    e.stopPropagation();
-    if (roleMenu.hidden) {
-      fillRoleMenu();
-      // the options' text lines up with the word on the button
-      const pad = (el: Element) => parseFloat(getComputedStyle(el).paddingLeft) || 0;
-      const first = roleMenu.querySelector("button");
-      const x = roleBtn.getBoundingClientRect().left + pad(roleBtn) - roleMenu.parentElement!.getBoundingClientRect().left;
-      roleMenu.style.left = `${x - (first ? pad(first) : 0)}px`;
-    }
-    roleMenu.hidden = !roleMenu.hidden;
-    roleBtn.setAttribute("aria-expanded", String(!roleMenu.hidden));
-  });
-  roleMenu.addEventListener("click", (e) => {
-    const b = (e.target as HTMLElement).closest<HTMLElement>("[data-role]");
-    if (!b) return;
-    settings.randomRole = b.dataset.role!;
-    save();
-    showRole();
-    closeMenu();
-    pick();
-  });
-  addEventListener("click", (e) => {
-    if (!roleMenu.hidden && !(e.target as HTMLElement).closest(".rand-person")) closeMenu();
+  dropdown({
+    btn: roleBtn,
+    menu: roleMenu,
+    align: true,
+    fill: fillRoleMenu,
+    pick: (v) => {
+      settings.randomRole = v;
+      save();
+      showRole();
+      pick();
+    },
   });
   $("randomPerson").addEventListener("click", pick);
+  bindHistory();
 
   // the Roles panel's studio and franchise rows: each a menu (studios as in search: 5+ films, 2+ directors, most
   // films first; franchises A to Z); choosing one opens its view
-  const picker = (btnId: string, menuId: string, list: () => { name: string; count: number }[]) => {
-    const btn = $<HTMLButtonElement>(btnId);
-    const menu = $(menuId);
-    const close = () => {
-      menu.hidden = true;
-      btn.setAttribute("aria-expanded", "false");
-    };
-    btn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      if (!menu.hidden) return close();
-      menu.innerHTML = list()
-        .map((c) => `<li><button type="button" data-company="${esc(c.name)}">${esc(c.name)}<span class="n">${c.count}</span></button></li>`)
-        .join("");
-      menu.hidden = false;
-      btn.setAttribute("aria-expanded", "true");
+  const picker = (btnId: string, menuId: string, list: () => { name: string; count: number }[]) =>
+    dropdown({
+      btn: $(btnId),
+      menu: $(menuId),
+      fill: () => list().map((c) => `<li><button type="button" data-pick="${esc(c.name)}">${esc(c.name)}<span class="n">${c.count}</span></button></li>`).join(""),
+      pick: goCompany,
     });
-    menu.addEventListener("click", (e) => {
-      const b = (e.target as HTMLElement).closest<HTMLElement>("[data-company]");
-      if (!b) return;
-      close();
-      goCompany(b.dataset.company!);
-    });
-    // (clicking anywhere else, the other menu's button included, closes it)
-    addEventListener("click", (e) => {
-      if (!menu.hidden && (e.target as HTMLElement).closest(".company-pick") !== btn.parentElement) close();
-    });
-  };
   // (studios with several repeat directors; a single director's studio is found by searching, and leads to them)
   picker("companyBtn", "companyMenu", () => companyNames().filter((c) => c.listed).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)));
   picker("franchiseBtn", "franchiseMenu", () => franchiseList().sort((a, b) => a.name.replace(/^(The|A) /, "").localeCompare(b.name.replace(/^(The|A) /, ""))));
@@ -3752,13 +3764,20 @@ function randomPerson(role?: Kind): Target | null {
   return people.length ? { type: "line", line: people[Math.floor(Math.random() * people.length)] } : null;
 }
 
+/** Where a visit starts when the link names nowhere: someone who's mainly a director, with 3+ films here
+ *  (anyone, if there are none). */
+function randomStart(): Target | null {
+  const ds = fullGraph.lines.filter((l) => l.kind === "director" && l.credits.director >= 3);
+  return ds.length ? { type: "line", line: ds[Math.floor(Math.random() * ds.length)] } : randomPerson();
+}
+
 const initialHash = location.hash; // captured before the first rebuild clears the selection
 function restoreSelection() {
   const h = parseHash(initialHash);
   trail = h.trail.filter(isoExists).slice(-RECENT);
-  // nothing in the link: start somewhere at random, a film with a few people on it or someone with a career here
+  // nothing in the link: start on a director at random
   if (!trail.length) {
-    const t = Math.random() < 0.5 ? randomFilm() : randomPerson();
+    const t = randomStart();
     if (t) trail = [toIso(t)];
   }
   if (trail.length) showLevel(false);

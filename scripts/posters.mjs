@@ -6,63 +6,11 @@
 // Usage: node scripts/posters.mjs [--db jellyfin]
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import { ROOT, DATA, DB_DIR } from "./db.mjs";
+import { DATA, DB_DIR } from "./db.mjs";
+import { details } from "./tmdb-client.mjs";
 
 const CACHE = join(DATA, "tmdb-movie");
 mkdirSync(CACHE, { recursive: true });
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-function tmdbKey() {
-  if (process.env.TMDB_API_KEY) return process.env.TMDB_API_KEY.trim();
-  const envPath = join(ROOT, "celluloid.env");
-  if (existsSync(envPath))
-    for (const line of readFileSync(envPath, "utf8").split(/\r?\n/)) {
-      const m = line.match(/^\s*(TMDB_API_KEY|TMDB_TOKEN|TMDB)\s*[:=]\s*(.+?)\s*$/);
-      if (m) return m[2];
-    }
-  return null;
-}
-const key = tmdbKey();
-if (!key) throw new Error("No TMDB_API_KEY in environment or celluloid.env");
-const bearer = key.startsWith("eyJ");
-
-/** A film's cached details, fetched (or refetched, if cached without a poster field) as needed. */
-async function details(id) {
-  const file = join(CACHE, `${id}.json`);
-  let cached = null;
-  if (existsSync(file)) {
-    cached = JSON.parse(readFileSync(file, "utf8"));
-    if (cached && "poster" in cached) return cached;
-  }
-  const url = `https://api.themoviedb.org/3/movie/${id}${bearer ? "" : `?api_key=${encodeURIComponent(key)}`}`;
-  for (let attempt = 0; attempt < 6; attempt++) {
-    let res;
-    try {
-      res = await fetch(url, { headers: bearer ? { Authorization: `Bearer ${key}` } : {}, signal: AbortSignal.timeout(30000) });
-    } catch {
-      await sleep(2000);
-      continue;
-    }
-    if (res.status === 429) {
-      await sleep((+res.headers.get("retry-after") || 2) * 1000);
-      continue;
-    }
-    if (res.status === 404) return null;
-    if (!res.ok) throw new Error(`TMDB ${res.status} for movie ${id}`);
-    const d = await res.json();
-    const slim = {
-      ...(cached ?? {}),
-      title: d.title, original_title: d.original_title, release_date: d.release_date, runtime: d.runtime,
-      genres: (d.genres ?? []).map((g) => g.name), overview: d.overview, tagline: d.tagline, imdb_id: d.imdb_id,
-      companies: (d.production_companies ?? []).map((c) => c.name), countries: (d.production_countries ?? []).map((c) => c.name),
-      vote_count: d.vote_count, vote_average: d.vote_average,
-      poster: d.poster_path || null,
-    };
-    writeFileSync(file, JSON.stringify(slim));
-    return slim;
-  }
-  throw new Error(`TMDB kept failing for movie ${id}`);
-}
 
 const lib = JSON.parse(readFileSync(join(DB_DIR, "movies.json"), "utf8"));
 const extPath = join(DB_DIR, "external.json");
