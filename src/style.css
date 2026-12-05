@@ -47,7 +47,7 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font: 13px/1.4 var(--ui);
+  font: var(--t-text);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -202,7 +202,7 @@ kbd {
 }
 .tip.show { opacity: 1; }
 .tip strong { font-weight: 600; }
-.tip div { color: var(--muted); font-size: 12px; margin-top: 2px; }
+.tip div { color: var(--muted); margin-top: 2px; }
 .tip b { color: var(--text); font-weight: 600; }
 /* ---------- details panel (top of the sidebar) ---------- */
 .panel { position: relative; flex: 0 1 auto; min-height: 0; }
@@ -275,17 +275,17 @@ kbd {
 .search input { border-radius: 0; border: 1px solid var(--line); font: 13px var(--ui); padding: 5px 8px; }
 .search input:focus { outline: none; border-color: var(--ink); }
 .results li { border-radius: 0; }
-.results small { font: 11px var(--mono); }
+.results small { font: var(--t-mono); }
 .card { padding: 0; }
 .card h2 {
   margin: 0;
   padding: 8px 12px 6px;
-  font: 600 10.5px var(--ui);
-  letter-spacing: 0.2em;
+  font: var(--t-caps);
+  letter-spacing: var(--t-caps-track);
   text-transform: uppercase;
   border-bottom: 3px double var(--ink);
 }
-.panel .section { padding: 8px 12px 6px; font: 600 10.5px var(--ui); letter-spacing: 0.2em; color: var(--text); }
+.panel .section { padding: 8px 12px 6px; font: var(--t-caps); letter-spacing: var(--t-caps-track); color: var(--text); }
 .card > :not(h2) { margin-left: 12px; margin-right: 12px; }
 .card > :last-child { margin-bottom: 10px; }
 #collabValue { min-width: 52px; text-align: right; }
@@ -299,8 +299,8 @@ kbd {
   margin: 0 !important;
 }
 .panel h2 { overflow-wrap: anywhere; font: 700 28px/1.02 var(--display); letter-spacing: -0.005em; margin: 0 0 6px; }
-.panel .kind { font: 600 10.5px var(--ui); letter-spacing: 0.18em; margin: 0 0 6px; color: var(--muted); }
-.panel .life, .panel .meta { font: 11.5px var(--mono); color: var(--muted); margin: 0; }
+.panel .kind { font: var(--t-caps); letter-spacing: var(--t-caps-track); margin: 0 0 6px; color: var(--muted); }
+.panel .life, .panel .meta { font: var(--t-mono); color: var(--muted); margin: 0; }
 .panel .section {
   text-transform: uppercase;
   border-bottom: 3px double var(--ink);
@@ -311,8 +311,8 @@ kbd {
 .panel dt {
   align-items: center;
   white-space: nowrap;
-  font: 500 10.5px var(--ui);
-  letter-spacing: 0.12em;
+  font: var(--t-caps);
+  letter-spacing: var(--t-caps-track);
   text-transform: uppercase;
 }
 .tagline { color: var(--muted); font: italic 500 15px/1.35 var(--display); }
@@ -323,10 +323,10 @@ kbd {
 .sheet td:first-child { display: flex; align-items: center; }
 .sheet tr.total td { display: table-cell; border-top: 1px solid var(--ink); border-bottom: 0; color: var(--muted); }
 .bio { margin-top: 12px; line-height: 1.5; }
-.bio-more { font: 500 10.5px var(--ui); letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
+.bio-more { font: var(--t-caps); letter-spacing: var(--t-caps-track); text-transform: uppercase; color: var(--muted); }
 .tip strong { font-family: var(--ui); }
 .panel, .sidebar { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
-.tally { display: inline-flex; margin-right: 14px; font: 11.5px var(--mono); color: var(--text); }
+.tally { display: inline-flex; margin-right: 14px; font: var(--t-mono); color: var(--text); }
 .tally .dot { margin-right: 6px; }
 .nw { white-space: nowrap; }
 /* details panel: the header stays put; only the text below it scrolls */
@@ -345,7 +345,7 @@ kbd {
 }
 .sheet td { border: 0; padding: 2px 0; }
 .sheet td.n {
-  font: 11.5px var(--mono);
+  font: var(--t-mono);
   text-align: right;
   width: 56px;
   border: 0;
@@ -379,7 +379,7 @@ kbd {
 .rand {
   border: 1px solid var(--ink);
   border-radius: 0;
-  font: 600 10.5px var(--ui);
+  font: var(--t-caps);
   text-transform: uppercase;
   padding: 0 10px;
   cursor: pointer;
@@ -393,7 +393,7 @@ kbd {
 .role-btn[aria-pressed="true"] { color: var(--text); }
 .role-btn .swatch { margin-right: 0; }
 .role-btn .label { flex: 1; }
-.role-btn .num { font: 11.5px var(--mono); color: inherit; opacity: 0.8; }
+.role-btn .num { font: var(--t-mono); color: inherit; opacity: 0.8; }
 .role-btn .nodata { font-style: italic; }
 .card .role-stack + * { margin-top: 0; }
 @media (prefers-color-scheme: dark) {
@@ -539,8 +539,8 @@ kbd {
 .role-menu button {
   display: block;
   background: transparent;
-  font: 600 11px var(--ui);
-  letter-spacing: 0.14em;
+  font: var(--t-caps);
+  letter-spacing: var(--t-caps-track);
   text-transform: uppercase;
   text-align: left;
 }
@@ -556,7 +556,7 @@ kbd {
 .photo-frame::before {
   content: "";
   position: absolute;
-  inset: -8px;
+  inset: -8px; /* overscan, so the blur doesn't fade out at the image's edges */
   background: var(--src) center / cover no-repeat;
   filter: blur(4px);
   opacity: 0.35;
@@ -595,12 +595,12 @@ kbd {
   display: flex;
   justify-content: space-between;
   gap: 12px;
-  font: 400 12px var(--mono);
+  font: var(--t-mono);
   letter-spacing: 0;
   text-transform: none;
 }
 .company-pick .label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.company-menu .n { font: 11px var(--mono); opacity: 0.7; letter-spacing: 0; }
+.company-menu .n { font: var(--t-mono); opacity: 0.7; letter-spacing: 0; }
 /* a panel with an open menu sits above the panels after it */
 .box:has(.role-menu:not([hidden])) { z-index: 50; opacity: 1; }
 /* the graph's soft bloom, in their own colors, on the top boxes, the search box and the dropdowns: lettering and
@@ -662,8 +662,8 @@ kbd {
   justify-content: center;
   gap: 22px;
   margin: 0;
-  font: 600 12px var(--ui);
-  letter-spacing: 0.14em;
+  font: var(--t-caps);
+  letter-spacing: var(--t-caps-track);
   text-transform: uppercase;
   z-index: 2;
   pointer-events: none;
@@ -687,7 +687,7 @@ kbd {
 .mini-panel .sheet { width: 100%; min-width: 170px; }
 .mini-panel .sheet td { border: 0; color: var(--text); }
 .mini-panel .sheet td:first-child { display: flex; }
-.mini-panel .sheet td.n { font: 11px var(--mono); text-align: right; padding-left: 14px; }
+.mini-panel .sheet td.n { font: var(--t-mono); text-align: right; padding-left: 14px; }
 .mini-panel .status { margin: 8px 0 0; }
 .mini-panel .photo { object-fit: cover; display: block; }
 /* film panel: the watched icon starts the date line; key credits sit beside the poster */
@@ -698,26 +698,25 @@ kbd {
   grid-template-columns: auto 1fr;
   gap: 3px 10px;
   margin: 10px 0 0;
-  font-size: 12px;
 }
 /* the poster or photo is a link to its page */
 a.photo-frame { cursor: pointer; }
 .panel .poster-col { display: flex; flex-direction: column; align-items: stretch; gap: 6px; }
 .panel .links.under a { text-decoration: underline; text-underline-offset: 3px; }
-.panel .head dl.credits dd { margin: 0; font: 13px/1.35 var(--ui); }
+.panel .head dl.credits dd { margin: 0; font: var(--t-text); }
 .panel dl dt {
   align-items: flex-start;
   align-self: start;
   padding-top: 2px;
-  font: 500 10px var(--ui);
-  letter-spacing: 0.12em;
+  font: var(--t-caps);
+  letter-spacing: var(--t-caps-track);
   text-transform: uppercase;
   color: var(--muted);
 }
 .panel .head dl.credits dt {
   padding-top: 1px;
-  font: 500 10px var(--ui);
-  letter-spacing: 0.12em;
+  font: var(--t-caps);
+  letter-spacing: var(--t-caps-track);
   text-transform: uppercase;
   color: var(--muted);
 }
@@ -730,8 +729,8 @@ a.photo-frame { cursor: pointer; }
   display: flex;
   gap: 12px;
   margin: 0;
-  font: 600 10.5px var(--ui);
-  letter-spacing: 0.12em;
+  font: var(--t-caps);
+  letter-spacing: var(--t-caps-track);
   text-transform: uppercase;
   justify-content: flex-start;
   margin-top: 8px;
@@ -746,28 +745,28 @@ a.photo-frame { cursor: pointer; }
   mask-image: linear-gradient(to bottom, transparent, #000 40px, #000 calc(100% - 48px), transparent);
 }
 /* every name and company in the panel the same: one face, size and color, links underlined alike, no bold */
-.panel .who-line { margin: 8px 0 0; font: 400 13px/1.35 var(--ui); color: var(--text); }
-.panel dl dd { font: 400 13px/1.35 var(--ui); color: var(--text); }
+.panel .who-line { margin: 8px 0 0; font: var(--t-text); color: var(--text); }
+.panel dl dd { font: var(--t-text); color: var(--text); }
 .panel .who-line b, .panel dl dd b { font-weight: inherit; }
 /* film panel: one company per line; the external links sit at the bottom, level with the poster's bottom edge */
-.panel .who-line.co { font: 400 13px/1.35 var(--ui); color: var(--text); margin-top: 2px; }
+.panel .who-line.co { font: var(--t-text); color: var(--text); margin-top: 2px; }
 .panel .who-line.co:first-of-type, .panel .who-line:not(.co) + .who-line.co { margin-top: 6px; }
 /* film panel spacing: a little air under the title, more before the director and companies */
 .panel .head:has(.poster-col) h2 { margin-bottom: 10px; }
 .panel .head:has(.poster-col) .meta + .who-line { margin-top: 14px; }
 /* a person's films: year, then the film (its watched strip, title as a link, and their role when they have several) */
-.panel dl.filmo dt { font: 11px var(--mono); letter-spacing: 0; color: var(--muted); padding-top: 3px; }
+.panel dl.filmo dt { font: var(--t-mono); letter-spacing: 0; color: var(--muted); padding-top: 3px; }
 .panel dl.filmo dd { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
 .panel dl.filmo dd .strip { align-self: center; margin-right: 2px; }
 .panel dl.filmo .role {
-  font: 500 10px var(--ui);
-  letter-spacing: 0.1em;
+  font: var(--t-caps);
+  letter-spacing: var(--t-caps-track);
   text-transform: uppercase;
   color: var(--muted);
 }
 /* the same spacing under the title or name in every panel: the title or name, its date line, then the rest */
 .panel .head h2 { margin-bottom: 10px; }
-.panel .head .life { margin: -4px 0 6px; font: 11.5px var(--mono); color: var(--muted); }
+.panel .head .life { margin: -4px 0 6px; font: var(--t-mono); color: var(--muted); }
 .panel .head .meta + .who-line { margin-top: 14px; }
 .panel .roles-line .swatch { margin-right: 6px; }
 .mini-panel .meta { align-items: center; }
@@ -836,7 +835,7 @@ a.photo-frame { cursor: pointer; }
   border-radius: 0 !important;
   background: var(--line-c) !important;
   color: var(--tag) !important;
-  font: 400 12px var(--mono) !important;
+  font: var(--t-mono) !important;
   letter-spacing: 0 !important;
   text-transform: none !important;
   clip-path: polygon(var(--tip) 0, 100% 0, 100% 100%, var(--tip) 100%, 0 50%);
@@ -871,7 +870,7 @@ a.photo-frame { cursor: pointer; }
   :root:not([data-theme="light"]) .panel .co-logo { filter: invert(1) hue-rotate(180deg); }
 }
 :root[data-theme="dark"] .panel .co-logo { filter: invert(1) hue-rotate(180deg); }
-.panel .scroll .bio { margin: 6px 0 12px; font: 400 13px/1.45 var(--ui); }
+.panel .scroll .bio { margin: 6px 0 12px; font: var(--t-text); }
 /* layout controls: tags like the roles above (no heading, the same type), each with a stepper on the right: −, a
    readout, + (the collaborator threshold as a number, tension as a gauge between its ends) */
 .roles-free.layout { gap: 6px; }
@@ -884,7 +883,7 @@ a.photo-frame { cursor: pointer; }
   border: 1px solid var(--muted);
   background: var(--panel-solid);
   color: var(--text);
-  font: 400 12px var(--mono);
+  font: var(--t-mono);
   cursor: pointer;
 }
 .ctl-tag .stepper button:hover:not(:disabled) { background: var(--text); color: var(--surface); }
@@ -899,7 +898,7 @@ a.photo-frame { cursor: pointer; }
   padding: 0 6px;
   border-top: 1px solid var(--muted);
   border-bottom: 1px solid var(--muted);
-  font: 400 11.5px var(--mono);
+  font: var(--t-mono);
   color: var(--text);
 }
 .ctl-tag .stepper .track { justify-content: flex-start; }
@@ -917,28 +916,34 @@ a.photo-frame { cursor: pointer; }
   --muted: #666666;
   --line: #d9d9d9;
   --shadow: 0 10px 40px rgba(0, 0, 0, 0.18);
-  --panel-shadow: 0 0 8px rgba(0, 0, 0, 0.36);
-  --ink: #4a4a4a;
+  --panel-shadow: 0 0 8px rgba(0, 0, 0, 0.36); /* soft and centered, like a cel lifted just off the background (a touch deeper: panels are faded as a whole, shadow too) */
+  --ink: #4a4a4a; /* panel borders and rules: dark gray */
   --display: "bodega-serif", Georgia, serif;
   --ui: "futura-pt", Futura, "Century Gothic", system-ui, sans-serif;
   --mono: "courier-std", "Courier New", ui-monospace, monospace;
-  --title: "futura-pt", Futura, "Century Gothic", system-ui, sans-serif;
-  --print: "bodega-serif", Georgia, serif;
-  --director: #c4452c;
-  --writer: #e07a52;
-  --producer: #8e2f1f;
-  --actor: #2460a8;
-  --cinematographer: #0f8e7c;
-  --editor: #45b3a0;
-  --vfx: #0a5f55;
-  --composer: #d4952a;
-  --production: #a8711b;
-  --costume: #e6b85a;
-  --casting: #7d5a14;
+  --title: "futura-pt", Futura, "Century Gothic", system-ui, sans-serif; /* film titles, on the graph and in the history */
+  --print: "bodega-serif", Georgia, serif; /* type printed on the background: the year numbers */
+  /* the type scale: reading text; Courier for dates, counts, names and controls; small
+     spaced capitals for labels */
+  --t-text: 400 13px/1.35 var(--ui);
+  --t-mono: 400 12px var(--mono);
+  --t-caps: 500 10px var(--ui);
+  --t-caps-track: 0.12em;
+  --director: #c4452c; /* authorship */
+  --writer: #e07a52; /* authorship */
+  --producer: #8e2f1f; /* authorship */
+  --actor: #2460a8; /* cast */
+  --cinematographer: #0f8e7c; /* picture */
+  --editor: #45b3a0; /* picture */
+  --vfx: #0a5f55; /* picture */
+  --composer: #d4952a; /* craft */
+  --production: #a8711b; /* craft */
+  --costume: #e6b85a; /* craft */
+  --casting: #7d5a14; /* craft */
   --c-panel: var(--panel-bg);
   --c-bg: #f2f2f2;
   --c-surface: #ffffff;
-  --c-cutout: #f6f6f6;
+  --c-cutout: #f6f6f6; /* production-company cut-outs: just lighter than the background */
   --c-shadow: rgba(0, 0, 0, 0.3);
   --c-ink: #1a1a1a;
   --c-text: #222222;
@@ -977,7 +982,7 @@ a.photo-frame { cursor: pointer; }
 .box.search { box-shadow: inset 1.5px 2.5px 5px rgba(0, 0, 0, 0.28) !important; }
 .box.search input {
   text-transform: none;
-  font: 400 12px var(--mono) !important;
+  font: var(--t-mono) !important;
   letter-spacing: 0 !important;
   color: var(--text) !important;
   text-shadow: 0 0 2.5px color-mix(in srgb, var(--text) 45%, transparent);
@@ -992,7 +997,7 @@ a.photo-frame { cursor: pointer; }
   filter: drop-shadow(0 0 1.2px color-mix(in srgb, var(--muted) 45%, transparent)) drop-shadow(1.5px 2px 2.5px var(--c-shadow));
   text-transform: none !important;
   padding: 0 12px !important;
-  font: 400 12px var(--mono) !important;
+  font: var(--t-mono) !important;
   letter-spacing: 0 !important;
   color: var(--text) !important;
   text-shadow: 0 0 2.5px color-mix(in srgb, var(--text) 45%, transparent);
@@ -1010,15 +1015,15 @@ a.photo-frame { cursor: pointer; }
 .mini-panel .sheet td:first-child { align-items: flex-start; }
 /* hover cards spaced like the panel's header: the same margins, type and line spacing (a slightly smaller title
    and picture) */
-.mini-panel { font: 400 13px/1.35 var(--ui); }
+.mini-panel { font: var(--t-text); }
 .mini-panel .head { grid-template-columns: auto auto; gap: 14px; padding: 14px; }
 .mini-panel h2 { font: 700 24px/1.02 var(--display); margin: 0 0 10px; max-width: none; }
-.mini-panel .life { font: 11.5px var(--mono); color: var(--muted); margin: -4px 0 6px; }
-.mini-panel .meta { font: 11.5px var(--mono); margin: 0; }
+.mini-panel .life { font: var(--t-mono); color: var(--muted); margin: -4px 0 6px; }
+.mini-panel .meta { font: var(--t-mono); margin: 0; }
 .mini-panel .sheet { border-collapse: collapse; margin-top: 14px; }
-.mini-panel .sheet td { padding: 0; font: 400 13px/1.35 var(--ui); }
+.mini-panel .sheet td { padding: 0; font: var(--t-text); }
 .mini-panel .sheet td .swatch { margin-top: 5.75px; flex: none; }
-.mini-panel .who-line { margin: 8px 0 0; font: 400 13px/1.35 var(--ui); }
+.mini-panel .who-line { margin: 8px 0 0; font: var(--t-text); }
 .mini-panel .meta + .who-line { margin-top: 14px; }
 .mini-panel .photo { aspect-ratio: 2 / 3; width: 80px; }
 .mini-panel .meta { color: var(--muted); display: block; }
