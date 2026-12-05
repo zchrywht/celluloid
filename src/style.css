@@ -28,6 +28,7 @@
     --c-bg: #1c1c1c;
     --c-surface: #2a2a2a;
     --c-cutout: #212121;
+    --c-search: #282828; /* the search box's cut-out: a touch lighter than the companies' */
     --c-shadow: rgba(0, 0, 0, 0.7);
     --c-ink: #0a0a0a;
     --c-text: #ececec;
@@ -420,6 +421,7 @@ kbd {
   --c-bg: #1c1c1c;
   --c-surface: #2a2a2a;
   --c-cutout: #212121;
+  --c-search: #282828; /* the search box's cut-out: a touch lighter than the companies' */
   --c-shadow: rgba(0, 0, 0, 0.7);
   --c-ink: #0a0a0a;
   --c-text: #ececec;
@@ -938,6 +940,7 @@ a.photo-frame { cursor: pointer; }
   --c-bg: #f2f2f2;
   --c-surface: #ffffff;
   --c-cutout: #f6f6f6; /* production-company cut-outs: just lighter than the background */
+  --c-search: #fbfbfb; /* the search box's cut-out: a touch lighter again */
   --c-shadow: rgba(0, 0, 0, 0.3);
   --c-ink: #1a1a1a;
   --c-text: #222222;
@@ -998,7 +1001,9 @@ a.photo-frame { cursor: pointer; }
   box-shadow: inset 0 0 0 1px var(--muted) !important;
 }
 .rand-person .role-menu { left: 0; right: auto; min-width: 220px; }
-.box.search { padding: 0 12px; filter: none; background: var(--panel-solid) !important; }
+/* the search box is cut out of the page, like the companies' zones (a touch lighter than theirs): solid, with the
+   inner shadow above, not a translucent panel laid on it */
+.box.search { padding: 0 12px; filter: none; background: var(--c-search) !important; opacity: 1; backdrop-filter: none; -webkit-backdrop-filter: none; }
 .rand-person .role-pick { text-decoration: underline; text-underline-offset: 3px; }
 .rand-person .role-menu.company-menu { max-height: none; overflow: visible; top: calc(100% + 4px); right: auto; }
 /* hover cards: in the panel's ink (the plain tooltip's gray lines don't apply inside them) */

@@ -72,15 +72,17 @@ const DB = (() => {
   return /^[a-z0-9_-]+$/i.test(d) ? d : "jellyfin";
 })();
 
+/** The physics controls' starting points (every new graph starts from them: see showLevel). */
+const SPREAD_DEFAULT = 30, STRAIGHT_DEFAULT = 50;
 const settings = {
   roles: defaultRoles(),
   billing: 12, // fixed: acting credits count within the top 12 billed
   billingWeight: true, // fixed: top billing pulls hardest
   /** the one physics control: tight (people's films pull together) to loose (unrelated films push apart) */
-  spread: 40,
+  spread: SPREAD_DEFAULT,
   tension: 40, // derived from spread (see applySpread): how strongly each person's consecutive films pull together
   repulsion: 12, // derived from spread: how strongly unrelated films push each other apart
-  straightness: 40, // the Stiffness control (0-100): how strongly each film is pulled onto the straight path between its line neighbors
+  straightness: STRAIGHT_DEFAULT, // the Stiffness control (0-100): how strongly each film is pulled onto the straight path between its line neighbors
   landing: 150, // people on the landing view
   glow: true, // cel-style glow on lines and drop shadows on films
   studios: true, // production-company blobs behind the graph
@@ -391,8 +393,7 @@ function repelForce() {
 /** Stiffness, part 2: each connection point is nudged onto the straight path between its neighbors on the line. */
 function straightForce() {
   return (alpha: number) => {
-    const s = settings.straightness / 100;
-    if (!s) return;
+    const s = 0.3 + (settings.straightness / 100) * 0.9; // (the gauge's 0-100: from 0.3 to 1.2)
     for (const [l, f] of pathPts) {
       const o = pathOff.get(l)!;
       for (let i = 1; i < f.length - 1; i++) {
@@ -483,7 +484,13 @@ function applyLayoutX() {
   if (xOrder.length) {
     const t0 = xOrder[0].t;
     const xAt = (t: number) => ((t - t0) / 3.156e10) * YEAR_W;
-    for (const n of xOrder) n.fx = n.x = xAt(n.t);
+    // (films released the same day sit a sliver apart, so a line from one to the other is a steep curve rather than
+    // a vertical jump with a corner at each end)
+    let prev: FilmNode | null = null;
+    for (const n of xOrder) {
+      n.fx = n.x = prev && prev.t === n.t ? prev.x! + 1 : xAt(n.t); // (only the same day: nothing else shifts)
+      prev = n;
+    }
     const first = xOrder[0].year - 1, last = xOrder[xOrder.length - 1].year + 1;
     for (let y = first; y <= last; y++) {
       const a = xAt(Date.UTC(y, 0, 1)), b = xAt(Date.UTC(y + 1, 0, 1));
@@ -513,6 +520,18 @@ function startSimulation(prevY: Map<string, number>, alpha?: number) {
     n.y = prevY.get(n.m.id) ?? (seed.get(n) ?? 0) + (Math.random() - 0.5) * 6;
     n.vy = 0;
   }
+  // carrying on from an earlier layout (a role switched on, say): a film new to it starts at the height of the
+  // nearest film (in time) it shares a line with that was already placed, not at a random height far off, which
+  // the settling layout had no time to bring back (it left lines spiking out to them)
+  if (prevY.size)
+    for (const n of graph.nodes) {
+      if (prevY.has(n.m.id)) continue;
+      let best: FilmNode | null = null;
+      for (const l of n.lines)
+        for (const o of l.films)
+          if (prevY.has(o.m.id) && (!best || Math.abs(o.t - n.t) < Math.abs(best.t - n.t))) best = o;
+      if (best) n.y = prevY.get(best.m.id)! + (Math.random() - 0.5) * 6;
+    }
   computeKeyFilms();
   linePos = new Map([...pathPts].map(([l, f]) => [l, new Map(f.map((n, i) => [n, i]))]));
   pathOff = new Map([...pathPts].map(([l, f]) => [l, new Float64Array(f.length)]));
@@ -1297,12 +1316,16 @@ function draw() {
   // already stand out in the cut-out, with their titles.)
   const isoCo = isoCenter();
   const coFilms = isoCo?.type === "company" ? new Set(companyFilms(isoCo.name).map((n) => n.m.id)) : null; // (by id: views copy nodes)
+  // (a franchise's view: a film outside it where two of its people worked together is a full plate, not dots)
+  const isoFranchise = isoCo?.type === "company" && isFranchise(isoCo.name);
   const dotted = (n: FilmNode) =>
-    !!coFilms && !coFilms.has(n.m.id) && !(hover?.type === "film" && hover.n.m.id === n.m.id) && !held.some((t) => t.type === "film" && t.n.m.id === n.m.id);
+    !!coFilms && !coFilms.has(n.m.id) && !(isoFranchise && n.lines.length >= 2) &&
+    !(hover?.type === "film" && hover.n.m.id === n.m.id) && !held.some((t) => t.type === "film" && t.n.m.id === n.m.id);
+  const DOT_R = Math.max(2.2, r * 0.42); // (a dotted film's dot: its outer edge)
   const dimmed = (n: FilmNode) => (anyFocus && !inFocus(n)) || (settings.dim && !n.m.user.played);
   const plated = (n: FilmNode) => inView(n) && !dotted(n);
   if (coFilms) {
-    const dr = Math.max(2.2, r * 0.42); // (the outer edge, for both: a hollow one's outline is drawn inside it)
+    const dr = DOT_R; // (the outer edge, for both: a hollow one's outline is drawn inside it)
     for (const n of graph.nodes) {
       if (!inView(n) || !dotted(n)) continue;
       const x0 = sx(n), seen = n.m.user.played && !n.m.external;
@@ -1424,8 +1447,10 @@ function draw() {
     const placed = labels.placeAlong(l.name, c.xs[0] - (n > 1 ? 0 : r), c.ys[0], f0x, f0y, "start", color, font, asLine(l), lead, cost, l.films[0], lAlpha, lWidth, lStyle);
     if (n > 1) {
       const [f1x, f1y] = dir(c.ms[n - 1]);
-      // the leader starts where the line comes out from over its last film's plate (see drawExits)
-      const [ex, ey] = plateExit(l.films[l.films.length - 1], c.xs[n - 1], c.ys[n - 1], f1x, f1y, r);
+      // the leader starts where the line comes out from over its last film's plate (see drawExits), or at the
+      // edge of its dot where it ends at one (a film outside a studio's or franchise's view)
+      const last = l.films[l.films.length - 1];
+      const [ex, ey] = dotted(last) ? [c.xs[n - 1] + f1x * DOT_R, c.ys[n - 1] + f1y * DOT_R] : plateExit(last, c.xs[n - 1], c.ys[n - 1], f1x, f1y, r);
       labels.placeAlong(l.name, ex, ey, f1x, f1y, "end", color, font, asLine(l), lead, cost, l.films[l.films.length - 1], lAlpha, lWidth, lStyle);
     }
     return placed;
@@ -1436,6 +1461,8 @@ function draw() {
   // lines. If that one would overlap another title, the other direction is tried.
   const placeTitle = (n: FilmNode, color: string, font = titleFont, onTop = false, inverted = false) => {
     if (labels.hasTitle(n.m.id)) return true;
+    // inverted, as the film is in its own graph: a pinned film, and a franchise's films in its view
+    inverted ||= held.some((t) => t.type === "film" && t.n.m.id === n.m.id) || (isoFranchise && !!coFilms?.has(n.m.id));
     const gap = 7; // clear of the film's backing
     const at = (dir: "up" | "down") => [sx(n) + gap * 0.6, dir === "up" ? sy(n) - plateHalfH(n) - gap : sy(n) + plateHalfH(n) + gap] as const;
     // while the layout is solving, reuse the decision made when it started (see labelPlan)
@@ -1524,30 +1551,28 @@ function draw() {
       nameFilter = null;
       labels.noPlan = true;
     }
-    // titles, the same in every view: someone hovered, their whole filmography and nothing else; otherwise one
-    // held person's films, or where two or more held people meet. A hovered film: everyone on it's filmographies
-    // (a held film counts as holding everyone on it; in a person's graph, they count as held too as soon as anyone
-    // is: holding one other person titles only where the two meet)
-    const heldLines = [...new Set([
-      ...held.flatMap((t) => (t.type === "line" ? [t.line] : t.n.lines)),
-      ...(iso?.type === "line" && held.length ? [graph.byPerson.get(iso.key)].filter((l): l is Line => !!l) : []),
-    ])];
-    let films: FilmNode[];
-    if (hover?.type === "line") films = hover.line.films;
-    else if (hover?.type === "film") {
-      // a hovered film: its title, then the whole filmography of everyone on it (and nothing else)
-      if (inView(hover.n)) placeTitle(hover.n, colors.text, `600 11px ${TF}`);
-      films = [...new Set(hover.n.lines.flatMap((l) => l.films))].sort((a, b) => a.t - b.t);
-    } else {
-      films =
-        heldLines.length === 1
-          ? heldLines[0].films
-          : [...new Set(heldLines.flatMap((l) => l.films))]
-              .filter((n) => n.lines.filter((l) => heldLines.includes(l)).length >= 2)
-              .sort((a, b) => a.t - b.t); // (in release order, whatever order they were held in)
+    // titles, the same in every view: one held person's films, or where two or more held people meet (a held film
+    // counts as holding everyone on it; in a person's graph, they count as held too as soon as anyone is: holding
+    // one other person titles only where the two meet). Hovering shows just what pinning it would (the held, and
+    // it), its own title first, in the same size and place as at rest.
+    const owner = iso?.type === "line" ? graph.byPerson.get(iso.key) : undefined;
+    const linesOf = (ts: Target[]) => [...new Set([...ts.flatMap((t) => (t.type === "line" ? [t.line] : t.n.lines)), ...(owner && ts.length ? [owner] : [])])];
+    const meeting = (ls: Line[]) =>
+      ls.length === 1
+        ? ls[0].films
+        : [...new Set(ls.flatMap((l) => l.films))]
+            .filter((n) => n.lines.filter((l) => ls.includes(l)).length >= 2)
+            .sort((a, b) => a.t - b.t); // (in release order, whatever order they were held in)
+    const pinnedToo = hover && !held.some((h) => sameTarget(h, hover!)) ? [...held, hover] : held;
+    if (hover?.type === "film" && inView(hover.n)) {
+      labels.noPlan = false; // (where its title was at rest)
+      placeTitle(hover.n, colors.text);
+      labels.noPlan = !!iso;
     }
+    for (const t of held) if (t.type === "film" && inView(t.n)) placeTitle(t.n, colors.text); // (pinned films' titles first)
+    const films = meeting(linesOf(pinnedToo));
     for (const l of [...ordered].reverse()) placeName(l, nameFont, colors.text, 6);
-    for (const n of films) if (inView(n)) placeTitle(n, colors.text, `600 10px ${TF}`);
+    for (const n of films) if (inView(n)) placeTitle(n, colors.text);
   } else placeBaseLabels();
 
   labels.flush(() => {
@@ -1581,6 +1606,8 @@ function draw() {
   if (hoverAnimating()) requestDraw();
 }
 
+/** The most a graph's heights are stretched to fill the screen (see fitAll). */
+const MAX_ASPECT = 12;
 /** The zoom level at which the whole graph fits; label budgets grow as you zoom in past it. */
 let fitK = 1;
 /** The view fitAll last framed the whole graph in (what a company's large name is sized and placed for). */
@@ -2690,6 +2717,8 @@ function filmHtml(n: FilmNode) {
     imdbId && `<a href="https://www.imdb.com/title/${imdbId}/" target="_blank" rel="noopener">IMDb</a>`,
     !m.external && lib.server && `<a href="${lib.server}/web/#/details?id=${m.id}" target="_blank" rel="noopener">Jellyfin</a>`,
   ].filter(Boolean).join("");
+  // the franchises it's part of (each a link to its view)
+  const partOf = m.tmdb ? [...franchises].filter(([, ids]) => ids.has(m.tmdb!)).map(([name]) => name) : [];
   const top = `
     ${credits("director", 4) ? `<p class="who-line">${credits("director", 4)}</p>` : ""}
     ${companies.map((c) => `<p class="who-line co">${link(c)}</p>`).join("")}
@@ -2708,6 +2737,7 @@ function filmHtml(n: FilmNode) {
       ${row("casting", "Casting", credits("casting", 3))}
       ${row("vfx", "VFX", credits("vfx", 3))}
       ${row("actor", "Cast", credits("actor", 12))}
+      ${row(null, "Part of", partOf.map((f) => `<a href="#" class="person" data-company="${esc(f)}">${esc(f)}</a>`).join(", "))}
       ${row(null, "Critics", m.critic != null ? `${m.critic}%` : "")}
     </dl>
     </div>`;
@@ -2861,9 +2891,41 @@ panelBody.addEventListener("click", (e) => {
   const a = (e.target as HTMLElement).closest<HTMLAnchorElement>("a[data-line], a[data-film]");
   if (!a) return;
   e.preventDefault();
+  const t = panelTarget(a);
+  // (someone or something not in this graph: nothing to pin, so it's opened instead)
+  if (!t) return openPanelLink(a);
+  // a second tap on what's pinned opens it (phones don't reliably send double-clicks: see hitAt)
+  if (touchInput && held.length && sameTarget(held[held.length - 1], t)) return openPanelLink(a);
+  // pinned (or let go) as clicking it in the graph does; the panel stays as it is
+  studioPinned = null;
+  const i = held.findIndex((h) => sameTarget(h, t));
+  select(i >= 0 ? held.filter((_, j) => j !== i) : [...held, t], false);
+});
+// Names and films in the panel act as in the graph: hovering one highlights it there, clicking pins it,
+// double-clicking opens its graph.
+/** A panel link's film or person in the current graph (null if they aren't in it). */
+function panelTarget(a: HTMLElement): Target | null {
+  if (a.dataset.line) {
+    const line = graph.byPerson.get(a.dataset.line);
+    return line ? { type: "line", line } : null;
+  }
+  const n = a.dataset.film ? graph.byFilm.get(a.dataset.film) : undefined;
+  return n ? { type: "film", n } : null;
+}
+function openPanelLink(a: HTMLElement) {
   if (a.dataset.line) goPerson(a.dataset.line);
   else go({ type: "film", n: fullGraph.byFilm.get(a.dataset.film!)! });
+}
+panelBody.addEventListener("dblclick", (e) => {
+  const a = (e.target as HTMLElement).closest<HTMLAnchorElement>("a[data-line], a[data-film]");
+  if (a) openPanelLink(a);
 });
+panelBody.addEventListener("pointerdown", (e) => (touchInput = e.pointerType === "touch"));
+panelBody.addEventListener("mouseover", (e) => {
+  const a = (e.target as HTMLElement).closest<HTMLAnchorElement>("a[data-line], a[data-film]");
+  requestHover(a ? panelTarget(a) : null);
+});
+panelBody.addEventListener("mouseleave", () => requestHover(null));
 
 /** Panel for the isolation's center, always drawn from the full graph so it lists complete credits. */
 function showDetails(c: IsoCenter | null) {
@@ -3007,10 +3069,15 @@ function fitAll(duration = 0, fromLabels = false) {
   const k = Math.max(1e-4, (W - l - r) / worldW);
   fitK = k;
   const { mid, h } = yExtent(graph.nodes, !trail.length);
-  aspect = Math.max(1e-3, (H - AXIS_H - t - b) / (h * k));
+  // heights stretched to fill the space, but only so far: a graph that's nearly flat (its lines all within a few
+  // units of each other) would otherwise be stretched dozens of times over, magnifying every small wobble into a
+  // spike. (Usual views stretch 5-11 times.) One that doesn't fill the space is centered in it.
+  const room = H - AXIS_H - t - b;
+  aspect = Math.min(MAX_ASPECT, Math.max(1e-3, room / (h * k)));
   rebuildQuadtree();
   const x0 = Math.min(...graph.nodes.map((n) => n.x!));
-  const view = d3.zoomIdentity.translate(l - k * x0, AXIS_H + t - k * aspect * (mid - h / 2)).scale(k);
+  const spare = Math.max(0, room - h * k * aspect) / 2;
+  const view = d3.zoomIdentity.translate(l - k * x0, AXIS_H + t + spare - k * aspect * (mid - h / 2)).scale(k);
   homeView = view;
   setView(view, duration, () => {
     // then measure the labels (see fitLabels) — only once the layout has (nearly) settled, so the view
@@ -3148,6 +3215,7 @@ const isoName = (c: IsoCenter) =>
 /** Display the graph for the end of the trail (or the full graph) and simulate it. */
 function showLevel(push: boolean) {
   studioPinned = null; // a clicked company zone is let go when the view changes
+  resetPhysics(); // (every graph starts from the default tension and stiffness)
   const c = isoCenter();
   const sub = c ? isolateGraph(fullGraph, c, { minShared: collabOf(c), companyFilms }) : null;
   if (graph === landing && sub) fullView = { t: transform, aspect };
@@ -3229,16 +3297,17 @@ function dropdown(o: { btn: HTMLElement; menu: HTMLElement; fill: () => string; 
 }
 
 function renderTrail() {
-  $("trail").hidden = trail.length === 0;
-  // "History: [current ▾]"
-  const cur = isoCenter();
+  // "Back: [previous ▾]": the view before this one (Back goes there; the menu lists them all)
+  $("trail").hidden = trail.length < 2;
+  const prev = trail[trail.length - 2];
   const btn = $("historyBtn");
-  btn.textContent = cur ? isoName(cur) : "";
+  btn.textContent = prev ? isoName(prev) : "";
   btn.title = btn.textContent;
   historyMenu?.refresh();
 }
-/** The History menu: recent films, people and studios, newest (the current view) first, each with what it is;
- *  choosing one goes to it just as if chosen afresh (it moves to the top; nothing is dropped). */
+/** The Back menu: recent films, people and studios, newest (the current view) first, each with what it is;
+ *  choosing one goes to it just as if chosen afresh (it moves to the top; nothing is dropped). "Back:" itself goes
+ *  to the one before the current view. */
 let historyMenu: { refresh: () => unknown } | undefined;
 function bindHistory() {
   const kind = (c: IsoCenter) =>
@@ -3247,9 +3316,19 @@ function bindHistory() {
       : c.type === "company"
         ? isFranchise(c.name) ? "Franchise" : "Studio"
         : ROLE_LABEL[fullGraph.byPerson.get(c.key)!.kind].replace(/\b[a-z]/g, (x) => x.toUpperCase());
+  const goTo = (i: number) => {
+    const c = trail[i];
+    if (!c) return;
+    if (c.type === "company") return goCompany(c.name);
+    const t: Target | null =
+      c.type === "film"
+        ? fullGraph.byFilm.has(c.id) ? { type: "film", n: fullGraph.byFilm.get(c.id)! } : null
+        : fullGraph.byPerson.has(c.key) ? { type: "line", line: fullGraph.byPerson.get(c.key)! } : null;
+    if (t) isolateCenter(t);
+  };
+  $("historyLabel").addEventListener("click", () => goTo(trail.length - 2));
   historyMenu = dropdown({
     btn: $("historyBtn"),
-    also: [$("historyLabel")],
     menu: $("historyMenu"),
     align: true,
     fill: () =>
@@ -3257,16 +3336,7 @@ function bindHistory() {
         .map((c, i) => `<li><button type="button" data-pick="${i}" ${i === trail.length - 1 ? 'aria-current="true"' : ""}>${esc(isoName(c))}<span class="n">${kind(c)}</span></button></li>`)
         .reverse()
         .join(""),
-    pick: (v) => {
-      const c = trail[+v];
-      if (!c) return;
-      if (c.type === "company") return goCompany(c.name);
-      const t: Target | null =
-        c.type === "film"
-          ? fullGraph.byFilm.has(c.id) ? { type: "film", n: fullGraph.byFilm.get(c.id)! } : null
-          : fullGraph.byPerson.has(c.key) ? { type: "line", line: fullGraph.byPerson.get(c.key)! } : null;
-      if (t) isolateCenter(t);
-    },
+    pick: (v) => goTo(+v),
   });
 }
 
@@ -3444,12 +3514,8 @@ function save() {
   } catch {}
 }
 function restore() {
-  try {
-    const s = JSON.parse(localStorage.getItem(STORE_KEY) || "{}");
-    // (roles and the Random role aren't restored: every visit starts with the default four, and a random director;
-    // Back and Forward still restore the roles)
-    Object.assign(settings, typeof s.spread === "number" ? { spread: s.spread } : {}, typeof s.straightness === "number" ? { straightness: s.straightness } : {});
-  } catch {}
+  // (nothing saved is put back any more: every visit starts with the default four roles and a random director, and
+  // every graph with the default tension and stiffness; Back and Forward still restore the roles)
   // everyone with 3+ credits in a role; actors within the top 5 billed
   for (const k of ROLES) settings.roles[k].min = defaultRoles()[k].min;
   applySpread();
@@ -3461,10 +3527,18 @@ function restore() {
   }
 }
 
-/** Tension and repulsion from the one Spread control (40 = the old defaults: tension 40, repulsion 12). */
+/** Tension and repulsion from the one Spread control (10, tightest: tension 70; 100, loosest: tension 25; the
+ *  default, 30: tension 60, repulsion 12). */
 function applySpread() {
-  settings.tension = 60 - settings.spread / 2;
-  settings.repulsion = settings.spread * 0.3;
+  settings.tension = 75 - settings.spread / 2;
+  settings.repulsion = (settings.spread + 10) * 0.3;
+}
+/** Back to the physics controls' starting points (for a new graph). */
+function resetPhysics() {
+  settings.spread = SPREAD_DEFAULT;
+  settings.straightness = STRAIGHT_DEFAULT;
+  applySpread();
+  syncTension();
 }
 
 /** The Tension gauge: where the spread sits between its ends (10, tightest, and 100, loosest), and the buttons
@@ -3487,7 +3561,7 @@ function syncControls() {
 /** Collaborator threshold chosen by hand for a person's view, by view (otherwise automatic: see isolateGraph). */
 const collabFor = new Map<string, number>();
 const collabOf = (c: IsoCenter | null) => (c ? collabFor.get(isoKey(c)) : undefined);
-/** The Collaborators slider shows the current person view's threshold (automatic or chosen); off elsewhere. */
+/** The Collaborations control shows the current person view's threshold (automatic or chosen); off elsewhere. */
 function syncCollab() {
   const min = (graph as Graph & { minShared?: number })?.minShared;
   $<HTMLButtonElement>("collabLess").disabled = min === undefined || min <= 2;
@@ -3836,11 +3910,26 @@ function bindControls() {
   picker("franchiseBtn", "franchiseMenu", () => franchiseList().sort((a, b) => a.name.replace(/^(The|A) /, "").localeCompare(b.name.replace(/^(The|A) /, ""))));
 }
 
+/** Whether a film's or person's graph would show more than the one person (with the roles now switched on). */
+function viable(t: Target) {
+  const c = toIso(t);
+  const g = isolateGraph(fullGraph, c, { minShared: collabOf(c), companyFilms });
+  return !!g && g.lines.length >= 2;
+}
+/** One of `pool` at random whose graph shows more than one person (any, if a few dozen tries find none). */
+function randomViable(pool: Target[]): Target | null {
+  if (!pool.length) return null;
+  for (let i = 0; i < 40; i++) {
+    const t = pool[Math.floor(Math.random() * pool.length)];
+    if (viable(t)) return t;
+  }
+  return pool[Math.floor(Math.random() * pool.length)];
+}
 /** A film with a few people on it, or someone with a career here, at random. */
 function randomFilm(): Target | null {
   const cur = isoCenter();
   const films = fullGraph.nodes.filter((n) => !n.m.external && n.lines.length >= 4 && !(cur?.type === "film" && cur.id === n.m.id));
-  return films.length ? { type: "film", n: films[Math.floor(Math.random() * films.length)] } : null;
+  return randomViable(films.map((n) => ({ type: "film", n })));
 }
 /** Someone with a career here; with a role, someone with 3+ credits in it. */
 function randomPerson(role?: Kind): Target | null {
@@ -3848,14 +3937,15 @@ function randomPerson(role?: Kind): Target | null {
   // (never the person already showing: picking them again would look like nothing happened)
   // (only people with 3+ covered films: lines can come from uncovered films alone, but random picks don't)
   const people = fullGraph.lines.filter((l) => (role ? l.credits[role] >= 3 : l.total >= 3) && !(cur?.type === "line" && cur.key === l.key));
-  return people.length ? { type: "line", line: people[Math.floor(Math.random() * people.length)] } : null;
+  // (never someone whose graph would be just them)
+  return randomViable(people.map((line) => ({ type: "line", line })));
 }
 
 /** Where a visit starts when the link names nowhere: someone who's mainly a director, with 3+ films here
  *  (anyone, if there are none). */
 function randomStart(): Target | null {
   const ds = fullGraph.lines.filter((l) => l.kind === "director" && l.credits.director >= 3);
-  return ds.length ? { type: "line", line: ds[Math.floor(Math.random() * ds.length)] } : randomPerson();
+  return ds.length ? randomViable(ds.map((line) => ({ type: "line", line }))) : randomPerson();
 }
 
 const initialHash = location.hash; // captured before the first rebuild clears the selection
