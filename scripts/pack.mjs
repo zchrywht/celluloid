@@ -1,0 +1,50 @@
+// The files the app loads, packed small, into site/<db>/ (which Vite serves and builds from; data/ keeps the full
+// files and every cache, none of which the browser needs).
+//   - films lose what the app never shows (overviews, taglines, genres, countries, tags, characters)
+//   - each film's credits become [person, type] index pairs into a table of people ([id, name]) and of types,
+//     instead of repeating everyone's id, name and role name on every credit (src/main.ts: unpack)
+//   - everything else is copied as is, minified
+// Run by `npm run dev` and `npm run build` (predev/prebuild), so site/ is never stale.
+// Usage: node scripts/pack.mjs   (every corpus in data/ with a movies.json)
+import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { ROOT, DATA } from "./db.mjs";
+
+const SITE = join(ROOT, "site");
+const FILES = ["movies", "external", "imdb", "companies", "runtimes", "posters", "people", "franchises", "studios", "distributors"];
+const UNSHOWN = ["overview", "tagline", "genres", "countries", "tags"];
+
+/** Pack a list of films in place; returns the tables their credits now point into. */
+function packFilms(films) {
+  const people = [], types = [];
+  const pi = new Map(), ti = new Map();
+  for (const f of films) {
+    for (const k of UNSHOWN) delete f[k];
+    f.people = (f.people ?? []).map((p) => {
+      if (!pi.has(p.id)) pi.set(p.id, people.push([p.id, p.name]) - 1);
+      if (!ti.has(p.type)) ti.set(p.type, types.push(p.type) - 1);
+      return [pi.get(p.id), ti.get(p.type)];
+    });
+  }
+  return { people, types };
+}
+
+let total = 0, before = 0;
+for (const db of readdirSync(DATA)) {
+  const dir = join(DATA, db);
+  if (!statSync(dir).isDirectory() || !existsSync(join(dir, "movies.json"))) continue;
+  mkdirSync(join(SITE, db), { recursive: true });
+  for (const name of FILES) {
+    const file = join(dir, `${name}.json`);
+    if (!existsSync(file)) continue;
+    const raw = readFileSync(file, "utf8");
+    const d = JSON.parse(raw);
+    if (name === "movies") d.credits = packFilms(d.movies);
+    if (name === "external" || name === "franchises") d.credits = packFilms(Object.values(d.films));
+    const out = JSON.stringify(d);
+    writeFileSync(join(SITE, db, `${name}.json`), out);
+    before += raw.length;
+    total += out.length;
+  }
+}
+console.log(`pack: site/ written, ${(before / 1e6).toFixed(1)} MB -> ${(total / 1e6).toFixed(1)} MB`);

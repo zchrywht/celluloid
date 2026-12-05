@@ -2752,8 +2752,8 @@ function companyHtml(name: string) {
     </div>`;
 }
 
-/** Birth/death years, biography and photo per person (scripts/people.mjs -> data/<db>/people.json). */
-type PersonInfo = { born: number | null; died: number | null; bio: string | null; photo: string | null; tmdb?: string };
+/** Birth/death years and photo per person (scripts/people.mjs -> data/<db>/people.json). */
+type PersonInfo = { born: number | null; died: number | null; photo: string | null; tmdb?: string };
 let peopleInfo: Record<string, PersonInfo> = {};
 /** TMDB poster path per film (scripts/posters.mjs -> data/<db>/posters.json). */
 let posters: Record<string, string> = {};
@@ -2805,12 +2805,6 @@ function lineHtml(l: Line) {
 }
 
 panelBody.addEventListener("click", (e) => {
-  const more = (e.target as HTMLElement).closest<HTMLAnchorElement>("a.bio-more");
-  if (more) {
-    e.preventDefault();
-    more.parentElement!.textContent = more.dataset.full!;
-    return;
-  }
   const co = (e.target as HTMLElement).closest<HTMLAnchorElement>("a[data-company]");
   if (co) {
     e.preventDefault();
@@ -3119,12 +3113,6 @@ function isolateCenter(t: Target) {
   } else showDetails(c);
 }
 
-/** Keep the first `depth` isolations (0 = back to everything). */
-function goToLevel(depth: number) {
-  if (depth === trail.length) return;
-  trail = trail.slice(0, depth);
-  showLevel(true);
-}
 
 /**
  * A dropdown menu: its button (and any `also`) opens and closes it, filled afresh by `fill` each time; choosing an
@@ -3365,7 +3353,6 @@ addEventListener("keydown", (e) => {
   const tag = document.activeElement?.tagName;
   if (tag === "INPUT" || tag === "SELECT") return;
   if (e.key === "Escape" && held.length) select([]);
-  else if (e.key === "Escape" && trail.length > 1) goToLevel(trail.length - 1);
   if (e.key === "/") {
     e.preventDefault();
     q.focus();
@@ -3733,6 +3720,13 @@ function bindControls() {
     },
   });
   $("randomPerson").addEventListener("click", pick);
+  // the wordmark starts over: a director at random, with no history behind them
+  $("home").addEventListener("click", () => {
+    const t = randomStart();
+    if (!t) return;
+    trail = [toIso(t)];
+    showLevel(true);
+  });
   bindHistory();
 
   // the Roles panel's studio and franchise rows: each a menu (studios as in search: 5+ films, 2+ directors, most
@@ -3860,6 +3854,17 @@ function allMovies(): Movie[] {
 }
 
 // ---------- boot ----------
+/** Films' credits as site/ ships them (scripts/pack.mjs: [person, type] index pairs into tables of people and
+ *  types) turned back into { id, name, type }. Files without the tables (data/ served as is) pass through. */
+type Packed = { credits?: { people: [string, string][]; types: string[] } };
+function unpack(d: Packed | null, films: (d: any) => { people: unknown }[]) {
+  if (!d?.credits) return d;
+  const { people, types } = d.credits;
+  for (const f of films(d)) f.people = (f.people as [number, number][]).map(([p, t]) => ({ id: people[p][0], name: people[p][1], type: types[t] }));
+  delete d.credits;
+  return d;
+}
+
 async function init() {
   restore();
   readColors();
@@ -3872,27 +3877,28 @@ async function init() {
   });
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", readColors);
   try {
-    const res = await fetch(`/${DB}/movies.json`);
-    if (!res.ok) throw new Error(`${res.status}`);
-    lib = await res.json();
-    const ext = await fetch(`/${DB}/external.json`).catch(() => null);
-    if (ext?.ok) loadExternals(await ext.json());
-    const im = await fetch(`/${DB}/imdb.json`).catch(() => null);
-    if (im?.ok) imdbByTmdb = await im.json();
-    const co = await fetch(`/${DB}/companies.json`).catch(() => null);
-    if (co?.ok) companiesByTmdb = await co.json();
-    const rt = await fetch(`/${DB}/runtimes.json`).catch(() => null);
-    if (rt?.ok) runtimes = await rt.json();
-    const pst = await fetch(`/${DB}/posters.json`).catch(() => null);
-    if (pst?.ok) posters = await pst.json();
-    const ppl = await fetch(`/${DB}/people.json`).catch(() => null);
-    if (ppl?.ok) peopleInfo = await ppl.json();
-    const frs = await fetch(`/${DB}/franchises.json`).catch(() => null);
-    if (frs?.ok) loadFranchises(await frs.json());
-    const sti = await fetch(`/${DB}/studios.json`).catch(() => null);
-    if (sti?.ok) studioInfo = await sti.json();
-    const dist = await fetch(`/${DB}/distributors.json`).catch(() => null);
-    assignStudios([...lib.movies, ...externals], dist?.ok ? await dist.json() : null);
+    // every file at once (only movies.json is required); then each loaded in the order they depend on
+    const get = (name: string) =>
+      fetch(`/${DB}/${name}.json`)
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null);
+    const [movies, ext, im, co, rt, pst, ppl, frs, sti, dist] = await Promise.all(
+      ["movies", "external", "imdb", "companies", "runtimes", "posters", "people", "franchises", "studios", "distributors"].map(get),
+    );
+    if (!movies) throw new Error(`no ${DB}/movies.json`);
+    unpack(movies, (d) => d.movies);
+    unpack(ext, (d) => Object.values(d.films));
+    unpack(frs, (d) => Object.values(d.films));
+    lib = movies;
+    if (ext) loadExternals(ext);
+    if (im) imdbByTmdb = im;
+    if (co) companiesByTmdb = co;
+    if (rt) runtimes = rt;
+    if (pst) posters = pst;
+    if (ppl) peopleInfo = ppl;
+    if (frs) loadFranchises(frs);
+    if (sti) studioInfo = sti;
+    assignStudios([...lib.movies, ...externals], dist);
   } catch (e) {
     console.error(e); // (don't swallow it: a failure here leaves the page without a graph or working controls)
     $<HTMLInputElement>("q").placeholder = `Couldn’t load data/${DB}/movies.json`;

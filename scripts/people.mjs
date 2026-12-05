@@ -1,7 +1,7 @@
 // Birth and death years, a short biography and a photo for everyone who can get a line in a corpus (3+ credits in any role, plus pinned
 // directors and their regulars), from TMDB. People are matched to TMDB by id where the corpus uses TMDB ids
 // ("tmdb-123"), otherwise by name against the cached TMDB credits of one of their films.
-// Writes data/<db>/people.json: { "<person id>": { born, died, bio, photo } } where photo is a TMDB image path
+// Writes data/<db>/people.json: { "<person id>": { born, died, photo, tmdb } } where photo is a TMDB image path
 // (the app loads it from TMDB's image CDN, https://image.tmdb.org/t/p/w185<photo>). TMDB answers are cached in
 // data/tmdb-people/.
 // Usage: node scripts/people.mjs [--db jellyfin]
@@ -83,11 +83,11 @@ await Promise.all(
     while (i < todo.length) {
       const [id, t] = todo[i++];
       const p = await person(t);
-      if (p && (p.birthday || p.deathday || p.bio || p.photo))
+      // (biographies stay in the cache: the app doesn't show them, and they were most of the file)
+      if (p && (p.birthday || p.deathday || p.photo))
         out[id] = {
           born: p.birthday ? +p.birthday.slice(0, 4) : null,
           died: p.deathday ? +p.deathday.slice(0, 4) : null,
-          bio: p.bio,
           photo: p.photo,
           tmdb: t,
         };

@@ -323,7 +323,6 @@ kbd {
 .sheet td:first-child { display: flex; align-items: center; }
 .sheet tr.total td { display: table-cell; border-top: 1px solid var(--ink); border-bottom: 0; color: var(--muted); }
 .bio { margin-top: 12px; line-height: 1.5; }
-.bio-more { font: var(--t-caps); letter-spacing: var(--t-caps-track); text-transform: uppercase; color: var(--muted); }
 .tip strong { font-family: var(--ui); }
 .panel, .sidebar { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 .tally { display: inline-flex; margin-right: 14px; font: var(--t-mono); color: var(--text); }
@@ -1042,3 +1041,7 @@ a.photo-frame { cursor: pointer; }
   margin-right: 14px;
   line-height: 1;
 }
+
+/* the wordmark is a button (start over), set like plain type */
+.wordmark { pointer-events: auto; }
+.wordmark button { font: inherit; letter-spacing: inherit; text-transform: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
