@@ -330,12 +330,23 @@ function syncPathOff() {
   }
 }
 
+/** The person whose graph it is, if it's a person's: their wire is stiffer than everyone else's (both parts of
+ *  stiffness pull SUBJECT_STIFF times as hard), so their career is easy to follow. */
+const SUBJECT_STIFF = 3;
+function subjectLine(): Line | undefined {
+  const c = isoCenter();
+  return c?.type === "line" ? graph.byPerson.get(c.key) : undefined;
+}
+const wireStiffness = (l: Line, subj: Line | undefined) => (l === subj ? SUBJECT_STIFF : 1);
+
 /** Stiffness, part 1: pulls each person's consecutive connection points toward the same height. */
 function tensionForce() {
   let links: PathLink[] = [];
   const force = (alpha: number) => {
+    const subj = subjectLine();
     for (const l of links) {
-      const k = Math.min(0.5, ((settings.tension / 100) * l.weight * alpha) / (1 + l.gapYears / 10)); // long gaps pull less
+      // long gaps pull less
+      const k = Math.min(0.5, ((settings.tension / 100) * l.weight * wireStiffness(l.line, subj) * alpha) / (1 + l.gapYears / 10));
       const dy = (l.b.y + l.off[l.i] - (l.a.y + l.off[l.i - 1])) * k * 0.5;
       l.a.vy! += dy;
       l.b.vy! -= dy;
@@ -394,13 +405,14 @@ function repelForce() {
 function straightForce() {
   return (alpha: number) => {
     const s = 0.3 + (settings.straightness / 100) * 0.9; // (the gauge's 0-100: from 0.3 to 1.2)
+    const subj = subjectLine();
     for (const [l, f] of pathPts) {
-      const o = pathOff.get(l)!;
+      const o = pathOff.get(l)!, w = s * wireStiffness(l, subj);
       for (let i = 1; i < f.length - 1; i++) {
         const a = f[i - 1], b = f[i], c = f[i + 1];
         const span = c.x! - a.x!;
         const wa = span > 1e-6 ? (c.x! - b.x!) / span : 0.5;
-        const d = (wa * (a.y + o[i - 1]) + (1 - wa) * (c.y + o[i + 1]) - (b.y + o[i])) * s * alpha * 0.5;
+        const d = (wa * (a.y + o[i - 1]) + (1 - wa) * (c.y + o[i + 1]) - (b.y + o[i])) * w * alpha * 0.5;
         b.vy! += d;
         a.vy! -= d * wa;
         c.vy! -= d * (1 - wa);
@@ -484,6 +496,8 @@ function applyLayoutX() {
   if (xOrder.length) {
     const t0 = xOrder[0].t;
     const xAt = (t: number) => ((t - t0) / 3.156e10) * YEAR_W;
+    // (films released the same day sit a sliver apart, so a line from one to the other is a steep curve rather than
+    // a vertical jump with a corner at each end)
     // (films released the same day sit a sliver apart, so a line from one to the other is a steep curve rather than
     // a vertical jump with a corner at each end)
     let prev: FilmNode | null = null;
