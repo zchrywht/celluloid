@@ -170,7 +170,10 @@ function readColors() {
 // moves. Each film is a small vertical bundle with one connection point per person on it, so lines pass
 // through a shared film side by side instead of piling onto one point.
 
-const SLOT_GAP = 3; // world units between connection points in a film's bundle (physics; drawn at a fixed px gap)
+/** World units between connection points in a film's bundle: the gap they're drawn at (fixed in pixels, see
+ *  slotGap) as it measures in the whole-graph view, so the physics straightens each line through the point where
+ *  it's actually drawn (set by fitAll). Slots themselves are kept in these units: 0 the middle, ±1 the next... */
+let slotW = 3;
 /** How far apart unrelated films push (world units). Up to the old maximum the slider sets strength; beyond
  *  that it extends reach instead, so high settings spread things out without kicking films hard. */
 const reach = () => 80 + Math.max(0, settings.repulsion - 40) * 2;
@@ -276,9 +279,9 @@ function placeInactive() {
   }
 }
 
-const off = (n: FilmNode, l: Line) => slots.get(n)?.get(l) ?? 0;
+const off = (n: FilmNode, l: Line) => (slots.get(n)?.get(l) ?? 0) * slotW;
 /** Half the height of a film's bundle. */
-const half = (n: FilmNode) => ((n.lines.length - 1) * SLOT_GAP) / 2;
+const half = (n: FilmNode) => ((n.lines.length - 1) * slotW) / 2;
 /** World y where line l passes through film n. */
 const py = (n: FilmNode, l: Line) => n.y + off(n, l);
 
@@ -300,7 +303,7 @@ function orderSlots(immediate = false) {
     };
     const order = [...n.lines].map((l) => ({ l, k: key(l) })).sort((a, b) => a.k - b.k || a.l.key.localeCompare(b.l.key));
     const m = new Map<Line, number>();
-    order.forEach(({ l }, i) => m.set(l, (i - (order.length - 1) / 2) * SLOT_GAP));
+    order.forEach(({ l }, i) => m.set(l, i - (order.length - 1) / 2));
     slotTarget.set(n, m);
     if (immediate || !slots.has(n)) slots.set(n, new Map(m));
   }
@@ -308,7 +311,7 @@ function orderSlots(immediate = false) {
 }
 /** Move each connection point a step toward its place in its film's order. */
 function easeSlots() {
-  const STEP = SLOT_GAP * 0.2;
+  const STEP = 0.2;
   let moved = false;
   for (const [n, target] of slotTarget) {
     const cur = slots.get(n)!;
@@ -325,8 +328,8 @@ function easeSlots() {
 /** Copy the slots' offsets into pathOff (after they change). */
 function syncPathOff() {
   for (const [l, f] of pathPts) {
-    const o = pathOff.get(l)!;
-    for (let i = 0; i < f.length; i++) o[i] = off(f[i], l);
+    const o = pathOff.get(l);
+    if (o) for (let i = 0; i < f.length; i++) o[i] = off(f[i], l);
   }
 }
 
@@ -717,11 +720,11 @@ function placeInactiveScreen() {
 }
 
 /** Dot radius at the current zoom. */
-const dotR = () => Math.max(1.4, Math.min(4.5, 1.6 * Math.sqrt(transform.k)));
+const dotR = (k = transform.k) => Math.max(1.4, Math.min(4.5, 1.6 * Math.sqrt(k)));
 /** Screen gap between connection points: fixed in pixels so films stay compact at any zoom or stretch. */
-const slotGap = () => 2 * dotR() + 1.2;
+const slotGap = (k = transform.k) => 2 * dotR(k) + 1.2;
 /** Screen y of where line l passes through film n (its connection point in the film's bundle). */
-const slotY = (n: FilmNode, l: Line) => sy(n) + (off(n, l) / SLOT_GAP) * slotGap();
+const slotY = (n: FilmNode, l: Line) => sy(n) + (slots.get(n)?.get(l) ?? 0) * slotGap();
 /** Screen half-height of a film's bundle. */
 const barHalf = (n: FilmNode) => ((n.lines.length - 1) / 2) * slotGap();
 
@@ -3088,6 +3091,8 @@ function fitAll(duration = 0, fromLabels = false) {
   // spike. (Usual views stretch 5-11 times.) One that doesn't fill the space is centered in it.
   const room = H - AXIS_H - t - b;
   aspect = Math.min(MAX_ASPECT, Math.max(1e-3, room / (h * k)));
+  slotW = slotGap(k) / (k * aspect);
+  syncPathOff();
   rebuildQuadtree();
   const x0 = Math.min(...graph.nodes.map((n) => n.x!));
   const spare = Math.max(0, room - h * k * aspect) / 2;
@@ -3227,9 +3232,9 @@ const isoName = (c: IsoCenter) =>
   c.type === "film" ? fullGraph.byFilm.get(c.id)!.m.title : c.type === "company" ? studioLabel(c.name) : fullGraph.byPerson.get(c.key)!.name;
 
 /** Display the graph for the end of the trail (or the full graph) and simulate it. */
-function showLevel(push: boolean) {
+function showLevel(push: boolean, keepPhysics = false) {
   studioPinned = null; // a clicked company zone is let go when the view changes
-  resetPhysics(); // (every graph starts from the default tension and stiffness)
+  if (!keepPhysics) resetPhysics(); // (every graph starts from the default tension and stiffness; not a reloaded one)
   const c = isoCenter();
   const sub = c ? isolateGraph(fullGraph, c, { minShared: collabOf(c), companyFilms }) : null;
   if (graph === landing && sub) fullView = { t: transform, aspect };
@@ -3527,11 +3532,19 @@ function save() {
     localStorage.setItem(STORE_KEY, JSON.stringify(settings));
   } catch {}
 }
+/** Whether this page load put back the settings from before a reload (see restore). */
+let restored = false;
 function restore() {
-  // (nothing saved is put back any more: every visit starts with the default four roles and a random director, and
-  // every graph with the default tension and stiffness; Back and Forward still restore the roles)
-  // everyone with 3+ credits in a role; actors within the top 5 billed
-  for (const k of ROLES) settings.roles[k].min = defaultRoles()[k].min;
+  // a reload puts back what was on screen: the browser keeps each history entry's state (see writeHash) across a
+  // refresh. A fresh visit has none, so it starts with the default four roles and a random director.
+  const st = history.state as HistState | null;
+  restored = !!st?.settings;
+  if (st?.settings) {
+    try {
+      Object.assign(settings, JSON.parse(st.settings));
+      for (const [k, v] of st.collab ?? []) collabFor.set(k, v);
+    } catch {}
+  } else for (const k of ROLES) settings.roles[k].min = defaultRoles()[k].min; // everyone with 3+ credits in a role; actors within the top 5 billed
   applySpread();
   // debug: ?set=repulsion:100,minDist:20 overrides numeric settings for this page load
   for (const pair of (new URLSearchParams(location.search).get("set") ?? "").split(",")) {
@@ -3971,7 +3984,7 @@ function restoreSelection() {
     const t = randomStart();
     if (t) trail = [toIso(t)];
   }
-  if (trail.length) showLevel(false);
+  if (trail.length) showLevel(false, restored);
 }
 
 // ---------- films not in the library ----------
@@ -4103,6 +4116,7 @@ async function init() {
   }
   if (lib.name) document.title = `Celluloid · ${lib.name}`;
   bindControls();
+  syncControls(); // (the roles and gauges as restored)
   resize();
   rebuild();
   d3.select(canvas).call(zoom).on("dblclick.zoom", null);
