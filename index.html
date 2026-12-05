@@ -30,12 +30,16 @@
           <button id="historyBtn" type="button" class="role-pick" aria-haspopup="true" aria-expanded="false" aria-label="Recent films and people"></button>
           <ul id="historyMenu" class="role-menu company-menu" aria-label="Recent films and people" hidden></ul>
         </div>
+        <!-- (narrow screens only: the roles and layout controls take the details panel's place while open) -->
+        <div class="box rand rand-person controls-toggle">
+          <button id="controlsBtn" type="button" aria-expanded="false" aria-controls="controls">Controls</button>
+        </div>
       </div>
       <aside class="sidebar">
         <section id="panel" class="box panel" aria-live="polite">
           <div id="panelBody"></div>
         </section>
-        <section class="roles-free" aria-label="Roles">
+        <section class="roles-free" id="controls" aria-label="Roles">
           <div class="company-pick">
             <button id="companyBtn" type="button" class="role-btn tag" style="--line-c:var(--muted);--tag:var(--text)" aria-haspopup="true" aria-expanded="false"><span class="label" id="companyLabel">Studio</span><span class="caret"></span><span class="num" id="companyCount"></span></button>
             <ul id="companyMenu" class="role-menu company-menu" hidden></ul>

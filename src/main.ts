@@ -130,10 +130,17 @@ const sxw = (wx: number) => transform.x + transform.k * wx;
 function resize() {
   const r = canvas.getBoundingClientRect();
   dpr = window.devicePixelRatio || 1;
+  const big = W > 0 && (Math.abs(r.width - W) > W * 0.2 || Math.abs(r.height - H) > H * 0.2);
   W = r.width;
   H = r.height;
   canvas.width = Math.round(W * dpr);
   canvas.height = Math.round(H * dpr);
+  // framed afresh for the new size, unless you've panned or zoomed yourself (but always when it changes a lot:
+  // a phone turned on its side)
+  if (graph && (!userMoved || big)) {
+    resetFitMargins();
+    fitAll();
+  }
   draw(); // resizing clears the canvas, so repaint immediately rather than on the next frame
 }
 
@@ -2927,6 +2934,15 @@ let labelFitSteps = 0;
 let fitMargins = { l: 20, r: 20, t: 12, b: 12 };
 function resetFitMargins() {
   fitMargins = trail.length ? { l: 190, r: 190, t: 60, b: 60 } : { l: 40, r: 40, t: 44, b: 44 };
+  capFitMargins(fitMargins);
+}
+/** Room kept for labels: at most 35% of the width each side and 30% of the height (on a phone, much less: the
+ *  graph comes first there, and labels near the edges can be panned to). */
+function capFitMargins(m: typeof fitMargins) {
+  const ins = panelInsets();
+  const narrow = W <= 700 || H <= 500; // (phones, either way up: see style.css)
+  const w = narrow ? W * 0.1 : W * 0.35, h = narrow ? (H - ins.t - ins.b) * 0.1 : H * 0.3;
+  m.l = Math.min(m.l, w); m.r = Math.min(m.r, w); m.t = Math.min(m.t, h); m.b = Math.min(m.b, h);
 }
 function fitLabels(labels: Labeler) {
   labelFitSteps--;
@@ -2947,8 +2963,7 @@ function fitLabels(labels: Labeler) {
     ly0 = Math.min(ly0, r.cy - ey); ly1 = Math.max(ly1, r.cy + ey);
   }
   const m = { l: PAD + nx0 - lx0, r: PAD + lx1 - nx1, t: PAD + ny0 - ly0, b: PAD + ly1 - ny1 };
-  const cap = (v: number, max: number) => Math.min(v, max);
-  m.l = cap(m.l, W * 0.35); m.r = cap(m.r, W * 0.35); m.t = cap(m.t, H * 0.3); m.b = cap(m.b, H * 0.3);
+  capFitMargins(m);
   const changed = (["l", "r", "t", "b"] as const).some((k) => Math.abs(m[k] - fitMargins[k]) > 6);
   if (!changed) {
     labelFitSteps = 0;
@@ -3038,9 +3053,26 @@ canvas.addEventListener(
   { passive: false },
 );
 
+// Touch: no hover (a finger's touch is a tap or a drag); taps find what's nearby, being less precise than a
+// pointer; and tapping what's already selected opens its graph (as double-clicking does: phones don't
+// reliably send double-clicks).
+let touchInput = false;
+canvas.addEventListener("pointerdown", (e) => (touchInput = e.pointerType === "touch"));
+/** What's under a click, or near a tap (the nearest of a ring of points around it, if nothing's right there). */
+function hitAt(x: number, y: number): Target | null {
+  const t = hitTest(x, y);
+  if (t || !touchInput) return t;
+  for (const r of [8, 16])
+    for (let a = 0; a < 8; a++) {
+      const u = hitTest(x + r * Math.cos((a * Math.PI) / 4), y + r * Math.sin((a * Math.PI) / 4));
+      if (u) return u;
+    }
+  return null;
+}
+
 let pending: PointerEvent | null = null;
 canvas.addEventListener("pointermove", (e) => {
-  if (e.buttons) return; // dragging
+  if (e.buttons || e.pointerType === "touch") return; // dragging, or a finger (no hover)
   if (!pending)
     requestAnimationFrame(() => {
       const ev = pending!;
@@ -3067,7 +3099,11 @@ canvas.addEventListener("pointerleave", () => {
 });
 canvas.addEventListener("click", (e) => {
   const r = canvas.getBoundingClientRect();
-  const t = hitTest(e.clientX - r.left, e.clientY - r.top);
+  const t = hitAt(e.clientX - r.left, e.clientY - r.top);
+  if (t && touchInput && held.length && sameTarget(held[held.length - 1], t)) {
+    isolateCenter(t); // (a second tap: see hitAt)
+    return;
+  }
   if (t) {
     // clicking a film or person holds its highlight, adding it to whatever's held; clicking it again lets go.
     // (A clicked distributor zone is let go: holding someone is the usual isolation, not filtered by distributor.)
@@ -3693,6 +3729,11 @@ function bindControls() {
   $("stiffMore").addEventListener("click", () => stiffen(10));
   syncTension();
   $("fit").addEventListener("click", () => fitAll(500));
+  // (narrow screens: Controls shows the roles and layout controls in the details panel's place, and back)
+  $("controlsBtn").addEventListener("click", () => {
+    const on = document.body.classList.toggle("controls");
+    $("controlsBtn").setAttribute("aria-expanded", String(on));
+  });
   // random person, optionally of a chosen role: "Random [person ▾]"
   // "Random [person ▾]": the button picks someone (of the chosen role); the menu, in the button's own style,
   // picks a role and immediately someone with it

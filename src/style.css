@@ -251,12 +251,6 @@ kbd {
 .filmography a:not(.played) .t { color: var(--muted); }
 .filmography .seen { font-weight: 600; }
 .filmography a.ext .t { font-style: italic; }
-@media (max-width: 700px) {
-  .hud { flex-direction: column; padding: 10px; gap: 10px; }
-  .sidebar { width: auto; max-height: 45vh; }
-  .search { flex: 1; }
-  .search input { width: 100%; }
-}
 /* ---------- house style: classic cinema meets the exposure sheet ----------
    Square, ink-bordered panels with hard offset shadows; a Didone for names (title cards), condensed sans for
    labels, monospace for numbers and years (the dope sheet's frame counts); section heads in tracked capitals
@@ -602,6 +596,7 @@ kbd {
 .company-menu .n { font: var(--t-mono); opacity: 0.7; letter-spacing: 0; }
 /* a panel with an open menu sits above the panels after it */
 .box:has(.role-menu:not([hidden])) { z-index: 50; opacity: 1; }
+.box.search:has(.results:not([hidden])) { z-index: 60; opacity: 1; } /* (search too, while its results show) */
 /* the graph's soft bloom, in their own colors, on the top boxes, the search box and the dropdowns: lettering and
    outlines glow a little (like the timelines and name tags) */
 .role-menu button {
@@ -1045,3 +1040,50 @@ a.photo-frame { cursor: pointer; }
 /* the wordmark is a button (start over), set like plain type */
 .wordmark { pointer-events: auto; }
 .wordmark button { font: inherit; letter-spacing: inherit; text-transform: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+
+/* ---------- narrow screens (phones) ----------
+   The graph takes the screen; the top bar packs into two rows; the sidebar becomes a sheet along the bottom
+   showing the details panel, or, while Controls is on, the roles and layout controls in its place. */
+.controls-toggle { display: none; }
+@media (max-width: 700px) {
+  .hud { flex-direction: column; padding: 8px; gap: 8px; }
+  .top { flex: none; gap: 6px; }
+  .wordmark { height: 30px; font-size: 24px; margin: 0 4px 0 2px; }
+  .box.search { flex: 1 1 150px; }
+  .box.search input { width: 100%; font-size: 16px; } /* (16px: phones don't zoom in on focus) */
+  /* (search results across the screen, over everything below the search) */
+  .box.search { backdrop-filter: none; -webkit-backdrop-filter: none; } /* (a backdrop filter would hold the results inside it) */
+  .results { position: fixed; top: 46px; left: 8px; right: 8px; width: auto; max-height: 60vh; overflow-y: auto; opacity: 1; background: var(--panel-solid); }
+  .box.rand { padding: 0 10px 0 12px; }
+  .history .role-pick { max-width: 22vw; }
+  /* first row: the wordmark, search and Controls; second: Random and History */
+  .wordmark { order: 0; }
+  .box.search { order: 1; }
+  .controls-toggle { display: flex; order: 2; }
+  .top > .rand:not(.controls-toggle) { order: 3; }
+  .controls-toggle button[aria-expanded="true"] { text-decoration: underline; text-underline-offset: 3px; }
+  .role-menu, .company-menu { max-height: 60vh; overflow-y: auto; }
+  .rand-person.history .role-menu.company-menu { min-width: 0; max-width: calc(100vw - 16px); }
+
+  .sidebar { width: auto; margin-top: auto; max-height: 42vh; gap: 8px; }
+  .sidebar > .panel { flex: 0 1 auto; max-height: 42vh; }
+  .sidebar > .panel:not(.open) { display: none; }
+  .sidebar > .roles-free { display: none; }
+  body.controls .sidebar { max-height: 58vh; overflow-y: auto; pointer-events: auto; }
+  body.controls .sidebar > .panel { display: none; }
+  body.controls .sidebar > .roles-free { display: flex; }
+}
+/* phones on their side: the desktop layout, packed tighter, with the controls behind Controls as in portrait */
+@media (max-height: 500px) and (min-width: 701px) {
+  .hud { padding: 8px; gap: 8px; }
+  .top { gap: 6px; }
+  .wordmark { height: 30px; font-size: 24px; margin: 0 4px 0 2px; }
+  .controls-toggle { display: flex; }
+  .controls-toggle button[aria-expanded="true"] { text-decoration: underline; text-underline-offset: 3px; }
+  .role-menu, .company-menu { max-height: 70vh; overflow-y: auto; }
+  .sidebar { width: 280px; gap: 8px; }
+  .sidebar > .roles-free { display: none; }
+  body.controls .sidebar { overflow-y: auto; pointer-events: auto; }
+  body.controls .sidebar > .panel { display: none; }
+  body.controls .sidebar > .roles-free { display: flex; }
+}
