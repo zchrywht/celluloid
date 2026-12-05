@@ -7,7 +7,7 @@
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
 
-import { ROOT, DATA, DB_DIR } from "./db.mjs";
+import { ROOT, DATA, DB_DIR, personIds } from "./db.mjs";
 const CACHE = join(DATA, "tmdb-person");
 const MIN = +(process.argv[process.argv.indexOf("--min") + 1] || 3) || 3;
 
@@ -156,9 +156,7 @@ async function main() {
     for (const f of d.films) if (!have.has(f.tmdb) && f.date && f.date <= today) missing.set(f.tmdb, f);
 
   // reuse Jellyfin person ids where the name matches, so these films join the same lines as library films
-  const idByName = new Map();
-  for (const m of lib.movies) for (const p of m.people) if (!idByName.has(p.name)) idByName.set(p.name, p.id);
-  const pid = (c) => idByName.get(c.name) ?? `tmdb-${c.id}`;
+  const pid = personIds(lib.movies);
   const known = new Set([...lib.movies.flatMap((m) => m.people.map((p) => p.id)), ...pinnedKeys]);
 
   const films = {};

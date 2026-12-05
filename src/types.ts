@@ -27,6 +27,7 @@ export interface Movie {
   /** true for films pulled from TMDB that aren't in the library */
   external?: boolean;
   votes?: number; // TMDB vote count (external films)
+  franchise?: boolean; // in a franchise (scripts/franchises.mjs): always on the chart, whatever its votes
   hasPoster: boolean;
   user: { played: boolean; playCount: number; lastPlayed: string | null; favorite: boolean; progress: number | null };
 }

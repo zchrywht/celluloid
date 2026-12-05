@@ -6,7 +6,7 @@
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
 
-import { ROOT, DATA, DB_DIR } from "./db.mjs";
+import { ROOT, DATA, DB_DIR, personIds } from "./db.mjs";
 const CACHE = join(DATA, "tmdb");
 
 // TMDB job -> person type stored on the movie
@@ -74,9 +74,7 @@ async function main() {
   mkdirSync(CACHE, { recursive: true });
 
   // Reuse Jellyfin person ids where the name matches, so e.g. a director who also scores their films is one person.
-  const idByName = new Map();
-  for (const m of lib.movies)
-    for (const p of m.people) if (!TYPES.has(p.type) && !idByName.has(p.name)) idByName.set(p.name, p.id);
+  const pid = personIds(lib.movies, (p) => TYPES.has(p.type));
 
   const todo = lib.movies.filter((m) => m.tmdb);
   let done = 0, added = 0, missing = 0;
@@ -94,7 +92,7 @@ async function main() {
             const type = JOBS[crew.job];
             if (!type || seen.has(`${type}:${crew.id}`)) continue;
             seen.add(`${type}:${crew.id}`);
-            m.people.push({ id: idByName.get(crew.name) ?? `tmdb-${crew.id}`, name: crew.name, type });
+            m.people.push({ id: pid(crew), name: crew.name, type });
             added++;
           }
         }

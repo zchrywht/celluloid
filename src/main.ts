@@ -1450,11 +1450,12 @@ function draw() {
 
   if (studioPinned) {
     // a clicked distributor: titles only for its films, and no other labels (the current film's title or person's
-    // name, placed above, stays). Whose films: someone hovered (their name shows too), else the isolated person,
-    // else everyone's.
-    const theirs = hover?.type === "line" ? hover.line : iso?.type === "line" ? graph.byPerson.get(iso.key) : undefined;
+    // name, placed above, stays). Whose films: someone hovered (their name shows too), or everyone on a hovered
+    // film, else the isolated person, else everyone's.
+    const theirs =
+      hover?.type === "line" ? [hover.line] : hover?.type === "film" ? hover.n.lines : iso?.type === "line" ? [graph.byPerson.get(iso.key)].filter((l): l is Line => !!l) : null;
     if (hover?.type === "line") placeName(hover.line, nameFont, colors.text, 6);
-    const films = theirs ? theirs.films : graph.nodes;
+    const films = theirs ? [...new Set(theirs.flatMap((l) => l.films))] : graph.nodes;
     for (const n of films) if (inView(n) && studioOf.get(n.m.id) === studioPinned) placeTitle(n, colors.text);
   } else if (anyFocus) {
     // names: in an isolation, the usual names stay where they were (only the highlighted people's, the same in
@@ -1626,7 +1627,42 @@ function buildCompanyIndex() {
     for (const name of new Set(productionOf(n.m).map(companyFamily))) if (name) add(name, n);
   }
 }
+/** Franchises (scripts/franchises.mjs -> data/<db>/franchises.json): each a set of TMDB ids. They have views like
+ *  studios' (as companies, by name: see companyFilms), and are found by search and Random, not in the sidebar. */
+const franchises = new Map<string, Set<string>>();
+const isFranchise = (name: string) => franchises.has(name);
+type FranchiseFile = {
+  franchises: { name: string; films: string[] }[];
+  films: Record<string, ExternalFilm & { people: Movie["people"]; runtime?: number | null; poster?: string | null; imdb?: string | null; companies?: string[] }>;
+};
+function loadFranchises(f: FranchiseFile) {
+  for (const fr of f.franchises) franchises.set(fr.name, new Set(fr.films));
+  const have = new Set([...lib.movies, ...externals].map((m) => m.tmdb).filter(Boolean));
+  // (a franchise's or a listed studio's film, e.g. Happy Madison's, that's already here as a director's: always shown)
+  const always = new Set([...f.franchises.flatMap((fr) => fr.films), ...Object.keys(f.films)]);
+  for (const m of externals) if (m.tmdb && always.has(m.tmdb)) m.franchise = true;
+  for (const x of Object.values(f.films)) {
+    if (x.poster) posters[x.tmdb] ??= x.poster;
+    if (x.runtime) runtimes[x.tmdb] ??= x.runtime;
+    if (x.imdb) imdbByTmdb[x.tmdb] ??= x.imdb;
+    if (x.companies?.length) companiesByTmdb[x.tmdb] ??= x.companies;
+    if (have.has(x.tmdb) || !x.date) continue;
+    externals.push({
+      id: `tmdb:${x.tmdb}`, title: x.title, originalTitle: x.originalTitle !== x.title ? x.originalTitle : null,
+      year: +x.date.slice(0, 4), premiere: x.date, runtimeMin: x.runtime ?? null, rating: null, community: x.rating || null,
+      critic: null, genres: [], tags: [], countries: [], studios: [], people: x.people, overview: x.overview, tagline: null,
+      imdb: x.imdb ?? null, tmdb: x.tmdb, external: true, votes: x.votes, franchise: true, hasPoster: !!x.poster,
+      user: { played: false, playCount: 0, lastPlayed: null, favorite: false, progress: null },
+    });
+  }
+}
+/** Franchises with how many of their films are on the chart. */
+const franchiseList = () =>
+  [...franchises].map(([name, ids]) => ({ name, count: fullGraph.nodes.filter((n) => n.m.tmdb && ids.has(n.m.tmdb)).length })).filter((f) => f.count > 1);
+
 function companyFilms(name: string): FilmNode[] {
+  const fr = franchises.get(name);
+  if (fr) return fullGraph.nodes.filter((n) => !!n.m.tmdb && fr.has(n.m.tmdb));
   if (companyIndexGraph !== fullGraph) buildCompanyIndex();
   return companyIndex.get(companyFamily(name).toLowerCase()) ?? [];
 }
@@ -2601,6 +2637,29 @@ function strip(kind: "seen" | "unseen" | "missing") {
   return `<svg class="strip ${kind}" viewBox="0 0 8 16" width="8" height="16" aria-hidden="true"><path fill-rule="evenodd" d="M0 0 H8 V16 H0 Z ${hole} ${top} ${bottom}"/></svg>`;
 }
 
+/** A franchise's panel: its name, years and watched tally, and its films in order (oldest first, as a series). */
+function franchiseHtml(name: string) {
+  const films = [...companyFilms(name)].sort((a, b) => a.t - b.t);
+  const watched = films.filter((n) => n.m.user.played && !n.m.external).length;
+  const y0 = films[0]?.year, y1 = films[films.length - 1]?.year;
+  return `
+    <div class="head">
+      <div>
+        <p class="kind">Franchise</p>
+        <h2>${esc(name)}</h2>
+        ${y0 ? `<p class="life">${y0}${y1 !== y0 ? ` – ${y1}` : ""}</p>` : ""}
+        <p class="meta"><span class="status-icon" title="watched">${strip("seen")}</span>${watched}/${films.length}</p>
+      </div>
+    </div>
+    <div class="scroll scrolls">
+      <dl class="filmo">
+        ${films
+          .map((n) => `<dt>${n.year}</dt><dd>${strip(n.m.user.played && !n.m.external ? "seen" : "unseen")}<a href="#" class="person" data-film="${n.m.id}">${esc(n.m.title)}</a></dd>`)
+          .join("")}
+      </dl>
+    </div>`;
+}
+
 /** Details and logos for studios (scripts/studios.mjs -> data/<db>/studios.json), by family name, lowercase. */
 type StudioInfo = {
   name: string; tmdb: number | null; logo: string | null; hq: string | null; country: string | null; parent: string | null;
@@ -2616,6 +2675,7 @@ const logoUrl = (logo: string) =>
 /** A studio's panel: its logo, name, years, where it's based, who founded it and who owns it, its links and
  *  watched tally; below, Wikipedia's summary and the films it made, newest first. */
 function companyHtml(name: string) {
+  if (isFranchise(name)) return franchiseHtml(name);
   const films = [...companyFilms(name)].sort((a, b) => b.t - a.t);
   const watched = films.filter((n) => n.m.user.played && !n.m.external).length;
   const info = studioInfo[companyFamily(name).toLowerCase()];
@@ -2933,7 +2993,9 @@ canvas.addEventListener("click", (e) => {
   const r = canvas.getBoundingClientRect();
   const t = hitTest(e.clientX - r.left, e.clientY - r.top);
   if (t) {
-    // clicking a film or person holds its highlight, adding it to whatever's held; clicking it again lets go
+    // clicking a film or person holds its highlight, adding it to whatever's held; clicking it again lets go.
+    // (A clicked distributor zone is let go: holding someone is the usual isolation, not filtered by distributor.)
+    studioPinned = null;
     const i = held.findIndex((h) => sameTarget(h, t));
     select(i >= 0 ? held.filter((_, j) => j !== i) : [...held, t]);
   } else if (!t && held.length) select([]); // empty space lets go of everything
@@ -3065,7 +3127,7 @@ function go(t: Target) {
 
 /** Go to a company's view (as if chosen afresh: it moves to the end of the recent list). */
 function goCompany(name: string) {
-  name = companyFamily(name);
+  if (!isFranchise(name)) name = companyFamily(name);
   // a director's own company goes to the director
   const owner = companyOwner(name);
   if (owner) return goPerson(owner);
@@ -3131,7 +3193,7 @@ addEventListener("popstate", () => {
 // ---------- search ----------
 const q = $<HTMLInputElement>("q");
 const results = $("results");
-let matches: (Target | { type: "company"; name: string; count: number; directors: number; listed: boolean; owner?: string })[] = [];
+let matches: (Target | { type: "company"; name: string; count: number; directors: number; listed: boolean; owner?: string; franchise?: boolean })[] = [];
 let active = 0;
 
 function renderResults() {
@@ -3153,9 +3215,14 @@ function renderResults() {
     .filter((c) => (c.listed || (c.owner && c.count >= 3)) && c.name.toLowerCase().includes(s))
     .sort((a, b) => +b.name.toLowerCase().startsWith(s) - +a.name.toLowerCase().startsWith(s) || b.count - a.count)
     .slice(0, 4);
+  const frs = franchiseList()
+    .filter((f) => f.name.toLowerCase().includes(s))
+    .sort((a, b) => +b.name.toLowerCase().startsWith(s) - +a.name.toLowerCase().startsWith(s) || b.count - a.count)
+    .slice(0, 4);
   matches = [
     ...lines.map((line) => ({ type: "line", line }) as Target),
     ...films.map((n) => ({ type: "film", n }) as Target),
+    ...frs.map((f) => ({ type: "company" as const, name: f.name, count: f.count, directors: 0, listed: true, franchise: true })),
     ...companies.map((c) => ({ type: "company" as const, ...c })),
   ];
   active = 0;
@@ -3163,7 +3230,7 @@ function renderResults() {
     ? matches
         .map((m, i) =>
           m.type === "company"
-            ? `<li data-i="${i}" class="${i === active ? "active" : ""}"><i class="dot co"></i>${esc(m.name)} <small>${m.owner ? `→ ${esc(everyone().byPerson.get(m.owner)?.name ?? "director")}` : `Studio · ${m.count} films`}</small></li>`
+            ? `<li data-i="${i}" class="${i === active ? "active" : ""}"><i class="dot co"></i>${esc(m.name)} <small>${m.owner ? `→ ${esc(everyone().byPerson.get(m.owner)?.name ?? "director")}` : `${m.franchise ? "Franchise" : "Studio"} · ${m.count} films`}</small></li>`
             : m.type === "line"
             ? `<li data-i="${i}" class="${i === active ? "active" : ""}">${swatch(m.line.kind)}${esc(m.line.name)} <small>${ROLE_LABEL[m.line.kind]} · ${m.line.films.length} films</small></li>`
             : `<li data-i="${i}" class="${i === active ? "active" : ""}"><i class="dot"></i>${esc(m.n.m.title)} <small>${m.n.year}</small></li>`,
@@ -3372,10 +3439,20 @@ function updateRoleCounts() {
   const co = document.getElementById("companyCount"), coLabel = document.getElementById("companyLabel");
   if (co && coLabel && fullGraph) {
     const c = isoCenter();
-    const cur = c?.type === "company" ? companyNames().find((x) => x.name === c.name) : undefined;
+    const cur = c?.type === "company" && !isFranchise(c.name) ? companyNames().find((x) => x.name === c.name) : undefined;
     coLabel.textContent = cur ? cur.name : "Studio";
     coLabel.title = cur ? cur.name : "";
     co.textContent = String(cur ? cur.count : companyNames().filter((x) => x.listed).length);
+  }
+  // the franchise box likewise
+  const fr = document.getElementById("franchiseCount"), frLabel = document.getElementById("franchiseLabel");
+  if (fr && frLabel && fullGraph) {
+    const c = isoCenter();
+    const all = franchiseList();
+    const cur = c?.type === "company" ? all.find((x) => x.name === c.name) : undefined;
+    frLabel.textContent = cur ? cur.name : "Franchise";
+    frLabel.title = cur ? cur.name : "";
+    fr.textContent = String(cur ? cur.count : all.length);
   }
   // each role's count is about the current view: for a role that's on, how many of its people have a line here;
   // for one that's off, how many people switching it on would add, as "+N" (see wouldAdd)
@@ -3482,7 +3559,7 @@ function bindControls() {
   const roleMenu = $("roleMenu");
   // (in title case: "Random: Production Designer")
   const roleName = (k: string) =>
-    (k === "company" ? "Studio" : k === "film" ? "Film" : k ? ROLE_LABEL[k as Kind] : "Person").replace(/\b[a-z]/g, (c) => c.toUpperCase());
+    (k === "company" ? "Studio" : k === "franchise" ? "Franchise" : k === "film" ? "Film" : k ? ROLE_LABEL[k as Kind] : "Person").replace(/\b[a-z]/g, (c) => c.toUpperCase());
   const showRole = () => (roleBtn.textContent = roleName(settings.randomRole));
   showRole();
   // film first, then anyone, each role, and last a company (one with 5+ films on the chart); each with how many
@@ -3492,17 +3569,25 @@ function bindControls() {
       ? fullGraph.nodes.filter((n) => !n.m.external && n.lines.length >= 4).length
       : k === "company"
         ? companyNames().filter((c) => c.listed).length
+        : k === "franchise"
+          ? franchiseList().length
         : k
           ? everyone().lines.filter((l) => l.credits[k as Kind] >= 3).length // (a role that's off is switched on to pick)
           : fullGraph.lines.filter((l) => l.total >= 3).length;
   const fillRoleMenu = () =>
-    (roleMenu.innerHTML = ["film", "", ...ROLES, "company"]
+    (roleMenu.innerHTML = ["film", "", ...ROLES, "company", "franchise"]
       .map((k) => `<li><button type="button" data-role="${k}">${roleName(k)}<span class="n">${pool(k)}</span></button></li>`)
       .join(""));
   const pick = () => {
     if (settings.randomRole === "film") {
       const t = randomFilm();
       if (t) isolateCenter(t);
+      return;
+    }
+    if (settings.randomRole === "franchise") {
+      const cur = isoCenter();
+      const frs = franchiseList().filter((f) => !(cur?.type === "company" && cur.name === f.name));
+      if (frs.length) goCompany(frs[Math.floor(Math.random() * frs.length)].name);
       return;
     }
     if (settings.randomRole === "company") {
@@ -3553,34 +3638,38 @@ function bindControls() {
   });
   $("randomPerson").addEventListener("click", pick);
 
-  // the Roles panel's company row: a menu of the companies on the chart (as in search: 5+ films, 2+ directors),
-  // most films first; choosing one opens its view
-  const coBtn = $<HTMLButtonElement>("companyBtn");
-  const coMenu = $("companyMenu");
-  // (studios with several repeat directors; a single director's studio is found by searching, and leads to them)
-  const listed = () => companyNames().filter((c) => c.listed).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
-  const closeCo = () => {
-    coMenu.hidden = true;
-    coBtn.setAttribute("aria-expanded", "false");
+  // the Roles panel's studio and franchise rows: each a menu (studios as in search: 5+ films, 2+ directors, most
+  // films first; franchises A to Z); choosing one opens its view
+  const picker = (btnId: string, menuId: string, list: () => { name: string; count: number }[]) => {
+    const btn = $<HTMLButtonElement>(btnId);
+    const menu = $(menuId);
+    const close = () => {
+      menu.hidden = true;
+      btn.setAttribute("aria-expanded", "false");
+    };
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (!menu.hidden) return close();
+      menu.innerHTML = list()
+        .map((c) => `<li><button type="button" data-company="${esc(c.name)}">${esc(c.name)}<span class="n">${c.count}</span></button></li>`)
+        .join("");
+      menu.hidden = false;
+      btn.setAttribute("aria-expanded", "true");
+    });
+    menu.addEventListener("click", (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLElement>("[data-company]");
+      if (!b) return;
+      close();
+      goCompany(b.dataset.company!);
+    });
+    // (clicking anywhere else, the other menu's button included, closes it)
+    addEventListener("click", (e) => {
+      if (!menu.hidden && (e.target as HTMLElement).closest(".company-pick") !== btn.parentElement) close();
+    });
   };
-  coBtn.addEventListener("click", (e) => {
-    e.stopPropagation();
-    if (!coMenu.hidden) return closeCo();
-    coMenu.innerHTML = listed()
-      .map((c) => `<li><button type="button" data-company="${esc(c.name)}">${esc(c.name)}<span class="n">${c.count}</span></button></li>`)
-      .join("");
-    coMenu.hidden = false;
-    coBtn.setAttribute("aria-expanded", "true");
-  });
-  coMenu.addEventListener("click", (e) => {
-    const b = (e.target as HTMLElement).closest<HTMLElement>("[data-company]");
-    if (!b) return;
-    closeCo();
-    goCompany(b.dataset.company!);
-  });
-  addEventListener("click", (e) => {
-    if (!coMenu.hidden && !(e.target as HTMLElement).closest(".company-pick")) closeCo();
-  });
+  // (studios with several repeat directors; a single director's studio is found by searching, and leads to them)
+  picker("companyBtn", "companyMenu", () => companyNames().filter((c) => c.listed).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)));
+  picker("franchiseBtn", "franchiseMenu", () => franchiseList().sort((a, b) => a.name.replace(/^(The|A) /, "").localeCompare(b.name.replace(/^(The|A) /, ""))));
 }
 
 /** A film with a few people on it, or someone with a career here, at random. */
@@ -3681,7 +3770,8 @@ const isShort = (m: Movie) => {
 
 /** The corpus plus directors' other films with at least the chosen number of TMDB votes, without shorts. */
 function allMovies(): Movie[] {
-  const ext = settings.external < 0 ? [] : externals.filter((m) => (m.votes ?? 0) >= settings.external);
+  // (franchise films are always on: a franchise's view is all of it)
+  const ext = externals.filter((m) => m.franchise || (settings.external >= 0 && (m.votes ?? 0) >= settings.external));
   return [...lib.movies, ...ext].filter((m) => !isShort(m));
 }
 
@@ -3713,6 +3803,8 @@ async function init() {
     if (pst?.ok) posters = await pst.json();
     const ppl = await fetch(`/${DB}/people.json`).catch(() => null);
     if (ppl?.ok) peopleInfo = await ppl.json();
+    const frs = await fetch(`/${DB}/franchises.json`).catch(() => null);
+    if (frs?.ok) loadFranchises(await frs.json());
     const sti = await fetch(`/${DB}/studios.json`).catch(() => null);
     if (sti?.ok) studioInfo = await sti.json();
     const dist = await fetch(`/${DB}/distributors.json`).catch(() => null);

@@ -18,3 +18,21 @@ export const DB = (flag >= 0 ? process.argv[flag + 1] : process.env.CELLULOID_DB
 if (!/^[a-z0-9_-]+$/i.test(DB)) throw new Error(`bad corpus name: ${DB}`);
 export const DB_DIR = join(DATA, DB);
 mkdirSync(DB_DIR, { recursive: true });
+
+/** The corpus's id for a TMDB credit ({ id, name }): its TMDB id when the corpus keys people that way (or has that
+ * person already), otherwise a corpus id with the same name (a Jellyfin person). Never matches two different TMDB
+ * people by name (e.g. Tom Holland the actor and Tom Holland the director). `skip(p)` leaves people out of the
+ * name lookup. */
+export function personIds(movies, skip = () => false) {
+  const known = new Set();
+  const byName = new Map();
+  for (const m of movies)
+    for (const p of m.people) {
+      known.add(p.id);
+      if (!skip(p) && !String(p.id).startsWith("tmdb-") && !byName.has(p.name)) byName.set(p.name, p.id);
+    }
+  return (c) => {
+    const t = `tmdb-${c.id}`;
+    return known.has(t) ? t : (byName.get(c.name) ?? t);
+  };
+}
