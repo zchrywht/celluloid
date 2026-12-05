@@ -47,16 +47,16 @@ const STYLE: Record<Kind, { order: number }> = {
 const DRAW_ORDER = [...ROLES].sort((a, b) => STYLE[a].order - STYLE[b].order);
 
 const defaultRoles = (): Record<Kind, RoleParams> => ({
+  // every visit (and the wordmark) starts with these four switched on
   director: { on: true, min: 3 },
   writer: { on: true, min: 3 },
   actor: { on: true, min: 3 },
-  cinematographer: { on: true, min: 3 },
-  editor: { on: true, min: 3 },
-  composer: { on: true, min: 3 },
-  production: { on: true, min: 3 },
-  costume: { on: true, min: 3 },
-  // off unless switched on: producers are numerous, casting and VFX are niche
-  producer: { on: false, min: 5 }, // producers are numerous: only those with 5+ films
+  producer: { on: true, min: 5 }, // producers are numerous: only those with 5+ films
+  cinematographer: { on: false, min: 3 },
+  editor: { on: false, min: 3 },
+  composer: { on: false, min: 3 },
+  production: { on: false, min: 3 },
+  costume: { on: false, min: 3 },
   casting: { on: false, min: 5 }, // casting directors too: 5+ films
   vfx: { on: false, min: 5 }, // VFX supervisors are numerous too: 5+ films
 });
@@ -86,7 +86,7 @@ const settings = {
   studios: true, // production-company blobs behind the graph
   external: 500, // fixed: directors' films not in the corpus show if they have at least this many TMDB votes
   dim: false,
-  randomRole: "", // the role "Random person" picks from ("" = anyone)
+  randomRole: "director", // the role "Random person" picks from ("" = anyone); every visit starts on director, as its first view is
 };
 
 type Target = { type: "film"; n: FilmNode } | { type: "line"; line: Line };
@@ -1576,6 +1576,8 @@ function draw() {
 
 /** The zoom level at which the whole graph fits; label budgets grow as you zoom in past it. */
 let fitK = 1;
+/** The view fitAll last framed the whole graph in (what a company's large name is sized and placed for). */
+let homeView: d3.ZoomTransform | null = null;
 
 /** How many people may be named at once: grows with zoom (roughly with the area you're looking at). */
 function nameBudget() {
@@ -2285,15 +2287,17 @@ function drawStudios() {
 }
 
 /**
- * A clicked distributor's zone: its name large on the background, like a
- * region on an old map: widely spaced capitals along a gentle curve fitted through its films, spanning them, so
- * it still reads when zoomed out. Drawn behind the timelines.
+ * A clicked distributor's zone: its name large on the background, like a region on an old map: widely spaced
+ * capitals along a gentle arc beside its films. Printed on the background like the zones: placed once, when it's
+ * clicked (where it can be seen then: see placeStudioName), it then pans and zooms with everything else.
  */
 const activeStudio = () => studioPinned;
 /** How visible each company's large name is (0-1), eased like the zones' press (see pressOf). */
 const titleFade = new Map<string, number>();
-/** Where each company's large name goes, chosen at random each time it's shown (kept until it has faded out). */
-const titleSpot = new Map<string, { top: boolean; frac: number; pos: number; size?: number }>();
+/** Where each company's large name is printed, in the graph's own coordinates: the arc's apex (wx, wy), which way
+ *  it bows, and its width and type size in background units (kept until it has faded out). */
+type TitleSpot = { wx: number; wy: number; top: boolean; arc: number; size: number };
+const titleSpot = new Map<string, TitleSpot>();
 
 function drawStudioTitle() {
   const active = activeStudio();
@@ -2310,45 +2314,86 @@ function drawStudioTitle() {
   }
 }
 
+
 /** How faded the zones' own names are: they give way to a large name while one shows. */
 const studioNamesAlpha = () => 1 - Math.max(0, ...titleFade.values());
 
+/** The letters of a large name set along an arc: its apex at (ax, ay) on screen, `arc` wide, bowed up (`top`,
+ *  arched over what's below it) or down (cupped under what's above), each letter's center and rotation. */
+function arcLetters(chars: string[], ax: number, ay: number, arc: number, size: number, top: boolean, z = transform.k / refK()) {
+  const R = Math.max(300 * z, arc * 1.2); // a large circle: a gentle bow
+  const cy = top ? ay + R : ay - R;
+  const span = arc / R;
+  const n = chars.length;
+  const step = n > 1 ? (span - size / R) / (n - 1) : 0;
+  // evenly spaced, left to right (tops away from the circle's center above, toward it below)
+  return chars.map((ch, k) => {
+    const off = n > 1 ? -span / 2 + size / R / 2 + k * step : 0;
+    const a = top ? -Math.PI / 2 + off : Math.PI / 2 - off;
+    return { ch, x: ax + R * Math.cos(a), y: cy + R * Math.sin(a), rot: top ? a + Math.PI / 2 : a - Math.PI / 2 };
+  });
+}
+
+/**
+ * Where a company's large name is printed, decided once, when it's clicked, for the view of the whole graph (so
+ * it reads there, whatever the zoom when it's clicked), by three rules:
+ *  - size: 30px in that view (smaller only if it wouldn't fit across it)
+ *  - across: centered over its films, moved in only as far as it takes to keep the whole arc in that view
+ *  - up and down: arched just above every film under the arc (anyone's, so it's clear of the graph); if that
+ *    would leave the view, cupped just below them; if neither fits, as near as it can be while staying in it
+ * ("in the view": clear of the panels too.)
+ */
+function placeStudioName(chars: string[], films: FilmNode[]): TitleSpot {
+  const v = homeView ?? transform;
+  const z = v.k / refK();
+  const at = (n: FilmNode) => [v.x + v.k * n.x!, v.y + v.k * aspect * n.y] as [number, number];
+  const ins = panelInsets();
+  const x0 = ins.l + 12, x1 = W - ins.r - 12, y0 = AXIS_H + ins.t + 12, y1 = H - ins.b - 12;
+  const pts = films.map(at);
+  const fx0 = d3.min(pts, (p) => p[0])!, fx1 = d3.max(pts, (p) => p[0])!;
+  const size = Math.min(30, (x1 - x0) / (chars.length * 1.5));
+  const arc = Math.min(x1 - x0 - size, Math.max((fx1 - fx0) * 0.75, chars.length * size * 1.4));
+  const ax = Math.min(Math.max((fx0 + fx1) / 2, x0 + arc / 2), x1 - arc / 2);
+  // every film under the arc, anyone's
+  const near = graph.nodes.map(at).filter(([x]) => Math.abs(x - ax) <= arc / 2 + size);
+  const gap = size * 0.6 + 8; // (clear of the films and the knockouts around them)
+  // how far an arc with its apex at ay reaches beyond the view's room (0: it fits)
+  const over = (ay: number, top: boolean) => {
+    const ls = arcLetters(chars, ax, ay, arc, size, top, z);
+    return Math.max(0, y0 + size / 2 - d3.min(ls, (l) => l.y)!) + Math.max(0, d3.max(ls, (l) => l.y)! - (y1 - size / 2));
+  };
+  // (the arc falls away from its apex toward its ends: each film is cleared where the arc passes it)
+  const R = Math.max(300 * z, arc * 1.2); // (as in arcLetters)
+  const fall = (x: number) => R - Math.sqrt(Math.max(0, R * R - (x - ax) ** 2));
+  const above = d3.min(near, ([x, y]) => y - gap - fall(x)) ?? d3.min(pts, (p) => p[1])! - gap;
+  const below = d3.max(near, ([x, y]) => y + gap + fall(x)) ?? d3.max(pts, (p) => p[1])! + gap;
+  let top = true, ay = above;
+  if (over(above, true) > 0) {
+    if (over(below, false) === 0) (top = false), (ay = below);
+    else {
+      // neither fits: whichever side needs the shorter move, moved back into the view
+      top = over(above, true) <= over(below, false);
+      ay = top ? above : below;
+      const ls = arcLetters(chars, ax, ay, arc, size, top, z);
+      const lo = d3.min(ls, (l) => l.y)!, hi = d3.max(ls, (l) => l.y)!;
+      ay += Math.max(0, y0 + size / 2 - lo) - Math.max(0, hi - (y1 - size / 2));
+    }
+  }
+  return { wx: (ax - v.x) / v.k, wy: (ay - v.y) / (v.k * aspect), top, arc: arc / z, size: size / z };
+}
+
 function drawStudioName(name: string, fade: number) {
   if (!graph?.nodes.length || fade <= 0.01) return;
-  const films = graph.nodes.filter((n) => studioOf.get(n.m.id) === name);
-  if (!films.length) return;
-  let spot = titleSpot.get(name);
-  // chosen at random each time: above or below, how wide, and where along the films
-  if (!spot) titleSpot.set(name, (spot = { top: Math.random() < 0.5, frac: 0.5 + Math.random() * 0.4, pos: Math.random() }));
-  // A gentle arc of a large circle just above or below the company's films (its knockouts), bowed around them.
-  const pts = films.map((n) => [sx(n), sy(n)] as [number, number]);
-  const fx0 = d3.min(pts, (p) => p[0])!, fx1 = d3.max(pts, (p) => p[0])!;
   const chars = [...studioLabel(name).toUpperCase()];
-  const MIN = 12, MAX = 40; // screen px
-  let arc = (fx1 - fx0) * spot.frac;
-  // (the size is settled when it first shows, in the background's own units, so it only grows and shrinks with
-  // zooming, like the zones and their small names)
+  let spot = titleSpot.get(name);
+  if (!spot) {
+    const films = graph.nodes.filter((n) => studioOf.get(n.m.id) === name);
+    if (!films.length) return;
+    titleSpot.set(name, (spot = placeStudioName(chars, films)));
+  }
+  // printed on the background: from here on it moves and scales only with the view, like the zones
   const z = transform.k / refK();
-  spot.size ??= Math.max(MIN, Math.min(MAX, arc / (chars.length * 2))) / z;
   const size = spot.size * z;
-  arc = Math.max(arc, chars.length * size * 1.4);
-  const mid = fx0 + arc / 2 + (fx1 - fx0 - arc) * spot.pos; // (the arc's middle)
-  const R = Math.max(300 * z, arc * 1.2); // a large circle: a gentle bow
-  // the circle's center, below the arc when it's above the films (arched over them) and above it when below
-  // (cupped under them), set so the arc just clears the films near it
-  const near = pts.filter(([x]) => Math.abs(x - mid) <= arc / 2 + size);
-  const gap = size * 1.2 + dotR() * 3; // (clear of the knockouts around the films)
-  const rise = (x: number) => Math.sqrt(Math.max(0, R * R - (x - mid) ** 2));
-  const centerFor = (top: boolean) =>
-    top ? d3.min(near, ([x, y]) => y - gap + rise(x))! : d3.max(near, ([x, y]) => y + gap - rise(x))!;
-  // (the other side if this one would leave the screen)
-  const fits = (top: boolean) => {
-    const apex = top ? centerFor(true) - R : centerFor(false) + R;
-    return apex > AXIS_H + size && apex < H - size;
-  };
-  const top = fits(spot.top) || !fits(!spot.top) ? spot.top : !spot.top;
-  const cy = centerFor(top);
-  const span = arc / R;
   ctx.save();
   // the same ink as the zones' own names (see printStyle), only larger
   ctx.font = `500 ${size}px ${fonts.display}`;
@@ -2358,19 +2403,14 @@ function drawStudioName(name: string, fade: number) {
   ctx.globalAlpha = 0.3 * fade;
   ctx.shadowColor = colors.muted;
   ctx.shadowBlur = size / PRINT_SIZE;
-  // letters evenly spaced along the arc, left to right (tops away from the circle's center above, toward it below)
-  const n = chars.length;
-  const step = n > 1 ? (span - size / R) / (n - 1) : 0;
-  chars.forEach((ch, k) => {
-    if (ch === " ") return;
-    const off = n > 1 ? -span / 2 + size / R / 2 + k * step : 0; // left to right
-    const a = top ? -Math.PI / 2 + off : Math.PI / 2 - off;
+  for (const l of arcLetters(chars, transform.x + transform.k * spot.wx, transform.y + transform.k * aspect * spot.wy, spot.arc * z, size, spot.top)) {
+    if (l.ch === " ") continue;
     ctx.save();
-    ctx.translate(mid + R * Math.cos(a), cy + R * Math.sin(a));
-    ctx.rotate(top ? a + Math.PI / 2 : a - Math.PI / 2);
-    ctx.fillText(ch, 0, 0);
+    ctx.translate(l.x, l.y);
+    ctx.rotate(l.rot);
+    ctx.fillText(l.ch, 0, 0);
     ctx.restore();
-  });
+  }
   ctx.restore();
 }
 
@@ -2956,6 +2996,7 @@ function fitAll(duration = 0, fromLabels = false) {
   rebuildQuadtree();
   const x0 = Math.min(...graph.nodes.map((n) => n.x!));
   const view = d3.zoomIdentity.translate(l - k * x0, AXIS_H + t - k * aspect * (mid - h / 2)).scale(k);
+  homeView = view;
   setView(view, duration, () => {
     // then measure the labels (see fitLabels) — only once the layout has (nearly) settled, so the view
     // doesn't keep re-zooming while things move
@@ -3369,9 +3410,9 @@ function save() {
 function restore() {
   try {
     const s = JSON.parse(localStorage.getItem(STORE_KEY) || "{}");
-    const roles = defaultRoles();
-    for (const k of ROLES) Object.assign(roles[k], s.roles?.[k]);
-    Object.assign(settings, typeof s.spread === "number" ? { spread: s.spread } : {}, typeof s.straightness === "number" ? { straightness: s.straightness } : {}, typeof s.randomRole === "string" ? { randomRole: s.randomRole } : {}, { roles });
+    // (roles and the Random role aren't restored: every visit starts with the default four, and a random director;
+    // Back and Forward still restore the roles)
+    Object.assign(settings, typeof s.spread === "number" ? { spread: s.spread } : {}, typeof s.straightness === "number" ? { straightness: s.straightness } : {});
   } catch {}
   // everyone with 3+ credits in a role; actors within the top 5 billed
   for (const k of ROLES) settings.roles[k].min = defaultRoles()[k].min;
@@ -3720,8 +3761,19 @@ function bindControls() {
     },
   });
   $("randomPerson").addEventListener("click", pick);
-  // the wordmark starts over: a director at random, with no history behind them
+  // the wordmark starts over: the default roles, and a director at random with no history behind them
   $("home").addEventListener("click", () => {
+    collabFor.clear();
+    settings.randomRole = "director"; // (Random goes on as it started: another director)
+    showRole();
+    const roles = defaultRoles();
+    if (ROLES.some((k) => settings.roles[k].on !== roles[k].on)) {
+      settings.roles = roles;
+      save();
+      syncControls();
+      trail = [];
+      rebuild("none"); // (the people with the default roles, to choose from)
+    }
     const t = randomStart();
     if (!t) return;
     trail = [toIso(t)];
