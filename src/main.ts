@@ -4,7 +4,6 @@ import {
   isolateGraph,
   landingGraph,
   rolesOn,
-  stretchX,
   ROLE_LABEL,
   ROLE_TYPE,
   ROLES,
@@ -172,9 +171,13 @@ const SLOT_GAP = 3; // world units between connection points in a film's bundle 
  *  that it extends reach instead, so high settings spread things out without kicking films hard. */
 const reach = () => 80 + Math.max(0, settings.repulsion - 40) * 2;
 const MAX_STEP = 12; // the most a film can move per tick (world units), so nothing can explode
+const REPEL_EASE = 4; // world units over which repulsion fades out as two films come level
 
 /** film -> (person -> vertical offset of their connection point from the film's center) */
 let slots = new Map<FilmNode, Map<Line, number>>();
+/** Where orderSlots wants each offset; slots ease toward it a little each tick, so a reordered bundle slides
+ *  into its new arrangement instead of jumping (which jolted every line through it). */
+let slotTarget = new Map<FilmNode, Map<Line, number>>();
 /** line -> (film -> index among the line's key films), for finding a film's neighbors on a line */
 let linePos = new Map<Line, Map<FilmNode, number>>();
 
@@ -273,9 +276,10 @@ const py = (n: FilmNode, l: Line) => n.y + off(n, l);
 
 /**
  * Order each film's connection points by where each person's line arrives from and continues to, so lines
- * don't cross inside the bundle. Re-run periodically while the layout settles.
+ * don't cross inside the bundle. Re-run periodically while the layout settles. `immediate` puts the points
+ * straight there (before the layout is shown); otherwise they ease there (see easeSlots).
  */
-function orderSlots() {
+function orderSlots(immediate = false) {
   for (const n of graph.nodes) {
     if (n.lines.length < 2) continue;
     const key = (l: Line) => {
@@ -289,7 +293,19 @@ function orderSlots() {
     const order = [...n.lines].map((l) => ({ l, k: key(l) })).sort((a, b) => a.k - b.k || a.l.key.localeCompare(b.l.key));
     const m = new Map<Line, number>();
     order.forEach(({ l }, i) => m.set(l, (i - (order.length - 1) / 2) * SLOT_GAP));
-    slots.set(n, m);
+    slotTarget.set(n, m);
+    if (immediate || !slots.has(n)) slots.set(n, new Map(m));
+  }
+}
+/** Move each connection point a step toward its place in its film's order. */
+function easeSlots() {
+  const STEP = SLOT_GAP * 0.2;
+  for (const [n, target] of slotTarget) {
+    const cur = slots.get(n)!;
+    for (const [l, t] of target) {
+      const v = cur.get(l)!;
+      if (v !== t) cur.set(l, Math.abs(t - v) <= STEP ? t : v + Math.sign(t - v) * STEP);
+    }
   }
 }
 
@@ -332,8 +348,11 @@ function repelForce() {
         let dy = b.y - a.y;
         const d = Math.hypot(dx, Math.max(0, Math.abs(dy) - half(a) - half(b)));
         if (d >= R || shares(a, b)) continue;
-        if (Math.abs(dy) < 1e-3) dy = Math.random() - 0.5;
-        const f = 3 * k * alpha * (1 - d / R) * Math.sign(dy);
+        // (exactly level: a fixed tie-break, not a random kick)
+        if (Math.abs(dy) < 1e-3) dy = (a.index ?? 0) < (b.index ?? 0) ? 1e-3 : -1e-3;
+        // full strength once they're a few units apart, fading to nothing as they come level, so two films
+        // passing each other don't get a full-strength shove that reverses the moment they cross
+        const f = 3 * k * alpha * (1 - d / R) * Math.sign(dy) * Math.min(1, Math.abs(dy) / REPEL_EASE);
         a.vy! -= f;
         b.vy! += f;
       }
@@ -412,7 +431,7 @@ function centerForce() {
       }
     components.forEach((c, k) => {
       // pulled gently toward the middle (so clusters don't drift apart), pushed apart where they overlap
-      const shift = (-ext[k].mean * 0.02 + ext[k].push * 0.1) * alpha;
+      const shift = (-ext[k].mean * 0.02 + ext[k].push * 0.04) * alpha; // (gently: harder made pairs bounce)
       for (const n of c) n.vy! += shift;
     });
   };
@@ -427,35 +446,32 @@ let labelPlan: Map<string, "up" | "down" | number | false> | null = null;
 let labelRecording = false; // debug: settle before drawing
 let xOrder: FilmNode[] = []; // films in release order, for the horizontal layout
 
-/** Solve the horizontal layout against the current heights (crowded stretches widen), then keep it fixed. */
 /** World width of a year. */
 const YEAR_W = 24;
+/** Place every film at its release date (x is fixed from then on) and lay out the years for the axis: every year
+ *  from Jan 1, whether or not it has films. */
 function applyLayoutX() {
-  // evenly spaced years: a film's x is just its release date (no stretching for busy periods, which crowded
-  // the timeline exactly where it was busiest, e.g. Roger Corman's eight-films-a-year late fifties)
-  const lx = stretchX(xOrder, { minGap: 0, dist: 0, perYear: YEAR_W, half });
-  // with x a pure function of date, every year starts at its own Jan 1, whether or not it has films
-  // (stretchX's slots put years without films at zero width, so empty decades vanished from the year marks)
+  years = [];
+  worldW = 1;
   if (xOrder.length) {
-    const t0 = xOrder[0].t, x0 = xOrder[0].x!;
-    const xAt = (t: number) => x0 + ((t - t0) / 3.156e10) * YEAR_W;
+    const t0 = xOrder[0].t;
+    const xAt = (t: number) => ((t - t0) / 3.156e10) * YEAR_W;
+    for (const n of xOrder) n.fx = n.x = xAt(n.t);
     const first = xOrder[0].year - 1, last = xOrder[xOrder.length - 1].year + 1;
-    years = [];
     for (let y = first; y <= last; y++) {
       const a = xAt(Date.UTC(y, 0, 1)), b = xAt(Date.UTC(y + 1, 0, 1));
       years.push({ year: y, x0: a, w: b - a });
     }
-  } else years = lx.years;
-  worldW = Math.max(1, lx.width);
+    worldW = Math.max(1, xAt(xOrder[xOrder.length - 1].t));
+  }
   placeControlsX();
   byX.sort((a, b) => a.x! - b.x!);
 }
 
 /**
- * Lay out the current graph in two phases, so x and y never feed back into each other while it settles:
- *  1. a quick rough vertical solve on plain, evenly spaced years
- *  2. solve the years once against that rough layout (adaptive widths), freeze x, and settle y from there
- * With `prevY` (heights from an earlier layout of these films), phase 1 is skipped.
+ * Lay out the current graph: x is each film's date, fixed; y is simulated. A new layout first runs a quick
+ * unseen solve (so the first frame isn't the random start); with `prevY` (heights from an earlier layout of
+ * these films) it carries on from those instead.
  */
 function startSimulation(prevY: Map<string, number>, alpha?: number) {
   finalFitDone = false;
@@ -480,9 +496,8 @@ function startSimulation(prevY: Map<string, number>, alpha?: number) {
   computeComponents();
   const act = new Set(activeFilms);
   components = components.map((c) => c.filter((n) => act.has(n))).filter((c) => c.length);
-  // phase 1: evenly spaced years (x from dates only), rough vertical layout
-  stretchX(xOrder, { minGap: 1, dist: 0, perYear: 30 });
-  placeControlsX();
+  slotTarget = new Map();
+  applyLayoutX();
   const simNodes = [...activeFilms, ...controls];
   sim = d3
     .forceSimulation(simNodes)
@@ -498,19 +513,18 @@ function startSimulation(prevY: Map<string, number>, alpha?: number) {
     .force("clamp", (() => {
       for (const n of simNodes) n.vy = Math.max(-MAX_STEP, Math.min(MAX_STEP, n.vy!));
     }) as unknown as d3.Force<FilmNode, undefined>);
-  orderSlots();
+  orderSlots(true);
   if (!prevY.size)
     for (let i = 0; i < 150; i++) {
       sim.tick();
-      if (i % 25 === 0) orderSlots();
+      if (i % 25 === 0) orderSlots(true);
     }
   placeInactive();
-  // phase 2: solve the years once against that layout, then keep x fixed
-  applyLayoutX();
-  placeInactive();
-  orderSlots();
+  orderSlots(true);
+  quietTicks = 0;
+  // (after the unseen solve it carries on from where that left off, rather than being kicked back to full heat)
   sim
-    .alpha(alpha ?? (prevY.size ? 0.5 : 0.8))
+    .alpha(prevY.size ? (alpha ?? 0.5) : Math.min(alpha ?? 0.8, Math.max(0.3, sim.alpha())))
     .on("tick", onTick)
     .on("end", () => {
       requestDraw(); // (a last frame for the settled layout: the companies' zones are traced again for it)
@@ -526,7 +540,8 @@ function startSimulation(prevY: Map<string, number>, alpha?: number) {
   if (PRESETTLE) {
     for (let i = 0; i < 600 && sim.alpha() > sim.alphaMin(); i++) {
       sim.tick();
-      if (i % 20 === 0) orderSlots();
+      if (i % 20 === 0) orderSlots(true);
+      if (settled()) break;
     }
     placeInactive();
     fitAll();
@@ -542,9 +557,30 @@ function rebuildQuadtree() {
     .addAll(graph.nodes);
 }
 
+/**
+ * Whether the layout has come to rest: no film has moved more than SETTLE_PX on screen for SETTLE_TICKS ticks
+ * running (judged once the view has been fitted to it). The simulation's own cooling would carry on for several
+ * more seconds of invisible motion, redrawing every frame with the labels held; this ends it there (alpha 0: the
+ * next step stops it).
+ */
+const SETTLE_PX = 0.1, SETTLE_TICKS = 20;
+let quietTicks = 0;
+function settled(): boolean {
+  if (!sim) return false;
+  let mx = 0;
+  for (const n of sim.nodes()) mx = Math.max(mx, Math.abs(n.vy ?? 0));
+  const fitted = PRESETTLE || ticks - startTick >= EARLY_FIT_TICKS;
+  quietTicks = fitted && mx * transform.k * aspect < SETTLE_PX ? quietTicks + 1 : 0;
+  if (quietTicks < SETTLE_TICKS) return false;
+  sim.alpha(0);
+  return true;
+}
+
 let ticks = 0;
 function onTick() {
   if (++ticks % 20 === 0 && sim && sim.alpha() > 0.3) orderSlots(); // stop reshuffling stacks once it's settling
+  easeSlots();
+  settled();
   placeInactive();
   rebuildQuadtree();
   if (ticks % 10 === 0) updateStatus();
@@ -557,6 +593,7 @@ function onTick() {
 }
 
 function reheat(a = 0.35) {
+  quietTicks = 0;
   sim?.alpha(Math.max(sim.alpha(), a)).restart();
 }
 

@@ -255,57 +255,6 @@ export interface YearSlot {
   w: number; // world width of the year
 }
 
-export interface XParams {
-  minGap: number; // smallest step between consecutive films
-  dist: number; // films at similar heights stay at least this far apart
-  perYear: number; // extra width per year of elapsed time (0 = purely release order)
-  half?: (n: FilmNode) => number; // half the height of a film's bundle (collisions are measured edge to edge)
-}
-
-/**
- * Adaptive horizontal layout. Films stay in release order; each is placed just far enough right to keep
- * `dist` away from any recent film at a similar height, so crowded stretches of time widen instead of
- * pushing films up and down. `damping` < 1 eases toward the new positions (used while y is still settling).
- * `order` must be sorted by release date.
- */
-export function stretchX(order: FilmNode[], p: XParams, damping = 1): { years: YearSlot[]; width: number } {
-  const xs = new Float64Array(order.length);
-  const D = p.dist;
-  for (let i = 1; i < order.length; i++) {
-    const n = order[i];
-    let x = xs[i - 1] + Math.max(p.minGap, ((n.t - order[i - 1].t) / 3.156e10) * p.perYear);
-    for (let j = i - 1; j >= 0 && xs[j] > x - D; j--) {
-      const dy = Math.max(0, Math.abs(n.y - order[j].y) - (p.half?.(n) ?? 0) - (p.half?.(order[j]) ?? 0));
-      if (dy < D) x = Math.max(x, xs[j] + Math.sqrt(D * D - dy * dy));
-    }
-    xs[i] = x;
-  }
-  order.forEach((n, i) => {
-    n.fx = n.fx == null || damping >= 1 ? xs[i] : n.fx + (xs[i] - n.fx) * damping;
-    n.x = n.fx;
-  });
-
-  // year slots for the axis: boundaries halfway between the last film of one year and the first of the next
-  const years: YearSlot[] = [];
-  if (!order.length) return { years, width: 0 };
-  const first = Math.floor(order[0].year / 10) * 10;
-  const last = order[order.length - 1].year;
-  const pad = Math.max(p.minGap, p.perYear / 2);
-  const boundary = (y: number) => {
-    const i = order.findIndex((n) => n.year >= y);
-    if (i === -1) return order[order.length - 1].fx! + pad;
-    if (i === 0) return order[0].fx! - pad;
-    return (order[i - 1].fx! + order[i].fx!) / 2;
-  };
-  let x0 = boundary(first);
-  for (let y = first; y <= last; y++) {
-    const x1 = boundary(y + 1);
-    years.push({ year: y, x0, w: x1 - x0 });
-    x0 = x1;
-  }
-  return { years, width: x0 };
-}
-
 /** Links between consecutive films on a line; each pulls with the mean weight of its two ends. */
 function linksFor(line: Line): Link[] {
   const out: Link[] = [];
