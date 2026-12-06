@@ -486,8 +486,9 @@ const PRESETTLE = new URLSearchParams(location.search).has("presettle");
 const EARLY_FIT_TICKS = 40; // frames after a layout starts before its one zoom-to-fit
 let finalFitDone = false;
 let startTick = 0;
-/** Held label decisions while a layout solves: "t:<film>" -> title direction, "n:<person>:<side>" -> leader length. */
-let labelPlan: Map<string, "up" | "down" | number | false> | null = null;
+/** Held label decisions while a layout solves: "t:<film>" -> title direction, "n:<person>:<side>" -> leader length
+ *  and the name's shift up or down. */
+let labelPlan: Map<string, "up" | "down" | [number, number] | false> | null = null;
 let labelRecording = false; // debug: settle before drawing
 let xOrder: FilmNode[] = []; // films in release order, for the horizontal layout
 
@@ -833,7 +834,9 @@ class Labeler {
    * A person's name at one end of their line, on a short leader that continues the line's direction there.
    * (ax, ay) is the line's end, (fx, fy) the unit direction of the line there (left to right). The leader's
    * length is chosen from a few options: the shortest that keeps the name clear of other text, preferring
-   * ones that cross fewer lines (`lineCost` counts how many sample points of the text lie on lines).
+   * ones that cross fewer lines (`lineCost` counts how many sample points of the text lie on lines). If no length
+   * keeps it clear (names of lines ending side by side, nearly level), the name shifts up or down a step or more,
+   * and the leader makes an S to reach it: leaving along the line, arriving level with the name.
    */
   placeAlong(
     text: string, ax: number, ay: number, fx: number, fy: number, side: "start" | "end",
@@ -845,7 +848,7 @@ class Labeler {
     if (this.named.has(key)) return true;
     const planned = this.noPlan ? undefined : labelPlan?.get(key);
     if (planned === false) return false;
-    const forced = typeof planned === "number" ? planned : undefined;
+    const forced = Array.isArray(planned) ? planned : undefined;
     ctx.font = font;
     const w = ctx.measureText(text).width;
     const out = side === "start" ? -1 : 1; // the leader and text extend outward from the line
@@ -853,24 +856,32 @@ class Labeler {
     // then bends to horizontal; the name sits level at its end. Candidates: a few lengths, shortest first.
     // (Outward from the start means backward along the line, hence `out` on both components.)
     const ux = out * fx, uy = out * fy; // unit direction outward along the line
-    let best: { bx: number; by: number; rect: Rect; cost: number; L: number } | null = null;
-    for (const L of forced !== undefined ? [forced] : [24, 40, 60, 85, 115]) {
-      const d = L * 0.5;
-      const bx = ax + out * L, by = ay + uy * d;
-      const pts: [number, number][] = [];
-      for (let t = 0; t <= w + 2 * NAME_PAD + NAME_TIP; t += 5) pts.push([bx + out * t, by]);
-      if (forced !== undefined) {
-        best = { bx, by, L, cost: 0, rect: { cx: bx + out * (w / 2 + NAME_PAD + NAME_TIP / 2), cy: by, c: 1, s: 0, hw: w / 2 + NAME_PAD + NAME_TIP / 2, hh: 9 } };
-        break;
+    const STEP = 19; // a name's height and a little: one step up or down clears the name beside it
+    let best: { bx: number; by: number; rect: Rect; cost: number; L: number; dy: number } | null = null;
+    // straight on first (any length), then a step up or down, then further, until one is clear of text and lines;
+    // otherwise the one crossing fewest lines (each step of shift counting against it like a line crossed)
+    const shifts = forced ? [forced[1]] : [0, -1, 1, -2, 2, -3, 3].map((k) => k * STEP);
+    for (const dy of shifts) {
+      // (an S needs room to turn: the further the shift, the longer the leader)
+      for (const L of forced ? [forced[0]] : [24, 40, 60, 85, 115].filter((L) => L >= Math.abs(dy) * 1.6)) {
+        const d = L * 0.5;
+        const bx = ax + out * L, by = ay + uy * d + dy;
+        const rect = { cx: bx + out * (w / 2 + NAME_PAD + NAME_TIP / 2), cy: by, c: 1, s: 0, hw: w / 2 + NAME_PAD + NAME_TIP / 2, hh: 9 };
+        if (forced) {
+          best = { bx, by, L, dy, cost: 0, rect };
+          break;
+        }
+        const pts: [number, number][] = [];
+        for (let t = 0; t <= w + 2 * NAME_PAD + NAME_TIP; t += 5) pts.push([bx + out * t, by]);
+        // names may run off the edge of the view; only text overlaps rule a leader out
+        if (pts.some(([x, y]) => this.nameRects.some((r) => inRect(r, x, y, 6)) || this.titleRects.some((r) => inRect(r, x, y, 5)))) continue;
+        const cost = lineCost(pts) + L * 0.02 + Math.abs(dy / STEP);
+        if (!best || cost < best.cost) best = { bx, by, L, dy, cost, rect };
+        if (cost - Math.abs(dy / STEP) < 0.8) break; // clear already: keep it short
       }
-      // names may run off the edge of the view; only text overlaps rule a leader out
-      if (pts.some(([x, y]) => this.nameRects.some((r) => inRect(r, x, y, 6)) || this.titleRects.some((r) => inRect(r, x, y, 5)))) continue;
-      const cost = lineCost(pts) + L * 0.02;
-      if (!best || cost < best.cost)
-        best = { bx, by, L, cost, rect: { cx: bx + out * (w / 2 + NAME_PAD + NAME_TIP / 2), cy: by, c: 1, s: 0, hw: w / 2 + NAME_PAD + NAME_TIP / 2, hh: 9 } };
-      if (cost < 0.8) break; // clear already: keep it short
+      if (best && best.cost - Math.abs(best.dy / STEP) < 0.8) break;
     }
-    if (labelRecording) labelPlan!.set(key, best ? best.L : false);
+    if (labelRecording) labelPlan!.set(key, best ? [best.L, best.dy] : false);
     if (!best) return false;
     this.named.add(key);
     const { bx, by, L, rect } = best;
@@ -1335,10 +1346,11 @@ function draw() {
   // already stand out in the cut-out, with their titles.)
   const isoCo = isoCenter();
   const coFilms = isoCo?.type === "company" ? new Set(companyFilms(isoCo.name).map((n) => n.m.id)) : null; // (by id: views copy nodes)
-  // (a franchise's view: a film outside it where two of its people worked together is a full plate, not dots)
-  const isoFranchise = isoCo?.type === "company" && isFranchise(isoCo.name);
+  // (a studio's or franchise's view, both collections of films: a film outside it where two of its people worked
+  // together is a full plate, not dots)
+  const isoCollection = !!coFilms;
   const dotted = (n: FilmNode) =>
-    !!coFilms && !coFilms.has(n.m.id) && !(isoFranchise && n.lines.length >= 2) &&
+    !!coFilms && !coFilms.has(n.m.id) && !(isoCollection && n.lines.length >= 2) &&
     !(hover?.type === "film" && hover.n.m.id === n.m.id) && !held.some((t) => t.type === "film" && t.n.m.id === n.m.id);
   const DOT_R = Math.max(2.2, r * 0.42); // (a dotted film's dot: its outer edge)
   const dimmed = (n: FilmNode) => (anyFocus && !inFocus(n)) || (settings.dim && !n.m.user.played);
@@ -1480,8 +1492,8 @@ function draw() {
   // lines. If that one would overlap another title, the other direction is tried.
   const placeTitle = (n: FilmNode, color: string, font = titleFont, onTop = false, inverted = false) => {
     if (labels.hasTitle(n.m.id)) return true;
-    // inverted, as the film is in its own graph: a pinned film, and a franchise's films in its view
-    inverted ||= held.some((t) => t.type === "film" && t.n.m.id === n.m.id) || (isoFranchise && !!coFilms?.has(n.m.id));
+    // inverted, as the film is in its own graph: a pinned film, and a studio's or franchise's films in its view
+    inverted ||= held.some((t) => t.type === "film" && t.n.m.id === n.m.id) || (isoCollection && !!coFilms?.has(n.m.id));
     const gap = 7; // clear of the film's backing
     const at = (dir: "up" | "down") => [sx(n) + gap * 0.6, dir === "up" ? sy(n) - plateHalfH(n) - gap : sy(n) + plateHalfH(n) + gap] as const;
     // while the layout is solving, reuse the decision made when it started (see labelPlan)
