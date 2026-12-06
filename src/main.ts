@@ -152,7 +152,7 @@ const colors: Record<string, string> = {};
 /** The typefaces the canvas draws with, read from the page's font variables (so CSS and canvas always agree). */
 const fonts = {
   display: `"bodega-serif", Georgia, serif`, // studio names on the background (and the panels' headings)
-  mono: `"courier-std", "Courier New", ui-monospace, monospace`, // name tags
+  mono: `"Courier Prime", "courier-std", "Courier New", ui-monospace, monospace`, // name tags
   title: `"futura-pt", Futura, "Century Gothic", system-ui, sans-serif`, // film titles
   print: `"bodega-serif", Georgia, serif`, // year numbers
 };
@@ -873,9 +873,10 @@ class Labeler {
         }
         const pts: [number, number][] = [];
         for (let t = 0; t <= w + 2 * NAME_PAD + NAME_TIP; t += 5) pts.push([bx + out * t, by]);
-        // names may run off the edge of the view; only text overlaps rule a leader out
-        if (pts.some(([x, y]) => this.nameRects.some((r) => inRect(r, x, y, 6)) || this.titleRects.some((r) => inRect(r, x, y, 5)))) continue;
-        const cost = lineCost(pts) + L * 0.02 + Math.abs(dy / STEP);
+        // names may run off the edge of the view; text overlaps count heavily against a place (but never hide
+        // the name: if every place overlaps something, the least crowded one)
+        const over = pts.filter(([x, y]) => this.nameRects.some((r) => inRect(r, x, y, 6)) || this.titleRects.some((r) => inRect(r, x, y, 5))).length;
+        const cost = lineCost(pts) + L * 0.02 + Math.abs(dy / STEP) + over * 20;
         if (!best || cost < best.cost) best = { bx, by, L, dy, cost, rect };
         if (cost - Math.abs(dy / STEP) < 0.8) break; // clear already: keep it short
       }
@@ -1341,16 +1342,21 @@ function draw() {
   ctx.globalAlpha = 1;
 
   // films: plates with a sprocket hole where each person's line passes underneath (see drawFilms)
-  // in a studio's view, films it didn't make are just a small dot on each line through them (solid if watched,
-  // hollow if not), until hovered or held: then the usual plate. (A hovered or clicked zone dims nothing: its films
-  // already stand out in the cut-out, with their titles.)
+  // Every graph has its own films: a studio's or franchise's, the person's whose graph it is, or the film itself.
+  // They're full plates with inverted (black) titles. Any other film where nobody meets (one line through it) is
+  // just a small dot on that line (solid if watched, hollow if not), until hovered or held: then the usual plate.
+  // (A hovered or clicked zone dims nothing: its films already stand out in the cut-out, with their titles.)
   const isoCo = isoCenter();
-  const coFilms = isoCo?.type === "company" ? new Set(companyFilms(isoCo.name).map((n) => n.m.id)) : null; // (by id: views copy nodes)
-  // (a studio's or franchise's view, both collections of films: a film outside it where two of its people worked
-  // together is a full plate, not dots)
-  const isoCollection = !!coFilms;
+  const coFilms: Set<string> | null = // (by id: views copy nodes)
+    isoCo?.type === "company"
+      ? new Set(companyFilms(isoCo.name).map((n) => n.m.id))
+      : isoCo?.type === "line"
+        ? new Set((graph.byPerson.get(isoCo.key)?.films ?? []).map((n) => n.m.id))
+        : isoCo?.type === "film"
+          ? new Set([isoCo.id])
+          : null;
   const dotted = (n: FilmNode) =>
-    !!coFilms && !coFilms.has(n.m.id) && !(isoCollection && n.lines.length >= 2) &&
+    !!coFilms && !coFilms.has(n.m.id) && n.lines.length < 2 &&
     !(hover?.type === "film" && hover.n.m.id === n.m.id) && !held.some((t) => t.type === "film" && t.n.m.id === n.m.id);
   const DOT_R = Math.max(2.2, r * 0.42); // (a dotted film's dot: its outer edge)
   const dimmed = (n: FilmNode) => (anyFocus && !inFocus(n)) || (settings.dim && !n.m.user.played);
@@ -1492,8 +1498,8 @@ function draw() {
   // lines. If that one would overlap another title, the other direction is tried.
   const placeTitle = (n: FilmNode, color: string, font = titleFont, onTop = false, inverted = false) => {
     if (labels.hasTitle(n.m.id)) return true;
-    // inverted, as the film is in its own graph: a pinned film, and a studio's or franchise's films in its view
-    inverted ||= held.some((t) => t.type === "film" && t.n.m.id === n.m.id) || (isoCollection && !!coFilms?.has(n.m.id));
+    // inverted, as the film is in its own graph: a pinned film, and the graph's own films (see coFilms)
+    inverted ||= held.some((t) => t.type === "film" && t.n.m.id === n.m.id) || !!coFilms?.has(n.m.id);
     const gap = 7; // clear of the film's backing
     const at = (dir: "up" | "down") => [sx(n) + gap * 0.6, dir === "up" ? sy(n) - plateHalfH(n) - gap : sy(n) + plateHalfH(n) + gap] as const;
     // while the layout is solving, reuse the decision made when it started (see labelPlan)
@@ -1646,8 +1652,11 @@ let homeView: d3.ZoomTransform | null = null;
 
 /** How many people may be named at once: grows with zoom (roughly with the area you're looking at). */
 function nameBudget() {
+  // (everyone's named: hiding some freed room nowhere useful. Only the overview, of the most prolific 150 or so,
+  // names a few, more as you zoom in.)
+  if (isoCenter()) return Infinity;
   const z = Math.max(1, transform.k / fitK);
-  return Math.round((isoCenter() ? 16 : 12) * Math.min(z, 6));
+  return Math.round(12 * Math.min(z, 6));
 }
 
 /**
@@ -2624,41 +2633,20 @@ function hitTest(mx: number, my: number): Target | null {
   return null;
 }
 
-// ---------- tooltip ----------
-const tip = $("tip");
 const swatch = (k: Kind) => `<svg class="swatch" width="18" height="6"><line x1="1" y1="3" x2="17" y2="3" class="sw-${k}" /></svg>`;
-
-function showTip(t: Target | null, cx: number, cy: number) {
-  if (!t) return tip.classList.remove("show");
-  if (t.type === "film") {
-    // a small version of the film's panel: title, date, who's on it, watched, poster
-    tip.innerHTML = `<div class="mini-panel">${filmHead(t.n, "w185", true)}</div>`;
-  } else {
-    // a small version of the person's panel (no bio), from the full graph so it counts all their films
-    const l = fullGraph.byPerson.get(t.line.key) ?? t.line;
-    tip.innerHTML = `<div class="mini-panel">${personHead(l, "w185")}</div>`;
-  }
-  tip.classList.add("show");
-  const pad = 14;
-  const r = tip.getBoundingClientRect();
-  const left = cx + pad + r.width > innerWidth ? cx - pad - r.width : cx + pad;
-  const top = cy + pad + r.height > innerHeight ? cy - pad - r.height : cy + pad;
-  tip.style.transform = `translate(${left}px, ${top}px)`;
-}
 
 // ---------- panel ----------
 const panel = $("panel");
 const panelBody = $("panelBody");
 
-/** Hold films or people on the graph. The panel shows the one just clicked; letting go of anything goes back to the
- *  view's own film or person. */
-/** Hold these films and people; the panel shows the one just added, or else the view's own page (`details`
- *  false: the caller shows it). */
+/** Hold these films and people. The panel keeps showing the view's own page (`details` false: the caller shows
+ *  it); someone else's shows only while they're hovered (see previewCard). On a touch screen, with no hover, the
+ *  one just tapped is shown instead (their card, until you tap empty space). */
 function select(ts: Target[], details = true) {
   const added = ts.length > held.length;
   held = ts;
   relabel = true; // labels are placed afresh for what's held (see draw)
-  const t = added ? held[held.length - 1] : undefined;
+  const t = added && touchInput ? held[held.length - 1] : undefined;
   const c = t ? toIso(t) : isoCenter();
   if (!details) {
     // (shown by the caller)
@@ -2960,6 +2948,8 @@ panelBody.addEventListener("mouseleave", () => requestHover(null));
 
 /** Panel for the isolation's center, always drawn from the full graph so it lists complete credits. */
 function showDetails(c: IsoCenter | null) {
+  previewing = null;
+  panel.classList.remove("temp");
   if (c?.type === "company") {
     panelBody.innerHTML = companyHtml(c.name);
     panel.classList.add("open");
@@ -2973,6 +2963,27 @@ function showDetails(c: IsoCenter | null) {
   panel.classList.add("open");
   panel.scrollTop = 0;
   markOverflow();
+}
+/** Whose card the panel is showing in place of the view's own, while they're hovered on the graph. */
+let previewing: string | null = null;
+/** Show a hovered film's or person's card in the panel for as long as they're hovered (lifted on a heavier shadow,
+ *  as it's only for the moment), then the view's own page again. */
+function previewCard(t: Target | null) {
+  const key = t ? isoKey(toIso(t)) : null;
+  if (key === previewing) return;
+  const cur = isoCenter();
+  if (!t || (cur && isoKey(cur) === key)) {
+    if (previewing !== null) showDetails(cur);
+    return;
+  }
+  const n = t.type === "film" ? fullGraph.byFilm.get(t.n.m.id) : undefined;
+  const l = t.type === "line" ? fullGraph.byPerson.get(t.line.key) : undefined;
+  if (!n && !l) return;
+  panelBody.innerHTML = n ? filmHtml(n) : lineHtml(l!);
+  panel.classList.add("open", "temp");
+  panel.scrollTop = 0;
+  markOverflow();
+  previewing = key;
 }
 /** The panel's text fades out at the bottom only when there's more of it than fits. */
 function markOverflow() {
@@ -2999,12 +3010,12 @@ panel.addEventListener("click", (e) => {
 const zoom = d3
   .zoom<HTMLCanvasElement, unknown>()
   .scaleExtent([0.02, 60])
+  .clickDistance(6) // (a click that moves a few pixels is still a click, not a tiny drag)
   // shift+wheel is reserved for vertical stretch
   .filter((e) => (!e.ctrlKey || e.type === "wheel") && !e.button && !(e.type === "wheel" && e.shiftKey))
   .on("zoom", (e) => {
     transform = e.transform;
     if (e.sourceEvent) (userMoved = true), (labelFitSteps = 0);
-    tip.classList.remove("show");
     requestDraw();
   });
 
@@ -3187,14 +3198,14 @@ canvas.addEventListener("pointermove", (e) => {
       }
       requestHover(t);
       canvas.style.cursor = t || st ? "pointer" : "grab";
-      showTip(t, ev.clientX, ev.clientY);
+      previewCard(t);
     });
   pending = e;
 });
 canvas.addEventListener("pointerleave", () => {
   requestHover(null);
   studioHover = null;
-  tip.classList.remove("show");
+  previewCard(null);
   requestDraw();
 });
 canvas.addEventListener("click", (e) => {
@@ -3330,12 +3341,8 @@ function dropdown(o: { btn: HTMLElement; menu: HTMLElement; fill: () => string; 
 }
 
 function renderTrail() {
-  // "Back: [previous ▾]": the view before this one (Back goes there; the menu lists them all)
+  // "Previous ▾": Previous goes to the view before this one; the arrow lists them all
   $("trail").hidden = trail.length < 2;
-  const prev = trail[trail.length - 2];
-  const btn = $("historyBtn");
-  btn.textContent = prev ? isoName(prev) : "";
-  btn.title = btn.textContent;
   historyMenu?.refresh();
 }
 /** The Back menu: recent films, people and studios, newest (the current view) first, each with what it is;
@@ -4016,6 +4023,10 @@ let externals: Movie[] = [];
  *  `pinned`) and their regular collaborators (`pinnedPeople`) */
 const pinnedPeople = new Set<string>();
 
+/** Directors' films not in the corpus that are major for them, whatever their vote count: at least a fifth of the
+ *  votes of the director's own best known film (and 50 at least). A flat count (settings.external) left out the
+ *  smaller, often non-American directors' key films, e.g. Mike Leigh's Topsy-Turvy. */
+const notableExternal = new Set<string>();
 function loadExternals(ext: ExternalFile) {
   const have = new Set(lib.movies.map((m) => m.tmdb).filter(Boolean));
   const today = new Date().toISOString().slice(0, 10);
@@ -4023,6 +4034,8 @@ function loadExternals(ext: ExternalFile) {
   for (const id of ext.pinnedPeople ?? []) pinnedPeople.add(id);
   for (const [personId, d] of Object.entries(ext.directors)) {
     if (d.pinned) pinnedPeople.add(personId);
+    const top = Math.max(0, ...d.films.map((f) => f.votes ?? 0));
+    for (const f of d.films) if ((f.votes ?? 0) >= Math.max(50, Math.min(settings.external, top * 0.2))) notableExternal.add(f.tmdb);
     for (const f of d.films) {
       if (have.has(f.tmdb) || !f.date || f.date > today) continue;
       let m = byId.get(f.tmdb);
@@ -4073,7 +4086,7 @@ const isShort = (m: Movie) => {
 /** The corpus plus directors' other films with at least the chosen number of TMDB votes, without shorts. */
 function allMovies(): Movie[] {
   // (franchise films are always on: a franchise's view is all of it)
-  const ext = externals.filter((m) => m.franchise || (settings.external >= 0 && (m.votes ?? 0) >= settings.external));
+  const ext = externals.filter((m) => m.franchise || (settings.external >= 0 && ((m.votes ?? 0) >= settings.external || notableExternal.has(m.tmdb!))));
   return [...lib.movies, ...ext].filter((m) => !isShort(m));
 }
 
@@ -4128,7 +4141,7 @@ async function init() {
     $<HTMLInputElement>("q").placeholder = `Couldn’t load data/${DB}/movies.json`;
     return;
   }
-  if (lib.name) document.title = `Celluloid · ${lib.name}`;
+  if (lib.name) document.title = `Antimony · ${lib.name}`;
   bindControls();
   syncControls(); // (the roles and gauges as restored)
   resize();

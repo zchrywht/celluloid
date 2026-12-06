@@ -3,9 +3,13 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Celluloid</title>
-    <!-- Adobe Fonts: Bodega Serif (display, print), Courier Std (tags, as in screenplays), Futura PT (text and titles) -->
+    <title>Antimony</title>
+    <!-- Adobe Fonts: Bodega Serif (display, print), Futura PT (text and titles); Google Fonts: Courier Prime (tags,
+         dates and counts, as in screenplays) -->
     <link rel="stylesheet" href="https://use.typekit.net/zcy3rbt.css" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Courier+Prime:ital,wght@0,400;0,700;1,400&display=swap" />
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
@@ -15,7 +19,7 @@
     <!-- floating panels over the full-window canvas -->
     <div class="hud">
       <div class="top">
-        <h1 class="wordmark"><button id="home" type="button" title="Start over">Celluloid</button></h1>
+        <h1 class="wordmark"><button id="home" type="button" title="Start over">Antimony</button></h1>
         <div class="box search">
           <input id="q" type="search" placeholder="Search" autocomplete="off" spellcheck="false" />
           <ul id="results" class="results" hidden></ul>
@@ -26,8 +30,8 @@
           <ul id="roleMenu" class="role-menu company-menu" hidden></ul>
         </div>
         <div id="trail" class="box rand rand-person history" hidden>
-          <button id="historyLabel" type="button" title="Back to the previous view">Back:</button>
-          <button id="historyBtn" type="button" class="role-pick" aria-haspopup="true" aria-expanded="false" aria-label="Recent films and people"></button>
+          <button id="historyLabel" type="button" title="Back to the previous view">Previous</button>
+          <button id="historyBtn" type="button" class="role-pick" aria-haspopup="true" aria-expanded="false" aria-label="Recent films and people" title="Recent films and people"></button>
           <ul id="historyMenu" class="role-menu company-menu" aria-label="Recent films and people" hidden></ul>
         </div>
         <!-- (narrow screens only: the roles and layout controls take the details panel's place while open) -->
@@ -79,7 +83,6 @@
         </section>
       </aside>
     </div>
-    <div id="tip" class="tip" role="tooltip"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
