@@ -6,7 +6,7 @@
     "pack": "node scripts/pack.mjs",
     "predev": "node scripts/pack.mjs",
     "dev": "vite",
-    "prebuild": "node scripts/pack.mjs",
+    "prebuild": "node scripts/pack.mjs --only blankcheck",
     "build": "tsc --noEmit && vite build",
     "sync": "node scripts/sync.mjs && node scripts/tmdb.mjs && node scripts/pack.mjs",
     "sync:meta": "node scripts/sync.mjs --no-images && node scripts/tmdb.mjs && node scripts/pack.mjs",

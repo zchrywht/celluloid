@@ -66,14 +66,16 @@ const words = () => {
   return { watched: lib?.words?.watched ?? "Watched", missing: lib?.words?.missing ?? (allWatched ? "Unwatched" : "Not in your library") };
 };
 
-/** Which corpus to show: data/<db>/ (?db=blankcheck); see scripts/db.mjs. */
+/** Which corpus to show: data/<db>/ (?db=blankcheck); see scripts/db.mjs. The default is set in vite.config.ts
+ *  (the built site ships only the one corpus it defaults to). */
+declare const __DEFAULT_DB__: string;
 const DB = (() => {
-  const d = new URLSearchParams(location.search).get("db") || "jellyfin";
-  return /^[a-z0-9_-]+$/i.test(d) ? d : "jellyfin";
+  const d = new URLSearchParams(location.search).get("db") || __DEFAULT_DB__;
+  return /^[a-z0-9_-]+$/i.test(d) ? d : __DEFAULT_DB__;
 })();
 
 /** The physics controls' starting points (every new graph starts from them: see showLevel). */
-const SPREAD_DEFAULT = 30, STRAIGHT_DEFAULT = 50;
+const SPREAD_DEFAULT = 55, STRAIGHT_DEFAULT = 50; // (both gauges half full)
 const settings = {
   roles: defaultRoles(),
   billing: 12, // fixed: acting credits count within the top 12 billed

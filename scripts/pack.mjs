@@ -6,7 +6,9 @@
 //   - everything else is copied as is, minified
 // Run by `npm run dev` and `npm run build` (predev/prebuild), so site/ is never stale.
 // Usage: node scripts/pack.mjs   (every corpus in data/ with a movies.json)
-import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, statSync } from "node:fs";
+//        node scripts/pack.mjs --only blankcheck   (just these, comma-separated; any other corpus is cleared out
+//        of site/, so a build ships only these)
+import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, statSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT, DATA } from "./db.mjs";
 
@@ -29,9 +31,14 @@ function packFilms(films) {
   return { people, types };
 }
 
+const flag = process.argv.indexOf("--only");
+const only = flag >= 0 ? new Set(process.argv[flag + 1].split(",")) : null;
+if (only && existsSync(SITE)) for (const db of readdirSync(SITE)) if (!only.has(db)) rmSync(join(SITE, db), { recursive: true, force: true });
+
 let total = 0, before = 0;
 for (const db of readdirSync(DATA)) {
   const dir = join(DATA, db);
+  if (only && !only.has(db)) continue;
   if (!statSync(dir).isDirectory() || !existsSync(join(dir, "movies.json"))) continue;
   mkdirSync(join(SITE, db), { recursive: true });
   for (const name of FILES) {
