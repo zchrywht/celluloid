@@ -4116,7 +4116,7 @@ async function init() {
   try {
     // every file at once (only movies.json is required); then each loaded in the order they depend on
     const get = (name: string) =>
-      fetch(`/${DB}/${name}.json`)
+      fetch(`${DB}/${name}.json`) // (relative: the site may live in a subfolder, as on GitHub Pages)
         .then((r) => (r.ok ? r.json() : null))
         .catch(() => null);
     const [movies, ext, im, co, rt, pst, ppl, frs, sti, dist] = await Promise.all(

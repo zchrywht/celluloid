@@ -8,6 +8,7 @@
     "dev": "vite",
     "prebuild": "node scripts/pack.mjs --only blankcheck",
     "build": "tsc --noEmit && vite build",
+    "deploy": "npm run build && node scripts/deploy.mjs",
     "sync": "node scripts/sync.mjs && node scripts/tmdb.mjs && node scripts/pack.mjs",
     "sync:meta": "node scripts/sync.mjs --no-images && node scripts/tmdb.mjs && node scripts/pack.mjs",
     "sync:tmdb": "node scripts/tmdb.mjs && node scripts/pack.mjs",

@@ -7,5 +7,6 @@ import { defineConfig } from "vite";
 export const BUILD_DB = "blankcheck";
 export default defineConfig(({ command }) => ({
   publicDir: "site",
+  base: "./", // (relative links: the built site works from any folder, e.g. GitHub Pages' /celluloid/)
   define: { __DEFAULT_DB__: JSON.stringify(command === "build" ? BUILD_DB : "jellyfin") },
 }));
