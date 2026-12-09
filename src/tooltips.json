@@ -1,0 +1,20 @@
+{
+  "_about": "The hint at the bottom left of the graph. {name}: the person, film, studio or franchise; {names}: everyone isolated; {role}: the Random button's choice (director, film, studio...); {icon}: the film's watched/unwatched icon; {status}: Watched or Unwatched. \n starts a new line. Leave a message empty to show nothing. Edit and reload.",
+
+  "view": {
+    "person": "Films by {name}",
+    "studio": "Films by {name}",
+    "franchise": "Films in {name} franchise.",
+    "film": "",
+    "overview": ""
+  },
+
+  "isolated": "Isolated: {names}",
+
+  "random": "Load the graph of a random {role}.",
+
+  "hover": {
+    "person": "Films in library made by {name}.\nClick to isolate, double-click to load graph.",
+    "film": "{icon} {status} film.\nClick to isolate, double-click to load graph."
+  }
+}

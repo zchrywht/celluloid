@@ -104,6 +104,9 @@ export interface GraphParams {
   /** people included whatever their credits in the corpus (e.g. directors the corpus hasn't covered yet), as long
    *  as they have at least 3 films in the graph counting films not in the corpus */
   pinned?: Set<string>;
+  /** people with a line whatever roles are switched off, in every role they have (whose graph is being viewed: a
+   *  role switched off hides the others in it, not them) */
+  keep?: Set<string>;
 }
 
 /**
@@ -123,6 +126,27 @@ export function releaseTime(m: Movie): number {
   return Date.UTC(m.year ?? 1900, 6, 1);
 }
 
+const ZERO = Object.fromEntries(ROLES.map((k) => [k, 0])) as Record<Kind, number>;
+const KIND_OF_TYPE = new Map(ROLES.map((k) => [ROLE_TYPE[k], k]));
+type Credit = Movie["people"][number];
+/** A film's credits per role, each person once, in billing order: worked out once per film, as the graph is built
+ *  again on every settings change (and on a phone, sorting through every credit eleven times was most of it). */
+const byRoleCache = new WeakMap<Movie, Partial<Record<Kind, Credit[]>>>();
+function creditsByRole(m: Movie): Partial<Record<Kind, Credit[]>> {
+  let r = byRoleCache.get(m);
+  if (r) return r;
+  r = {};
+  const seen = new Set<string>();
+  for (const x of m.people) {
+    const k = KIND_OF_TYPE.get(x.type);
+    if (!k || seen.has(`${k}|${x.id}`)) continue;
+    seen.add(`${k}|${x.id}`);
+    (r[k] ??= []).push(x);
+  }
+  byRoleCache.set(m, r);
+  return r;
+}
+
 /**
  * One line per person. A person qualifies if they meet the minimum in any enabled role; their line then runs
  * through every film they're credited on in any enabled role. Credits are counted across the whole library.
@@ -133,30 +157,40 @@ export function buildGraph(movies: Movie[], p: GraphParams): Graph {
   const people = new Map<string, Person>();
   // acting credits below the billing cutoff, per person: kept aside for when that person is isolated
   const deep = new Map<string, Map<string, { m: Movie; pos: number }>>();
-  const zero = () => Object.fromEntries(ROLES.map((k) => [k, 0])) as Record<Kind, number>;
+  const zero = () => ({ ...ZERO });
 
   // library credits per person per role, for every role (so a switched-off role can still show its head count)
   const allCredits = new Map<string, Record<Kind, number>>();
   for (const m of dated) {
+    const byRole = creditsByRole(m);
     for (const kind of ROLES) {
-      const seen = new Set<string>();
-      let credited = m.people.filter((x) => x.type === ROLE_TYPE[kind] && !seen.has(x.id) && seen.add(x.id));
+      let credited = byRole[kind];
+      if (!credited) continue;
       if (kind === "actor" && p.billing > 0) credited = credited.slice(0, p.billing);
       for (const x of credited) {
         let r = allCredits.get(x.id);
-        if (!r) allCredits.set(x.id, (r = Object.fromEntries(ROLES.map((k) => [k, 0])) as Record<Kind, number>));
+        if (!r) allCredits.set(x.id, (r = zero()));
         r[kind]++;
       }
     }
   }
 
+  // who can have a line at all (the same counts as `all` below, for the roles switched on): only they are tallied
+  const onRoles = ROLES.filter((k) => p.roles[k].on);
+  const candidate = new Set<string>([...(p.pinned ?? []), ...(p.keep ?? [])]);
+  for (const [id, r] of allCredits) if (onRoles.some((k) => r[k] >= p.roles[k].min)) candidate.add(id);
+  // (a role that's off is tallied for the kept only)
+  const keep = p.keep?.size ? p.keep : null;
+  const tallied = keep ? ROLES : onRoles;
+
   for (const m of dated)
-    for (const kind of ROLES) {
-      if (!p.roles[kind].on) continue;
-      const seen = new Set<string>();
-      let credited = m.people.filter((x) => x.type === ROLE_TYPE[kind] && !seen.has(x.id) && seen.add(x.id));
+    for (const kind of tallied) {
+      let credited = creditsByRole(m)[kind];
+      if (!credited) continue;
+      const counts = p.roles[kind].on ? (id: string) => candidate.has(id) : (id: string) => keep!.has(id);
       if (kind === "actor" && p.billing > 0) {
         credited.slice(p.billing).forEach((person, i) => {
+          if (!counts(person.id)) return;
           let d = deep.get(person.id);
           if (!d) deep.set(person.id, (d = new Map()));
           if (!d.has(m.id)) d.set(m.id, { m, pos: p.billing + i });
@@ -164,6 +198,7 @@ export function buildGraph(movies: Movie[], p: GraphParams): Graph {
         credited = credited.slice(0, p.billing);
       }
       credited.forEach((person, pos) => {
+        if (!counts(person.id)) return;
         let c = people.get(person.id);
         if (!c) people.set(person.id, (c = { id: person.id, name: person.name, credits: zero(), all: zero(), films: new Map() }));
         if (!m.external) c.credits[kind]++; // films in the corpus (shown in panels; random picks use these)
@@ -181,7 +216,7 @@ export function buildGraph(movies: Movie[], p: GraphParams): Graph {
   for (const c of people.values()) {
     // anyone with enough credits in a role across every film on the chart, covered or not
     const meets = ROLES.filter((k) => p.roles[k].on && c.all[k] >= p.roles[k].min);
-    if (meets.length || (p.pinned?.has(c.id) && c.films.size >= 3)) included.push(c);
+    if (meets.length || p.keep?.has(c.id) || (p.pinned?.has(c.id) && c.films.size >= 3)) included.push(c);
   }
 
   const byFilm = new Map<string, FilmNode>();

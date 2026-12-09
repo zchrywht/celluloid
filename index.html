@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Antimony</title>
     <!-- Adobe Fonts: Bodega Serif (display, print), Futura PT (text and titles); Google Fonts: Courier Prime (tags,
          dates and counts, as in screenplays) -->
@@ -15,6 +15,7 @@
   <body>
     <main class="stage">
       <canvas id="canvas"></canvas>
+      <p id="hint" class="hint"></p>
     </main>
     <!-- floating panels over the full-window canvas -->
     <div class="hud">
@@ -41,6 +42,8 @@
       </div>
       <aside class="sidebar">
         <section id="panel" class="box panel" aria-live="polite">
+          <!-- (phones only: folds the card down to its name, and back) -->
+          <button id="cardToggle" class="card-toggle" type="button" aria-expanded="true" aria-label="Fold the card">&#9662;</button>
           <div id="panelBody"></div>
         </section>
         <section class="roles-free" id="controls" aria-label="Roles">

@@ -325,11 +325,12 @@ kbd {
 .tally { display: inline-flex; margin-right: 14px; font: var(--t-mono); color: var(--text); }
 .tally .dot { margin-right: 6px; }
 .nw { white-space: nowrap; }
-/* details panel: the header stays put; only the text below it scrolls */
+/* details panel: header and text scroll together, as one (without a scrollbar) */
 .panel { display: flex; flex-direction: column; overflow: hidden; padding: 0; }
-.panel #panelBody { display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto; }
+.panel #panelBody { display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto; overflow-y: auto; scrollbar-width: none; }
+.panel #panelBody::-webkit-scrollbar { display: none; }
 .panel .head { flex: none; padding-bottom: 4px; }
-.panel .scroll { flex: 1 1 auto; min-height: 0; padding: 4px 14px 14px; }
+.panel .scroll { flex: none; padding: 4px 14px 14px; }
 .panel .scroll > :first-child { margin-top: 6px; }
 .panel .photo {
   width: 118px;
@@ -622,7 +623,7 @@ kbd {
   z-index: 40;
   box-shadow: 0 0 2.5px color-mix(in srgb, var(--text) 50%, transparent), 0 0 10px rgba(0, 0, 0, 0.5);
 }
-.panel .scroll.overflowing {
+.panel #panelBody.overflowing {
   -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 48px), transparent);
   mask-image: linear-gradient(to bottom, #000 calc(100% - 48px), transparent);
 }
@@ -633,14 +634,11 @@ kbd {
 .panel.temp, .panel.temp:has(.scroll.linky:hover) { box-shadow: 0 8px 30px rgba(0, 0, 0, 0.6), 0 2px 8px rgba(0, 0, 0, 0.35); }
 .panel .scroll {
   margin: 0 !important;
-  scrollbar-width: thin;
-  scrollbar-color: var(--line) transparent;
-  overflow: hidden;
   padding-bottom: 0;
   position: relative;
 }
 .panel .scroll .links { display: none; }
-.panel .scroll.linky.overflowing:hover { -webkit-mask-image: none; mask-image: none; }
+.panel #panelBody.overflowing:has(.scroll.linky:hover) { -webkit-mask-image: none; mask-image: none; }
 /* (the text stays, under a translucent paper overlay; names and companies in it remain clickable) */
 .panel .scroll::after {
   content: "";
@@ -720,9 +718,6 @@ a.photo-frame { cursor: pointer; }
   text-transform: uppercase;
   color: var(--muted);
 }
-/* the rest of the credits scroll if they don't fit, without a scrollbar */
-.panel .scroll.scrolls { overflow-y: auto; scrollbar-width: none; }
-.panel .scroll.scrolls::-webkit-scrollbar { display: none; }
 /* the film panel's links sit under the companies, at the left */
 .panel .who-line + .links.under { justify-content: flex-start; margin-top: 8px; }
 .panel .links.under {
@@ -736,11 +731,11 @@ a.photo-frame { cursor: pointer; }
   margin-top: 8px;
 }
 /* scroll fades: bottom while there's more below, top once there's more above, both in the middle */
-.panel .scroll.scrolled {
+.panel #panelBody.scrolled {
   -webkit-mask-image: linear-gradient(to bottom, transparent, #000 40px);
   mask-image: linear-gradient(to bottom, transparent, #000 40px);
 }
-.panel .scroll.scrolled.overflowing {
+.panel #panelBody.scrolled.overflowing {
   -webkit-mask-image: linear-gradient(to bottom, transparent, #000 40px, #000 calc(100% - 48px), transparent);
   mask-image: linear-gradient(to bottom, transparent, #000 40px, #000 calc(100% - 48px), transparent);
 }
@@ -854,7 +849,7 @@ a.photo-frame { cursor: pointer; }
 }
 .tag.role-btn::after { display: none; }
 /* the details panel is always the same height, whatever it shows: it takes all the sidebar's height that the
-   controls below it don't (and scrolls inside, see .scroll), so nothing below it moves */
+   controls below it don't (and scrolls inside, see #panelBody), so nothing below it moves */
 .sidebar > .panel { flex: 1 1 0; }
 .sidebar > .panel:not(.open) { visibility: hidden; }
 /* a studio's panel: its logo above its name, as large as fits without crowding (logos are all shapes) */
@@ -1052,9 +1047,36 @@ a.photo-frame { cursor: pointer; }
 
 /* ---------- narrow screens (phones) ----------
    The graph takes the screen; the top bar packs into two rows; the sidebar becomes a sheet along the bottom
-   showing the details panel, or, while Controls is on, the roles and layout controls in its place. */
+   showing the details panel, or, while Controls is on, the roles and layout controls in its place. The card folds
+   down to just its name (the ▾ in its corner). */
 .controls-toggle { display: none; }
-@media (max-width: 700px) {
+.card-toggle { display: none; }
+@media (max-width: 700px) and (min-height: 501px), (max-height: 500px) {
+  .card-toggle {
+    display: block;
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    z-index: 2;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border: 0;
+    background: var(--panel-solid);
+    color: var(--text);
+    font: 16px/30px var(--ui);
+    cursor: pointer;
+  }
+  body.card-collapsed .card-toggle { transform: rotate(180deg); }
+  /* folded: only the name (no photo or poster, details or list) */
+  body.card-collapsed .panel #panelBody > :not(.head) { display: none; }
+  body.card-collapsed .panel .head { display: block; padding: 9px 40px 8px 14px; }
+  body.card-collapsed .panel .head > :not(:first-child), body.card-collapsed .panel .head > div > :not(h2) { display: none; }
+  body.card-collapsed .panel h2 { font-size: 20px; margin: 0; }
+  body.card-collapsed .panel { padding-bottom: 0; }
+  body.card-collapsed .sidebar > .panel { flex: none; } /* (its own height: just the name) */
+}
+@media (max-width: 700px) and (min-height: 501px) {
   .hud { flex-direction: column; padding: 8px; gap: 8px; }
   .top { flex: none; gap: 6px; }
   .wordmark { height: 30px; font-size: 24px; margin: 0 4px 0 2px; }
@@ -1082,15 +1104,21 @@ a.photo-frame { cursor: pointer; }
   body.controls .sidebar > .panel { display: none; }
   body.controls .sidebar > .roles-free { display: flex; }
 }
-/* phones on their side: the desktop layout, packed tighter, with the controls behind Controls as in portrait */
-@media (max-height: 500px) and (min-width: 701px) {
+/* phones on their side: the graph fills the whole screen (out to the edges, past the notch); the top bar on one
+   line across it; the card along the right, as far from the edge as the top bar is from the top, over the top bar
+   when unfolded (fold it to see what's under it: folded, it sits in the bottom corner) */
+@media (max-height: 500px) {
   .hud { padding: 8px; gap: 8px; }
-  .top { gap: 6px; }
-  .wordmark { height: 30px; font-size: 24px; margin: 0 4px 0 2px; }
+  .top { flex-wrap: nowrap; gap: 6px; }
+  .wordmark { height: 30px; font-size: 24px; margin: 0 4px 0 2px; flex: none; }
+  .box.search { flex: 1 1 120px; min-width: 80px; }
+  .box.search input { width: 100%; }
+  .top > .rand { flex: none; }
   .controls-toggle { display: flex; }
   .controls-toggle button[aria-expanded="true"] { text-decoration: underline; text-underline-offset: 3px; }
   .role-menu, .company-menu { max-height: 70vh; overflow-y: auto; }
-  .sidebar { width: 280px; gap: 8px; }
+  .sidebar { position: absolute; top: 8px; right: 8px; bottom: 8px; width: 280px; gap: 8px; z-index: 5; }
+  body.card-collapsed:not(.controls) .sidebar { top: auto; }
   .sidebar > .roles-free { display: none; }
   body.controls .sidebar { overflow-y: auto; pointer-events: auto; }
   body.controls .sidebar > .panel { display: none; }
@@ -1099,3 +1127,52 @@ a.photo-frame { cursor: pointer; }
 
 /* (typing still selects in text boxes) */
 input, textarea { user-select: text; -webkit-user-select: text; }
+
+/* the hint at the bottom left of the graph (src/tooltips.json): in the name tags' mono, straight on the graph's
+   background (a halo of it keeps the lettering clear of lines); whatever it names as it looks elsewhere (see
+   updateHint) */
+.hint {
+  position: fixed;
+  left: 16px;
+  bottom: 14px;
+  z-index: 2;
+  max-width: min(620px, calc(100vw - 360px));
+  margin: 0;
+  pointer-events: none;
+  font: var(--t-mono);
+  line-height: 25px;
+  color: var(--text);
+  text-shadow: 0 0 3px var(--surface), 0 0 3px var(--surface), 0 0 6px var(--surface);
+}
+/* a person: their name tag exactly as on the graph (10.5px mono, 17px high, 8px either side of the name, a long
+   point), outlined in their role's color */
+.hint .hint-tag {
+  --tip: 11px;
+  display: inline-block;
+  height: 17px;
+  font: 400 10.5px/17px var(--mono) !important;
+  padding: 0 8px 0 calc(var(--tip) + 8px) !important;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+/* "film(s)": a film's title label (small capitals in the titles' face, on paper with a tight shadow) */
+.hint .hint-film {
+  display: inline-block;
+  padding: 1px 5px;
+  font: 600 10px/1.5 var(--title);
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: var(--c-text);
+  background: var(--c-panel);
+  box-shadow: 1.5px 2px 5px var(--c-shadow);
+  text-shadow: none;
+  vertical-align: 1px;
+}
+/* the Random button's choice: underlined as on the button */
+.hint .hint-pick { text-decoration: underline; text-underline-offset: 3px; }
+/* a studio or franchise: the serif its name is printed in on the graph */
+.hint .hint-studio { font: 700 15px/1 var(--display); }
+.hint:empty { display: none; }
+.hint .status-icon { vertical-align: -4px; }
+/* (nothing to hover on a touch screen, and the card has the bottom of a phone's screen) */
+@media (hover: none), (max-width: 700px) { .hint { display: none; } }

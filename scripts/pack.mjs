@@ -33,6 +33,12 @@ function packFilms(films) {
 
 const flag = process.argv.indexOf("--only");
 const only = flag >= 0 ? new Set(process.argv[flag + 1].split(",")) : null;
+// no corpus to pack from (data/ isn't in git, so a fresh clone has none): keep whatever site/ already has
+const corpora = existsSync(DATA) ? readdirSync(DATA).filter((db) => existsSync(join(DATA, db, "movies.json")) && (!only || only.has(db))) : [];
+if (!corpora.length) {
+  console.log("pack: no corpus in data/ to pack; site/ left as it is");
+  process.exit(0);
+}
 if (only && existsSync(SITE)) for (const db of readdirSync(SITE)) if (!only.has(db)) rmSync(join(SITE, db), { recursive: true, force: true });
 
 let total = 0, before = 0;
@@ -48,6 +54,8 @@ for (const db of readdirSync(DATA)) {
     const d = JSON.parse(raw);
     if (name === "movies") d.credits = packFilms(d.movies);
     if (name === "external" || name === "franchises") d.credits = packFilms(Object.values(d.films));
+    // (each director's filmography: only what the app reads from it)
+    if (name === "external") for (const dir of Object.values(d.directors ?? {})) for (const f of dir.films) for (const k of UNSHOWN) delete f[k];
     const out = JSON.stringify(d);
     writeFileSync(join(SITE, db, `${name}.json`), out);
     before += raw.length;

@@ -18,6 +18,7 @@ import {
 import { evalAt, tangents, tracePath as traceCurve } from "./curve";
 import type { Library, Movie } from "./types";
 import { companyFamily } from "./companies";
+import tips from "./tooltips.json";
 
 // ---------- helpers ----------
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -105,9 +106,23 @@ let aspect = 1; // vertical stretch relative to horizontal
 let userMoved = false;
 let frameOnSettle = false; // a selection restored from the URL is framed once the layout settles
 let hover: Target | null = null;
-/** Films and people clicked to hold their highlight (hovering shows it for a moment; clicking keeps it, and adds
- *  to what's already held). */
+/** People clicked to hold their highlight (hovering shows it for a moment; clicking keeps it, and adds to what's
+ *  already held). Clicking a film holds everyone on it: the film itself is never held (see togglePin). */
 let held: Target[] = [];
+/** The people a film or person stands for when clicked. */
+const pinPeople = (t: Target): Line[] => (t.type === "line" ? [t.line] : t.n.lines);
+const isPinned = (l: Line) => held.some((h) => h.type === "line" && h.line.key === l.key);
+/** Whether clicking it again would let go: everyone it stands for is held. */
+const allPinned = (t: Target) => pinPeople(t).every(isPinned);
+/** What's held after clicking a film or person: their people added, or, if they're all held already, let go. */
+function togglePin(t: Target): Target[] {
+  const ps = pinPeople(t);
+  if (allPinned(t)) return held.filter((h) => !(h.type === "line" && ps.some((l) => l.key === h.line.key)));
+  return [...held, ...ps.filter((l) => !isPinned(l)).map((line): Target => ({ type: "line", line }))];
+}
+/** What was last clicked or tapped to hold it (a second tap on it opens its graph: phones don't reliably send
+ *  double-clicks). */
+let lastPicked: Target | null = null;
 let relabel = false;
 /** Whether a film or person is one of those held (a person on a held film counts: holding a film holds everyone on it). */
 const isHeld = (t: Target | null) =>
@@ -842,6 +857,7 @@ class Labeler {
     text: string, ax: number, ay: number, fx: number, fy: number, side: "start" | "end",
     color: string, font: string, target: Target, leaderColor: string, lineCost: (pts: [number, number][]) => number,
     endFilm?: FilmNode, leaderAlpha = 1, leaderWidth = 1, leaderStyle: "bg" | number = "bg", // "bg": soft glow; a number: ink strength
+    tagAlpha = 1, // (the tag itself: faded with the films while others are highlighted)
   ): boolean {
     // while the layout is solving, reuse the decision made when it started (see labelPlan)
     const key = `n:${(target as { line: Line }).line.key}:${side}`;
@@ -906,7 +922,7 @@ class Labeler {
       // a tag outlined in the person's role color (one size for everyone)
       ctx.font = font;
       const a = ctx.globalAlpha;
-      ctx.globalAlpha = 1;
+      ctx.globalAlpha = tagAlpha;
       // the tag tapers to a point where the leader meets it (its right side at a line's start, left at the end)
       const W = w + 2 * NAME_PAD, hh = 8.5, T = NAME_TIP;
       const tag = new Path2D();
@@ -941,7 +957,7 @@ class Labeler {
       ctx.lineJoin = "miter";
       ctx.globalAlpha = leaderAlpha; // and its opacity (background lines are drawn faint)
       ctx.stroke(tag);
-      ctx.globalAlpha = 1;
+      ctx.globalAlpha = tagAlpha;
       glow(ink, settings.glow ? 2.5 : 0, 0.45);
       ctx.fillStyle = ink;
       ctx.textAlign = "center";
@@ -1005,7 +1021,7 @@ class Labeler {
    * A film title at 45° from (x, y), running up-right or down-right. Checked against other titles going the
    * same way (titles going opposite ways only ever cross at a point).
    */
-  placeDiag(text: string, x: number, y: number, color: string, font: string, target?: Target, dir: "up" | "down" = "up", onTop = false, force = false, inverted = false) {
+  placeDiag(text: string, x: number, y: number, color: string, font: string, target?: Target, dir: "up" | "down" = "up", onTop = false, force = false, inverted = false, alpha = 1) {
     ctx.font = font;
     const w = titleWidth(text);
     const dy = dir === "up" ? -1 : 1;
@@ -1027,6 +1043,7 @@ class Labeler {
     (onTop ? this.topOps : this.titleOps).push(() => {
       ctx.font = font;
       ctx.save();
+      ctx.globalAlpha *= alpha; // (a film in the background while others are highlighted: faded with its plate)
       ctx.translate(x, y);
       ctx.rotate((dy * Math.PI) / 4);
       ctx.textAlign = "left";
@@ -1054,7 +1071,7 @@ class Labeler {
       ctx.shadowOffsetY = 2;
       ctx.fillRect(-padX, top, lw, h);
       ctx.restore();
-      // translucent like the UI panels; the current film's label is inverted, like the current box at the top
+      // translucent like the UI panels; a hovered film's label is inverted
       ctx.fillStyle = inverted ? colors.text : colors.panel;
       if (inverted) ctx.globalAlpha *= 0.9;
       ctx.fillRect(-padX, top, lw, h);
@@ -1203,6 +1220,20 @@ const hoverAnimating = () => false;
 function cancelHover() {
   clearTimeout(hoverTimer);
   hover = null;
+  hoverPaused = false; // (the graph is about to start a layout of its own)
+}
+/** The layout holds still while something's hovered (so it doesn't slide out from under the mouse), and carries on
+ *  from where it was once nothing is. */
+let hoverPaused = false;
+function pauseForHover() {
+  if (!sim) return;
+  if (hover && !hoverPaused && sim.alpha() > sim.alphaMin()) {
+    sim.stop();
+    hoverPaused = true;
+  } else if (!hover && hoverPaused) {
+    hoverPaused = false;
+    sim.restart();
+  }
 }
 function requestHover(t: Target | null) {
   clearTimeout(hoverTimer);
@@ -1210,6 +1241,7 @@ function requestHover(t: Target | null) {
   hoverTimer = window.setTimeout(() => {
     if (sameT(t, hover)) return;
     hover = t;
+    pauseForHover();
     requestDraw();
   }, t ? HOVER_DELAY : HOVER_OUT_DELAY);
 }
@@ -1277,6 +1309,7 @@ const withAlpha = (hex: string, a: number) => {
 
 function draw() {
   if (!graph) return;
+  updateHint();
   curveCache = new Map();
   placeInactiveScreen();
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -1446,17 +1479,16 @@ function draw() {
     relabel = false;
   }
   // names: condensed semibold, white on their role's color (see placeAlong)
-  const nameFont = `400 10.5px ${fonts.mono}`;
+  const fs = W <= 700 || H <= 500 ? 0.85 : 1; // (phones, either way up: names and titles a size smaller)
+  const nameFont = `400 ${10.5 * fs}px ${fonts.mono}`;
   // film titles are set in the panels' button face (condensed, so a size larger than the names)
   const TF = fonts.title;
-  const titleFont = `600 10px ${TF}`;
+  const titleFont = `600 ${10 * fs}px ${TF}`;
   const asLine = (line: Line): Target => ({ type: "line", line });
   // a person's name at the start of their line and again at the end, where there's usually more room
   // A person's name at both ends of their line, each on a leader continuing the line's direction (up to 45°).
   // Leader lengths flex to keep names clear of other text and lines.
-  let nameFilter: ((l: Line) => boolean) | null = null;
   const placeName = (l: Line, font: string, color = colors.text, _gap = 5) => {
-    if (nameFilter && !nameFilter(l)) return false;
     const c = screenCurve(l);
     const n = c.xs.length;
     const dir = (m: number) => {
@@ -1468,6 +1500,8 @@ function draw() {
     const ls = lineStyle(l);
     const lAlpha = ls.alpha, lWidth = ls.width;
     const lStyle = ls.style === "bg" ? "bg" : ls.strength;
+    // someone in the background while others are highlighted: their tag fades as the films do
+    const tAlpha = anyFocus && !focus.has(l) && !(isoNow?.type === "line" && isoNow.key === l.key) ? lerp(1, 0.14, hf) : 1;
     const cost = (pts: [number, number][]) => {
       let hits = 0;
       for (const [x, y] of pts)
@@ -1481,14 +1515,14 @@ function draw() {
     };
     const lead = colors[l.kind];
     const [f0x, f0y] = dir(n > 1 ? c.ms[0] : 0);
-    const placed = labels.placeAlong(l.name, c.xs[0] - (n > 1 ? 0 : r), c.ys[0], f0x, f0y, "start", color, font, asLine(l), lead, cost, l.films[0], lAlpha, lWidth, lStyle);
+    const placed = labels.placeAlong(l.name, c.xs[0] - (n > 1 ? 0 : r), c.ys[0], f0x, f0y, "start", color, font, asLine(l), lead, cost, l.films[0], lAlpha, lWidth, lStyle, tAlpha);
     if (n > 1) {
       const [f1x, f1y] = dir(c.ms[n - 1]);
       // the leader starts where the line comes out from over its last film's plate (see drawExits), or at the
       // edge of its dot where it ends at one (a film outside a studio's or franchise's view)
       const last = l.films[l.films.length - 1];
       const [ex, ey] = dotted(last) ? [c.xs[n - 1] + f1x * DOT_R, c.ys[n - 1] + f1y * DOT_R] : plateExit(last, c.xs[n - 1], c.ys[n - 1], f1x, f1y, r);
-      labels.placeAlong(l.name, ex, ey, f1x, f1y, "end", color, font, asLine(l), lead, cost, l.films[l.films.length - 1], lAlpha, lWidth, lStyle);
+      labels.placeAlong(l.name, ex, ey, f1x, f1y, "end", color, font, asLine(l), lead, cost, l.films[l.films.length - 1], lAlpha, lWidth, lStyle, tAlpha);
     }
     return placed;
   };
@@ -1496,10 +1530,13 @@ function draw() {
   // film titles run diagonally up and to the right from the top of the film's dots
   // Titles run diagonally from the film, up-right or down-right, leaning away from the slope of the film's own
   // lines. If that one would overlap another title, the other direction is tried.
-  const placeTitle = (n: FilmNode, color: string, font = titleFont, onTop = false, inverted = false) => {
+  const placeTitle = (n: FilmNode, color: string, font = titleFont, onTop = false) => {
     if (labels.hasTitle(n.m.id)) return true;
-    // inverted, as the film is in its own graph: a pinned film, and the graph's own films (see coFilms)
-    inverted ||= held.some((t) => t.type === "film" && t.n.m.id === n.m.id) || !!coFilms?.has(n.m.id);
+    // inverted while it's hovered, and only then; in a graph with its own films (see coFilms), every title is
+    // lettered in full ink
+    const inverted = hover?.type === "film" && hover.n.m.id === n.m.id;
+    if (coFilms) color = colors.text;
+    const alpha = anyFocus && !inverted && !inFocus(n) ? lerp(1, 0.14, hf) : 1;
     const gap = 7; // clear of the film's backing
     const at = (dir: "up" | "down") => [sx(n) + gap * 0.6, dir === "up" ? sy(n) - plateHalfH(n) - gap : sy(n) + plateHalfH(n) + gap] as const;
     // while the layout is solving, reuse the decision made when it started (see labelPlan)
@@ -1508,20 +1545,22 @@ function draw() {
     if (planned === false) return false;
     if (planned === "up" || planned === "down") {
       const [x, y] = at(planned);
-      labels.placeDiag(n.m.title, x, y, color, font, asFilm(n), planned, onTop, true, inverted);
+      labels.placeDiag(n.m.title, x, y, color, font, asFilm(n), planned, onTop, true, inverted, alpha);
       return true;
     }
     const pref: "up" | "down" = worldSlope(n) < 0 ? "down" : "up";
     const other: "up" | "down" = pref === "up" ? "down" : "up";
     for (const dir of [pref, other]) {
       const [x, y] = at(dir);
-      if (labels.placeDiag(n.m.title, x, y, color, font, asFilm(n), dir, onTop, false, inverted)) {
+      if (labels.placeDiag(n.m.title, x, y, color, font, asFilm(n), dir, onTop, false, inverted, alpha)) {
         if (labelRecording) labelPlan!.set(key, dir);
         return true;
       }
     }
-    if (labelRecording) labelPlan!.set(key, false);
-    return false;
+    // no room either way: shown anyway (every film's title always shows), on its usual side
+    labels.placeDiag(n.m.title, ...at(pref), color, font, asFilm(n), pref, onTop, true, inverted, alpha);
+    if (labelRecording) labelPlan!.set(key, pref);
+    return true;
   };
   ctx.textBaseline = "middle";
 
@@ -1530,7 +1569,7 @@ function draw() {
   if (iso?.type === "film") {
     const n = graph.byFilm.get(iso.id);
     if (n && inView(n)) {
-      placeTitle(n, colors.text, `600 11.5px ${TF}`, false, true);
+      placeTitle(n, colors.text, `600 ${11.5 * fs}px ${TF}`);
     }
   } else if (iso?.type === "line") {
     const l = graph.byPerson.get(iso.key);
@@ -1566,8 +1605,6 @@ function draw() {
           : []; // (a person's: placed first, above)
       for (const n of titled) if (inView(n)) placeTitle(n, colors.muted);
     }
-    if (transform.k >= 4 * fitK)
-      for (const n of graph.nodes) if (inView(n)) placeTitle(n, colors.muted);
   };
 
   if (studioPinned) {
@@ -1583,9 +1620,7 @@ function draw() {
     // names: in an isolation, the usual names stay where they were (only the highlighted people's, the same in
     // every view); then the highlighted people's
     if (iso) {
-      nameFilter = (l) => focus.has(l);
-      placeBaseLabels(false);
-      nameFilter = null;
+      placeBaseLabels(false); // (everyone's, the others' grayed like their lines)
       labels.noPlan = true;
     }
     // titles, the same in every view: one held person's films, or where two or more held people meet (a held film
@@ -1611,6 +1646,9 @@ function draw() {
     for (const l of [...ordered].reverse()) placeName(l, nameFont, colors.text, 6);
     for (const n of films) if (inView(n)) placeTitle(n, colors.text);
   } else placeBaseLabels();
+  // every other film's title too, however crowded or far out (last, so the ones above get the best places; not a
+  // clicked distributor's view, which titles only its films, nor a film shown as a dot)
+  if (!studioPinned) for (const n of graph.nodes) if (inView(n) && !dotted(n)) placeTitle(n, colors.muted);
 
   labels.flush(() => {
     // the person whose graph it is: their line (in its usual style) and films go above everyone's names
@@ -2642,11 +2680,12 @@ const panelBody = $("panelBody");
 /** Hold these films and people. The panel keeps showing the view's own page (`details` false: the caller shows
  *  it); someone else's shows only while they're hovered (see previewCard). On a touch screen, with no hover, the
  *  one just tapped is shown instead (their card, until you tap empty space). */
-function select(ts: Target[], details = true) {
+function select(ts: Target[], details = true, picked?: Target) {
   const added = ts.length > held.length;
   held = ts;
+  lastPicked = added ? (picked ?? null) : null;
   relabel = true; // labels are placed afresh for what's held (see draw)
-  const t = added && touchInput ? held[held.length - 1] : undefined;
+  const t = added && touchInput ? (picked ?? held[held.length - 1]) : undefined;
   const c = t ? toIso(t) : isoCenter();
   if (!details) {
     // (shown by the caller)
@@ -2914,11 +2953,10 @@ panelBody.addEventListener("click", (e) => {
   // (someone or something not in this graph: nothing to pin, so it's opened instead)
   if (!t) return openPanelLink(a);
   // a second tap on what's pinned opens it (phones don't reliably send double-clicks: see hitAt)
-  if (touchInput && held.length && sameTarget(held[held.length - 1], t)) return openPanelLink(a);
+  if (touchInput && lastPicked && sameTarget(lastPicked, t) && allPinned(t)) return openPanelLink(a);
   // pinned (or let go) as clicking it in the graph does; the panel stays as it is
   studioPinned = null;
-  const i = held.findIndex((h) => sameTarget(h, t));
-  select(i >= 0 ? held.filter((_, j) => j !== i) : [...held, t], false);
+  select(togglePin(t), false, t);
 });
 // Names and films in the panel act as in the graph: hovering one highlights it there, clicking pins it,
 // double-clicking opens its graph.
@@ -2961,7 +2999,7 @@ function showDetails(c: IsoCenter | null) {
   if (!n && !l) return; // nothing to show: keep showing the last one
   panelBody.innerHTML = n ? filmHtml(n) : lineHtml(l!);
   panel.classList.add("open");
-  panel.scrollTop = 0;
+  panelBody.scrollTop = 0;
   markOverflow();
 }
 /** Whose card the panel is showing in place of the view's own, while they're hovered on the graph. */
@@ -2981,14 +3019,13 @@ function previewCard(t: Target | null) {
   if (!n && !l) return;
   panelBody.innerHTML = n ? filmHtml(n) : lineHtml(l!);
   panel.classList.add("open", "temp");
-  panel.scrollTop = 0;
+  panelBody.scrollTop = 0;
   markOverflow();
   previewing = key;
 }
-/** The panel's text fades out at the bottom only when there's more of it than fits. */
+/** The panel fades out at the bottom only when there's more of it than fits. */
 function markOverflow() {
-  const sc = panelBody.querySelector<HTMLElement>(".scroll");
-  if (!sc) return;
+  const sc = panelBody;
   // fades at whichever ends have more text past them (the bottom one goes once you scroll to the end; a top one
   // appears once you've scrolled down)
   const more = sc.scrollHeight > sc.clientHeight + 1;
@@ -3095,9 +3132,11 @@ function panelInsets() {
   const side = document.querySelector(".sidebar")!.getBoundingClientRect();
   const top = document.querySelector(".top")!.getBoundingClientRect();
   const beside = side.top < H / 2; // sidebar to the right (wide) or below (narrow)
+  // (a phone on its side: the graph fills the screen, under the card, which folds out of the way)
+  const under = matchMedia("(max-height: 500px)").matches;
   return {
     l: 0,
-    r: beside ? Math.max(0, W - side.left) : 0,
+    r: beside && !under ? Math.max(0, W - side.left) : 0,
     t: Math.max(0, top.bottom),
     b: beside ? 0 : Math.max(0, H - side.top),
   };
@@ -3211,16 +3250,16 @@ canvas.addEventListener("pointerleave", () => {
 canvas.addEventListener("click", (e) => {
   const r = canvas.getBoundingClientRect();
   const t = hitAt(e.clientX - r.left, e.clientY - r.top);
-  if (t && touchInput && held.length && sameTarget(held[held.length - 1], t)) {
+  if (t && touchInput && lastPicked && sameTarget(lastPicked, t) && allPinned(t)) {
     isolateCenter(t); // (a second tap: see hitAt)
     return;
   }
   if (t) {
-    // clicking a film or person holds its highlight, adding it to whatever's held; clicking it again lets go.
-    // (A clicked distributor zone is let go: holding someone is the usual isolation, not filtered by distributor.)
+    // clicking a person holds their highlight, and a film everyone on it, adding them to whatever's held;
+    // clicking it again lets go. (A clicked distributor zone is let go: holding someone is the usual isolation,
+    // not filtered by distributor.)
     studioPinned = null;
-    const i = held.findIndex((h) => sameTarget(h, t));
-    select(i >= 0 ? held.filter((_, j) => j !== i) : [...held, t]);
+    select(togglePin(t), true, t);
   } else if (!t && held.length) select([]); // empty space lets go of everything
   else if (!t) {
     // clicking a company zone holds its highlight (clicking it again, or empty space, lets go)
@@ -3251,18 +3290,43 @@ const isoKey = (c: IsoCenter) =>
   c.type === "film" ? `film=${c.id}` : c.type === "company" ? `company=${encodeURIComponent(c.name)}` : `person=${encodeURIComponent(c.key)}`;
 const isoCenter = () => trail[trail.length - 1] ?? null;
 const toIso = (t: Target): IsoCenter => (t.type === "film" ? { type: "film", id: t.n.m.id } : { type: "line", key: t.line.key });
+// (a person's graph exists whatever roles are switched off: they're kept on it, see buildFull)
+const personLine = (key: string) => fullGraph.byPerson.get(key) ?? everyone().byPerson.get(key);
 const isoExists = (c: IsoCenter) =>
-  c.type === "film" ? fullGraph.byFilm.has(c.id) : c.type === "company" ? companyFilms(c.name).length > 0 : fullGraph.byPerson.has(c.key);
+  c.type === "film" ? fullGraph.byFilm.has(c.id) : c.type === "company" ? companyFilms(c.name).length > 0 : !!personLine(c.key);
 const isoName = (c: IsoCenter) =>
-  c.type === "film" ? fullGraph.byFilm.get(c.id)!.m.title : c.type === "company" ? studioLabel(c.name) : fullGraph.byPerson.get(c.key)!.name;
+  c.type === "film" ? fullGraph.byFilm.get(c.id)!.m.title : c.type === "company" ? studioLabel(c.name) : personLine(c.key)!.name;
+
+/** Whose graph is showing, if a person's: they keep their line, in all their roles, whatever roles are switched
+ *  off (so switching off their own role hides only the others in it: who an actor worked with, other actors aside) */
+const viewedPerson = () => {
+  const c = isoCenter();
+  return c?.type === "line" ? c.key : null;
+};
+let builtFor: string | null = null;
+/** The full graph (and the landing's) for the current settings, keeping whoever's graph is showing. */
+function buildFull() {
+  builtFor = viewedPerson();
+  fullGraph = buildGraph(allMovies(), {
+    roles: settings.roles,
+    billing: settings.billing,
+    billingWeight: settings.billingWeight,
+    pinned: pinnedPeople,
+    keep: builtFor ? new Set([builtFor]) : undefined,
+  });
+  landing = landingGraph(fullGraph, settings.landing);
+}
 
 /** Display the graph for the end of the trail (or the full graph) and simulate it. */
 function showLevel(push: boolean, keepPhysics = false) {
   studioPinned = null; // a clicked company zone is let go when the view changes
   if (!keepPhysics) resetPhysics(); // (every graph starts from the default tension and stiffness; not a reloaded one)
+  const fromLanding = graph === landing;
+  // another person's graph, with a role switched off: the one kept on the graph changes (see viewedPerson)
+  if (viewedPerson() !== builtFor && ROLES.some((k) => !settings.roles[k].on)) buildFull();
   const c = isoCenter();
   const sub = c ? isolateGraph(fullGraph, c, { minShared: collabOf(c), companyFilms }) : null;
-  if (graph === landing && sub) fullView = { t: transform, aspect };
+  if (fromLanding && sub) fullView = { t: transform, aspect };
   graph = sub ?? landing;
   resetFitMargins(); // a new view's labels get measured afresh
   cancelHover();
@@ -3293,7 +3357,9 @@ function showLevel(push: boolean, keepPhysics = false) {
 }
 
 function isolateCenter(t: Target) {
-  const c = toIso(t);
+  isolateIso(toIso(t));
+}
+function isolateIso(c: IsoCenter) {
   const cur = isoCenter();
   if (!cur || isoKey(cur) !== isoKey(c)) {
     // each film or person appears once in the recent views: going back to one moves it to the end
@@ -3355,16 +3421,13 @@ function bindHistory() {
       ? "Film"
       : c.type === "company"
         ? isFranchise(c.name) ? "Franchise" : "Studio"
-        : ROLE_LABEL[fullGraph.byPerson.get(c.key)!.kind].replace(/\b[a-z]/g, (x) => x.toUpperCase());
+        : ROLE_LABEL[personLine(c.key)!.kind].replace(/\b[a-z]/g, (x) => x.toUpperCase());
   const goTo = (i: number) => {
     const c = trail[i];
     if (!c) return;
     if (c.type === "company") return goCompany(c.name);
-    const t: Target | null =
-      c.type === "film"
-        ? fullGraph.byFilm.has(c.id) ? { type: "film", n: fullGraph.byFilm.get(c.id)! } : null
-        : fullGraph.byPerson.has(c.key) ? { type: "line", line: fullGraph.byPerson.get(c.key)! } : null;
-    if (t) isolateCenter(t);
+    if (c.type === "line") return isolateIso(c); // (whatever roles are off: see viewedPerson)
+    if (fullGraph.byFilm.has(c.id)) isolateCenter({ type: "film", n: fullGraph.byFilm.get(c.id)! });
   };
   $("historyLabel").addEventListener("click", () => goTo(trail.length - 2));
   historyMenu = dropdown({
@@ -3657,12 +3720,11 @@ function goPerson(key: string) {
  * adds a history entry ("push", so Back undoes it), others just update the current one; "none" when it's Back
  * or Forward itself that changed them.
  */
-function rebuild(url: "push" | "replace" | "none" = "replace") {
+function rebuild(url: "push" | "replace" | "none" = "replace", simulate = true) {
   const prevY = new Map(graph?.nodes.map((n) => [n.m.id, n.y]));
   const heldKeys = held.map((t) => (t.type === "film" ? t.n.m.id : t.line.key));
-  fullGraph = buildGraph(allMovies(), { roles: settings.roles, billing: settings.billing, billingWeight: settings.billingWeight, pinned: pinnedPeople });
-  landing = landingGraph(fullGraph, settings.landing);
-  // views that no longer exist (e.g. someone whose only role was just switched off) drop out of the history;
+  buildFull();
+  // views that no longer exist (e.g. a film whose only people's roles were just switched off) drop out of the history;
   // if none is left, somewhere new at random (never the bare overview, with no history and no warm-up)
   const had = trail.length;
   trail = trail.filter(isoExists);
@@ -3680,7 +3742,7 @@ function rebuild(url: "push" | "replace" | "none" = "replace") {
     }),
     false, // (the view's page is shown below)
   );
-  startSimulation(prevY);
+  if (simulate) startSimulation(prevY);
   updateRoleCounts();
   renderTrail();
   syncCollab();
@@ -3731,6 +3793,7 @@ function wouldAdd(k: Kind): number {
   return n;
 }
 
+let roleCountsReady = false, roleCountsQueued = false;
 function updateRoleCounts() {
   // the studio box: the studio whose view this is (with its film count), else how many are in its menu
   const co = document.getElementById("companyCount"), coLabel = document.getElementById("companyLabel");
@@ -3765,6 +3828,17 @@ function updateRoleCounts() {
       const n = graph.lines.filter((l) => hasRole(l, k)).length;
       el.textContent = String(n);
       el.title = `${n} ${roleNoun(k, n)} in this view`;
+    } else if (!everyoneGraph && !roleCountsReady) {
+      // (the first time, the everyone-on graph these need waits until the page has drawn: it's a second graph
+      // as big as the first, and on a phone that's a noticeable wait for a count in the controls)
+      el.textContent = "";
+      if (!roleCountsQueued) {
+        roleCountsQueued = true;
+        setTimeout(() => {
+          roleCountsReady = true;
+          updateRoleCounts();
+        }, 500);
+      }
     } else {
       const n = wouldAdd(k);
       el.textContent = `+${n}`;
@@ -3813,8 +3887,61 @@ function buildRoleRows() {
   });
 }
 
+/** The hint at the bottom left of the graph (messages in tooltips.json): what's under the mouse, or the Random
+ *  button while it's hovered, or else what the view is. Lettered in the name tags' mono, and whatever it names
+ *  looks as it does elsewhere: a person in their name tag, "film(s)" on a film's title label, the Random button's
+ *  choice underlined as on the button, a studio or franchise in the studio names' serif. */
+let randomHover = false;
+let hintShown = "";
+function updateHint() {
+  const fill = (tpl: string, vars: Record<string, string>) =>
+    esc(tpl)
+      .replace(/\b(films?)\b/gi, '<span class="hint-film">$1</span>')
+      .replace(/\{(\w+)\}/g, (_, k: string) => vars[k] ?? "")
+      .replace(/\n/g, "<br>");
+  const personTag = (l: Line) =>
+    `<span class="tag hint-tag" style="--line-c:${colors[l.kind]};--tag:${tagColor(colors[l.kind])}">${esc(l.name)}</span>`;
+  const studioName = (name: string) => `<span class="hint-studio">${esc(name)}</span>`;
+  let html: string;
+  if (randomHover) html = fill(tips.random, { role: `<span class="hint-pick">${esc($("randomRole").textContent ?? "")}</span>` });
+  else if (hover?.type === "line") html = fill(tips.hover.person, { name: personTag(hover.line) });
+  else if (hover?.type === "film") {
+    const m = hover.n.m;
+    const kind = m.external ? "missing" : m.user.played ? "seen" : "unseen";
+    html = fill(tips.hover.film, {
+      name: `<span class="hint-film">${esc(m.title)}</span>`,
+      icon: `<span class="status-icon">${strip(kind)}</span>`,
+      status: esc(m.external ? words().missing : m.user.played ? words().watched : "Unwatched"),
+    });
+  } else {
+    const c = isoCenter();
+    const line = c?.type === "line" ? fullGraph.byPerson.get(c.key) : undefined;
+    const film = c?.type === "film" ? fullGraph.byFilm.get(c.id) : undefined;
+    html = !c
+      ? fill(tips.view.overview, {})
+      : c.type === "line"
+        ? fill(tips.view.person, { name: line ? personTag(line) : "" })
+        : c.type === "film"
+          ? fill(tips.view.film, { name: film ? `<span class="hint-film">${esc(film.m.title)}</span>` : "" })
+          : isFranchise(c.name)
+            ? fill(tips.view.franchise, { name: studioName(c.name) })
+            : fill(tips.view.studio, { name: studioName(studioLabel(c.name)) });
+    // then everyone isolated, on a line of their own
+    const iso = [...new Set(heldPeople().flatMap((t) => (t.type === "line" ? [t.line] : [])))];
+    const names = iso.length ? fill(tips.isolated, { names: iso.map(personTag).join(" ") }) : "";
+    html = [html, names].filter(Boolean).join("<br>");
+  }
+  if (html === hintShown) return;
+  hintShown = html;
+  $("hint").innerHTML = html;
+}
+
 function bindControls() {
   buildRoleRows();
+  for (const id of ["randomPerson", "randomRole"]) {
+    $(id).addEventListener("pointerenter", () => ((randomHover = true), updateHint()));
+    $(id).addEventListener("pointerleave", () => ((randomHover = false), updateHint()));
+  }
 
   // spread: tighter pulls each person's films together harder, looser pushes unrelated films further apart
   const nudge = (d: number) => {
@@ -3851,6 +3978,16 @@ function bindControls() {
   $("stiffMore").addEventListener("click", () => stiffen(10));
   syncTension();
   $("fit").addEventListener("click", () => fitAll(500));
+  // (phones: fold the card down to its name, or back; the graph refits to the room it leaves, unless moved by hand)
+  $("cardToggle").addEventListener("click", () => {
+    const folded = document.body.classList.toggle("card-collapsed");
+    $("cardToggle").setAttribute("aria-expanded", String(!folded));
+    $("cardToggle").setAttribute("aria-label", folded ? "Unfold the card" : "Fold the card");
+    if (!userMoved) {
+      resetFitMargins();
+      fitAll(300);
+    }
+  });
   // (narrow screens: Controls shows the roles and layout controls in the details panel's place, and back)
   $("controlsBtn").addEventListener("click", () => {
     const on = document.body.classList.toggle("controls");
@@ -4006,6 +4143,10 @@ function restoreSelection() {
     if (t) trail = [toIso(t)];
   }
   if (trail.length) showLevel(false, restored);
+  else {
+    startSimulation(new Map());
+    fitAll();
+  }
 }
 
 // ---------- films not in the library ----------
@@ -4102,6 +4243,12 @@ function unpack(d: Packed | null, films: (d: any) => { people: unknown }[]) {
   return d;
 }
 
+/** One of the corpus's files (null if it's missing or broken). */
+const getData = (name: string) =>
+  fetch(`${DB}/${name}.json`) // (relative: the site may live in a subfolder, as on GitHub Pages)
+    .then((r) => (r.ok ? r.json() : null))
+    .catch(() => null);
+
 async function init() {
   restore();
   readColors();
@@ -4114,27 +4261,19 @@ async function init() {
   });
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", readColors);
   try {
-    // every file at once (only movies.json is required); then each loaded in the order they depend on
-    const get = (name: string) =>
-      fetch(`${DB}/${name}.json`) // (relative: the site may live in a subfolder, as on GitHub Pages)
-        .then((r) => (r.ok ? r.json() : null))
-        .catch(() => null);
-    const [movies, ext, im, co, rt, pst, ppl, frs, sti, dist] = await Promise.all(
-      ["movies", "external", "imdb", "companies", "runtimes", "posters", "people", "franchises", "studios", "distributors"].map(get),
-    );
+    // every file the graph needs at once (only movies.json is required); then each loaded in the order they depend
+    // on. What only the card shows (imdb, posters, people, studios) follows once the graph is up: on a phone that's
+    // a fifth of the download not standing between the page and its graph.
+    const [movies, ext, co, rt, frs, dist] = await Promise.all(["movies", "external", "companies", "runtimes", "franchises", "distributors"].map(getData));
     if (!movies) throw new Error(`no ${DB}/movies.json`);
     unpack(movies, (d) => d.movies);
     unpack(ext, (d) => Object.values(d.films));
     unpack(frs, (d) => Object.values(d.films));
     lib = movies;
     if (ext) loadExternals(ext);
-    if (im) imdbByTmdb = im;
     if (co) companiesByTmdb = co;
     if (rt) runtimes = rt;
-    if (pst) posters = pst;
-    if (ppl) peopleInfo = ppl;
     if (frs) loadFranchises(frs);
-    if (sti) studioInfo = sti;
     assignStudios([...lib.movies, ...externals], dist);
   } catch (e) {
     console.error(e); // (don't swallow it: a failure here leaves the page without a graph or working controls)
@@ -4145,10 +4284,26 @@ async function init() {
   bindControls();
   syncControls(); // (the roles and gauges as restored)
   resize();
-  rebuild();
+  // (not simulated yet: the view restoreSelection opens is simulated instead; the whole corpus's overview, the
+  // slowest of all to solve, only if that's what it opens)
+  rebuild("replace", false);
   d3.select(canvas).call(zoom).on("dblclick.zoom", null);
-  fitAll();
   restoreSelection();
   new ResizeObserver(resize).observe(canvas);
+  loadCardData();
+}
+
+/** The files only the card reads, fetched after the graph is drawn; the card is redrawn once they're in. */
+async function loadCardData() {
+  const [im, pst, ppl, sti] = await Promise.all(["imdb", "posters", "people", "studios"].map(getData));
+  // (the files win, as they did when they loaded first; franchises.json only filled their gaps)
+  if (im) imdbByTmdb = { ...imdbByTmdb, ...im };
+  if (pst) posters = { ...posters, ...pst };
+  if (ppl) peopleInfo = ppl;
+  if (sti) studioInfo = sti;
+  if (previewing !== null) return;
+  const top = panelBody.scrollTop;
+  showDetails(isoCenter());
+  panelBody.scrollTop = top;
 }
 init();

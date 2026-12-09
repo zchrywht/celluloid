@@ -4,7 +4,7 @@
 // contains them (dist/ is git-ignored).
 // Usage: npm run deploy
 import { execFileSync } from "node:child_process";
-import { existsSync, writeFileSync, rmSync } from "node:fs";
+import { existsSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./db.mjs";
 
@@ -15,6 +15,9 @@ const git = (args, cwd = ROOT) => execFileSync("git", args, { cwd, stdio: ["igno
 const remote = git(["remote", "get-url", "origin"]);
 const source = git(["rev-parse", "--short", "HEAD"]);
 writeFileSync(join(DIST, ".nojekyll"), ""); // (serve the files as they are, without Jekyll)
+// The branch's own .gitignore: the same as main's. Without it, checking gh-pages out shows data/, site/, .env and
+// node_modules/ as untracked files (main's .gitignore isn't on this branch), and discarding them deletes them.
+writeFileSync(join(DIST, ".gitignore"), readFileSync(join(ROOT, ".gitignore")));
 
 // a throwaway repository inside dist/, one commit, force-pushed over the branch
 rmSync(join(DIST, ".git"), { recursive: true, force: true });
