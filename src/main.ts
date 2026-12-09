@@ -61,11 +61,6 @@ const defaultRoles = (): Record<Kind, RoleParams> => ({
   casting: { on: false, min: 5 }, // casting directors too: 5+ films
   vfx: { on: false, min: 5 }, // VFX supervisors are numerous too: 5+ films
 });
-/** How the corpus words "watched" and "not in the corpus" (movies.json may override; see Library.words). */
-const words = () => {
-  const allWatched = !!lib && lib.movies.every((m) => m.user.played);
-  return { watched: lib?.words?.watched ?? "Watched", missing: lib?.words?.missing ?? (allWatched ? "Unwatched" : "Not in your library") };
-};
 
 /** Which corpus to show: data/<db>/ (?db=blankcheck); see scripts/db.mjs. The default is set in vite.config.ts
  *  (the built site ships only the one corpus it defaults to). */
@@ -1535,6 +1530,9 @@ function draw() {
     // inverted while it's hovered, and only then; in a graph with its own films (see coFilms), every title is
     // lettered in full ink
     const inverted = hover?.type === "film" && hover.n.m.id === n.m.id;
+    // a studio's, franchise's or person's view titles only its own films; any other film's title shows only while
+    // it's hovered (or it's among the films of someone hovered or held)
+    if ((isoCo?.type === "company" || isoCo?.type === "line") && !coFilms!.has(n.m.id) && !inverted && !((hover?.type === "line" || held.length > 0) && inFocus(n))) return false;
     if (coFilms) color = colors.text;
     const alpha = anyFocus && !inverted && !inFocus(n) ? lerp(1, 0.14, hf) : 1;
     const gap = 7; // clear of the film's backing
@@ -1638,7 +1636,7 @@ function draw() {
     const pinnedToo = hover && !held.some((h) => sameTarget(h, hover!)) ? [...held, hover] : held;
     if (hover?.type === "film" && inView(hover.n)) {
       labels.noPlan = false; // (where its title was at rest)
-      placeTitle(hover.n, colors.text);
+      placeTitle(hover.n, colors.text, titleFont, true); // (on top of everything, as is its plate: see flush below)
       labels.noPlan = !!iso;
     }
     for (const t of held) if (t.type === "film" && inView(t.n)) placeTitle(t.n, colors.text); // (pinned films' titles first)
@@ -1653,7 +1651,7 @@ function draw() {
   labels.flush(() => {
     // the person whose graph it is: their line (in its usual style) and films go above everyone's names
     const subject = iso?.type === "line" ? graph.byPerson.get(iso.key) : undefined;
-    if (!subject) return;
+    if (subject) {
     const s = lineStyle(subject);
     ctx.globalAlpha = s.alpha;
     ctx.beginPath();
@@ -1669,6 +1667,12 @@ function draw() {
     }
     ctx.globalAlpha = 1;
     drawExits(mine, true);
+    }
+    // a hovered film's plate and icon above everything too (its title goes in the top layer, after this)
+    if (hover?.type === "film" && plated(hover.n)) {
+      drawFilms([hover.n], r);
+      drawExits([hover.n], true);
+    }
   }, (ends) => {
     for (const faded of [true, false]) {
       ctx.globalAlpha = faded ? lerp(1, 0.14, hf) : 1;
@@ -2705,7 +2709,7 @@ function personLink(_kind: Kind, id: string, name: string) {
 function filmHead(n: FilmNode, posterSize = "w342", roles = false, credits = "", links = "") {
   const m = n.m;
   // watched or not: just the film-strip icon, at the start of the date line (its title says which)
-  const statusIcon = `<span class="status-icon" title="${esc(m.external ? words().missing : m.user.played ? words().watched : "Unwatched")}">${strip(m.external ? "missing" : m.user.played ? "seen" : "unseen")}</span>`;
+  const statusIcon = `<span class="status-icon" title="${esc(m.user.played && !m.external ? tips.status.watched : tips.status.unwatched)}">${strip(m.external ? "missing" : m.user.played ? "seen" : "unseen")}</span>`;
   const poster = m.tmdb ? posters[m.tmdb] : undefined;
   // (the hover card also lists who's on it, by role, like the person card's role list)
   const who = roles
@@ -3752,9 +3756,9 @@ function rebuild(url: "push" | "replace" | "none" = "replace", simulate = true) 
 
 
 const hasData = new Map<Kind, boolean>();
-/** A role as a lowercase noun, plural unless n is 1 ("casting" reads as "casting directors"). */
+/** A role as a lowercase noun, plural unless n is 1. */
 function roleNoun(k: Kind, n: number): string {
-  const w = (k === "casting" ? "casting director" : ROLE_LABEL[k]).toLowerCase();
+  const w = ROLE_LABEL[k].toLowerCase();
   return n === 1 ? w : w + "s";
 }
 
@@ -3763,9 +3767,9 @@ function roleNoun(k: Kind, n: number): string {
  * everyone-on graph): people not in the view who'd have a line with the role on, credited on the view's films, in
  * a role that'd be on, at least as many times as the collaborator threshold (a film's view: once).
  */
-function wouldAdd(k: Kind): number {
+function wouldAdd(k: Kind): string[] {
   const c = isoCenter();
-  if (!c) return 0; // (the landing view isn't built from a rule)
+  if (!c) return []; // (the landing view isn't built from a rule)
   const ev = everyone();
   let films: FilmNode[] = [];
   let min = (graph as Graph & { minShared?: number }).minShared ?? 1;
@@ -3788,9 +3792,39 @@ function wouldAdd(k: Kind): number {
       if (!(l.roles.get(f.m.id) ?? []).some(counts)) continue;
       shared.set(l.key, (shared.get(l.key) ?? 0) + 1);
     }
-  let n = 0;
-  for (const v of shared.values()) if (v >= min) n++;
-  return n;
+  return [...shared].filter(([, v]) => v >= min).map(([key]) => key);
+}
+
+/**
+ * In a studio's or franchise's view that falls into separate pieces (people and films with nothing connecting
+ * them), whether any of these people (whom a role would add) would join two of the pieces: someone with films in
+ * both, whose line would run between them.
+ */
+function wouldBridge(keys: string[]): boolean {
+  if (isoCenter()?.type !== "company" || !keys.length) return false;
+  // the pieces: films joined by everyone's lines (union-find over film ids)
+  const parent = new Map<string, string>();
+  const find = (id: string): string => {
+    let r = id;
+    while (parent.get(r) !== r) r = parent.get(r)!;
+    parent.set(id, r);
+    return r;
+  };
+  for (const n of graph.nodes) parent.set(n.m.id, n.m.id);
+  for (const l of graph.lines)
+    for (let i = 1; i < l.films.length; i++) {
+      const a = find(l.films[0].m.id), b = find(l.films[i].m.id);
+      if (a !== b) parent.set(a, b);
+    }
+  if (new Set(graph.nodes.map((n) => find(n.m.id))).size < 2) return false;
+  const ev = everyone();
+  return keys.some((key) => {
+    const l = ev.byPerson.get(key);
+    if (!l) return false;
+    const pieces = new Set<string>();
+    for (const f of l.extra ? [...l.films, ...l.extra] : l.films) if (parent.has(f.m.id)) pieces.add(find(f.m.id));
+    return pieces.size > 1;
+  });
 }
 
 let roleCountsReady = false, roleCountsQueued = false;
@@ -3800,8 +3834,8 @@ function updateRoleCounts() {
   if (co && coLabel && fullGraph) {
     const c = isoCenter();
     const cur = c?.type === "company" && !isFranchise(c.name) ? companyNames().find((x) => x.name === c.name) : undefined;
-    coLabel.textContent = cur ? cur.name : "Studio";
-    coLabel.title = cur ? cur.name : "";
+    // (the one showing: "Studio:" underlined before its name)
+    coLabel.innerHTML = cur ? `<span class="kind-pre">Studio:</span> ${esc(cur.name)}` : "Studio";
     co.textContent = String(cur ? cur.count : companyNames().filter((x) => x.listed).length);
   }
   // the franchise box likewise
@@ -3810,8 +3844,7 @@ function updateRoleCounts() {
     const c = isoCenter();
     const all = franchiseList();
     const cur = c?.type === "company" ? all.find((x) => x.name === c.name) : undefined;
-    frLabel.textContent = cur ? cur.name : "Franchise";
-    frLabel.title = cur ? cur.name : "";
+    frLabel.innerHTML = cur ? `<span class="kind-pre">Franchise:</span> ${esc(cur.name)}` : "Franchise";
     fr.textContent = String(cur ? cur.count : all.length);
   }
   // each role's count is about the current view: for a role that's on, how many of its people have a line here;
@@ -3824,10 +3857,10 @@ function updateRoleCounts() {
       el.textContent = "no data";
       continue;
     }
+    el.classList.remove("bridge");
     if (settings.roles[k].on) {
       const n = graph.lines.filter((l) => hasRole(l, k)).length;
       el.textContent = String(n);
-      el.title = `${n} ${roleNoun(k, n)} in this view`;
     } else if (!everyoneGraph && !roleCountsReady) {
       // (the first time, the everyone-on graph these need waits until the page has drawn: it's a second graph
       // as big as the first, and on a phone that's a noticeable wait for a count in the controls)
@@ -3840,11 +3873,15 @@ function updateRoleCounts() {
         }, 500);
       }
     } else {
-      const n = wouldAdd(k);
+      const add = wouldAdd(k);
+      const n = add.length;
+      const bridge = wouldBridge(add);
+      // (a star: some of them would connect parts of this view that aren't connected)
+      el.classList.toggle("bridge", bridge);
       el.textContent = `+${n}`;
-      el.title = `switching on ${roleNoun(k, 2)} would add ${n} ${n === 1 ? "person" : "people"} to this view`;
     }
   }
+  if (sideHover) updateSideHint(); // (the counts in it too)
 }
 
 function buildRoleRows() {
@@ -3887,57 +3924,160 @@ function buildRoleRows() {
   });
 }
 
-/** The hint at the bottom left of the graph (messages in tooltips.json): what's under the mouse, or the Random
- *  button while it's hovered, or else what the view is. Lettered in the name tags' mono, and whatever it names
- *  looks as it does elsewhere: a person in their name tag, "film(s)" on a film's title label, the Random button's
- *  choice underlined as on the button, a studio or franchise in the studio names' serif. */
+/** The hints (messages in tooltips.json), lettered in the name tags' mono; whatever they name looks as it does
+ *  elsewhere: a person in their name tag, "film(s)" on a film's title label, a role underlined like the Random
+ *  button's choice, a studio or franchise inverted like its picker. */
+const fillHint = (tpl: string, vars: Record<string, string>) =>
+  esc(tpl)
+    .replace(/\b(films?)\b/gi, '<span class="hint-film">$1</span>')
+    // ("{role}s": the plural, when there's one, so it's underlined whole)
+    .replace(/\{(\w+)\}(s?)/g, (_, k: string, s: string) => (s && vars[k + "s"] !== undefined ? vars[k + "s"] : (vars[k] ?? "") + s))
+    .replace(/\n/g, "<br>");
+const hintPerson = (l: Line) =>
+  `<span class="tag hint-tag" style="--line-c:${colors[l.kind]};--tag:${tagColor(colors[l.kind])}">${esc(l.name)}</span>`;
+const hintStudio = (name: string) => `<span class="hint-studio">${esc(name)}</span>`;
+const hintRole = (label: string) => `<span class="hint-pick">${esc(label)}</span>`;
+/** People with their roles: "Director A, Actor B and Writer C". */
+const hintPeople = (ls: Line[]) => {
+  const each = ls.map((l) => `${hintRole(ROLE_LABEL[l.kind])} ${hintPerson(l)}`);
+  return each.length > 1 ? `${each.slice(0, -1).join(", ")} and ${each[each.length - 1]}` : (each[0] ?? "");
+};
+
+/** The hint at the bottom left of the graph: what's under the mouse, or the Random button while it's hovered,
+ *  or else what the view is (and who's isolated in it). */
 let randomHover = false;
 let hintShown = "";
 function updateHint() {
-  const fill = (tpl: string, vars: Record<string, string>) =>
-    esc(tpl)
-      .replace(/\b(films?)\b/gi, '<span class="hint-film">$1</span>')
-      .replace(/\{(\w+)\}/g, (_, k: string) => vars[k] ?? "")
-      .replace(/\n/g, "<br>");
-  const personTag = (l: Line) =>
-    `<span class="tag hint-tag" style="--line-c:${colors[l.kind]};--tag:${tagColor(colors[l.kind])}">${esc(l.name)}</span>`;
-  const studioName = (name: string) => `<span class="hint-studio">${esc(name)}</span>`;
+  const fill = fillHint, personTag = hintPerson, studioName = hintStudio, roleOf = hintRole;
   let html: string;
   if (randomHover) html = fill(tips.random, { role: `<span class="hint-pick">${esc($("randomRole").textContent ?? "")}</span>` });
-  else if (hover?.type === "line") html = fill(tips.hover.person, { name: personTag(hover.line) });
+  else if (hover?.type === "line") {
+    // on someone's graph, anyone else is described with them
+    const c = isoCenter();
+    const subject = c?.type === "line" && c.key !== hover.line.key ? fullGraph.byPerson.get(c.key) : undefined;
+    html = subject
+      ? fill(tips.hover.personWith, {
+          subject: personTag(subject),
+          subjectRole: roleOf(ROLE_LABEL[subject.kind]),
+          name: personTag(hover.line),
+          role: roleOf(ROLE_LABEL[hover.line.kind]),
+        })
+      : fill(tips.hover.person, { name: personTag(hover.line), role: roleOf(ROLE_LABEL[hover.line.kind]) });
+  }
   else if (hover?.type === "film") {
     const m = hover.n.m;
     const kind = m.external ? "missing" : m.user.played ? "seen" : "unseen";
+    // a film that isn't the view's own (whose titles show only its own): why
+    const c = isoCenter();
+    let reason = "";
+    if (c && c.type !== "film") {
+      if (c.type === "company" && !companyFilms(c.name).some((n) => n.m.id === m.id))
+        reason = isFranchise(c.name)
+          ? fill(tips.dotted.franchise, { name: studioName(c.name), role: roleOf("Franchise") })
+          : fill(tips.dotted.studio, { name: studioName(studioLabel(c.name)), role: roleOf("Studio") });
+      const subject = c.type === "line" ? fullGraph.byPerson.get(c.key) : undefined;
+      if (subject && !subject.films.some((n) => n.m.id === m.id) && !subject.extra?.some((n) => n.m.id === m.id))
+        reason = fill(tips.dotted.person, { name: personTag(subject), role: roleOf(ROLE_LABEL[subject.kind]) });
+    }
     html = fill(tips.hover.film, {
+      reason,
       name: `<span class="hint-film">${esc(m.title)}</span>`,
       icon: `<span class="status-icon">${strip(kind)}</span>`,
-      status: esc(m.external ? words().missing : m.user.played ? words().watched : "Unwatched"),
+      status: esc(m.user.played && !m.external ? tips.status.watched : tips.status.unwatched),
     });
   } else {
     const c = isoCenter();
     const line = c?.type === "line" ? fullGraph.byPerson.get(c.key) : undefined;
     const film = c?.type === "film" ? fullGraph.byFilm.get(c.id) : undefined;
+    const iso = [...new Set(heldPeople().flatMap((t) => (t.type === "line" ? [t.line] : [])))];
     html = !c
       ? fill(tips.view.overview, {})
       : c.type === "line"
-        ? fill(tips.view.person, { name: line ? personTag(line) : "" })
+        ? fill(tips.view.person, { name: line ? personTag(line) : "", role: line ? roleOf(ROLE_LABEL[line.kind]) : "" })
         : c.type === "film"
           ? fill(tips.view.film, { name: film ? `<span class="hint-film">${esc(film.m.title)}</span>` : "" })
           : isFranchise(c.name)
-            ? fill(tips.view.franchise, { name: studioName(c.name) })
-            : fill(tips.view.studio, { name: studioName(studioLabel(c.name)) });
-    // then everyone isolated, on a line of their own
-    const iso = [...new Set(heldPeople().flatMap((t) => (t.type === "line" ? [t.line] : [])))];
-    const names = iso.length ? fill(tips.isolated, { names: iso.map(personTag).join(" ") }) : "";
-    html = [html, names].filter(Boolean).join("<br>");
+            ? fill(tips.view.franchise, { name: studioName(c.name), role: roleOf("Franchise") })
+            : fill(tips.view.studio, { name: studioName(studioLabel(c.name)), role: roleOf("Studio") });
+    // then everyone isolated: on a person's graph, with them, in one sentence ("Films made by Director A and
+    // Actor B"); elsewhere on a line of their own
+    if (iso.length && line) html = fill(tips.isolated, { names: hintPeople([line, ...iso.filter((l) => l.key !== line.key)]) });
+    else if (iso.length) html = [html, fill(tips.isolated, { names: hintPeople(iso) })].filter(Boolean).join("<br>");
   }
   if (html === hintShown) return;
   hintShown = html;
   $("hint").innerHTML = html;
 }
 
+/** The sidebar's hint, at the bottom right beside it: what the control under the mouse does (tips.sidebar). */
+let sideHover: HTMLElement | null = null;
+function updateSideHint() {
+  const el = $("sideHint");
+  const t = sideHover;
+  const s = tips.sidebar;
+  let html = "";
+  const c = isoCenter();
+  const subject = c?.type === "line" ? fullGraph.byPerson.get(c.key) : undefined;
+  const k = t?.dataset.role as Kind | undefined;
+  if (k) {
+    const role = hintRole(ROLE_LABEL[k]), roles = hintRole(ROLE_LABEL[k] + "s");
+    if (settings.roles[k].on) {
+      const count = String(graph.lines.filter((l) => hasRole(l, k)).length);
+      // (on a person's graph in their own role: they stay when it's off, see viewedPerson)
+      html =
+        subject && subject.kind === k
+          ? fillHint(s.roleOnSubject, { role, roles, count, name: hintPerson(subject) })
+          : fillHint(s.roleOn, { role, roles, count });
+    } else {
+      // (the collaborator threshold, as Collaborations shows it; a film's graph: anyone on it)
+      const min = c?.type === "film" ? 1 : ((graph as Graph & { minShared?: number })?.minShared ?? 1);
+      html = fillHint(s.roleOff, { role, roles, count: String(min) });
+    }
+  } else if (t) {
+    const id = t.id || t.dataset.hint || "";
+    const co = c?.type === "company" ? c.name : null;
+    if (id === "companyBtn")
+      html = co && !isFranchise(co)
+        ? fillHint(s.studioActive, { name: hintStudio(studioLabel(co)), role: hintRole("Studio") })
+        : fillHint(s.studio, { role: hintRole("Studio"), count: String(companyNames().filter((x) => x.listed).length) });
+    else if (id === "franchiseBtn")
+      html = co && isFranchise(co)
+        ? fillHint(s.franchiseActive, { name: hintStudio(co), role: hintRole("Franchise") })
+        : fillHint(s.franchise, { role: hintRole("Franchise"), count: String(franchiseList().length) });
+    else if (id === "collab") {
+      const min = (graph as Graph & { minShared?: number })?.minShared;
+      const name = !c ? "" : c.type === "line" ? (subject ? hintPerson(subject) : "") : c.type === "company" ? hintStudio(isFranchise(c.name) ? c.name : studioLabel(c.name)) : "";
+      html = min === undefined || !name ? fillHint(s.collaborationsOff, {}) : fillHint(s.collaborations, { count: String(min), name });
+    } else if (id === "collabLess" || id === "collabMore") {
+      // (the threshold it would go to)
+      const min = (graph as Graph & { minShared?: number })?.minShared;
+      html = min === undefined ? fillHint(s.collaborationsOff, {}) : fillHint(id === "collabLess" ? s.collaborationsLess : s.collaborationsMore, { count: String(min + (id === "collabLess" ? -1 : 1)) });
+    } else if (id === "looser") html = fillHint(s.tensionLess, {});
+    else if (id === "tighter") html = fillHint(s.tensionMore, {});
+    else if (id === "stiffLess") html = fillHint(s.stiffnessLess, {});
+    else if (id === "stiffMore") html = fillHint(s.stiffnessMore, {});
+    else if (id === "tension") html = fillHint(s.tension, {});
+    else if (id === "stiffness") html = fillHint(s.stiffness, {});
+    else if (id === "fit") html = fillHint(s.fit, {});
+  }
+  // (beside the sidebar, wherever it is)
+  const side = document.querySelector(".sidebar")?.getBoundingClientRect();
+  if (side) el.style.right = `${innerWidth - side.left + 14}px`;
+  if (el.innerHTML !== html) el.innerHTML = html;
+}
+
 function bindControls() {
   buildRoleRows();
+  // the sidebar's hint follows the control under the mouse
+  for (const box of document.querySelectorAll<HTMLElement>(".sidebar .roles-free")) {
+    box.addEventListener("pointerover", (e) => {
+      const t = (e.target as HTMLElement).closest<HTMLElement>("[data-role], #companyBtn, #franchiseBtn, .stepper button, [data-hint], #fit");
+      if (t === sideHover) return;
+      sideHover = t;
+      updateSideHint();
+    });
+    box.addEventListener("pointerleave", () => ((sideHover = null), updateSideHint()));
+  }
   for (const id of ["randomPerson", "randomRole"]) {
     $(id).addEventListener("pointerenter", () => ((randomHover = true), updateHint()));
     $(id).addEventListener("pointerleave", () => ((randomHover = false), updateHint()));

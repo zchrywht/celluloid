@@ -16,6 +16,7 @@
     <main class="stage">
       <canvas id="canvas"></canvas>
       <p id="hint" class="hint"></p>
+      <p id="sideHint" class="hint side-hint"></p>
     </main>
     <!-- floating panels over the full-window canvas -->
     <div class="hud">
@@ -48,17 +49,17 @@
         </section>
         <section class="roles-free" id="controls" aria-label="Roles">
           <div class="company-pick">
-            <button id="companyBtn" type="button" class="role-btn tag" style="--line-c:var(--muted);--tag:var(--text)" aria-haspopup="true" aria-expanded="false"><span class="label" id="companyLabel">Studio</span><span class="caret"></span><span class="num" id="companyCount"></span></button>
+            <button id="companyBtn" type="button" class="role-btn tag" style="--line-c:var(--text);--tag:var(--surface)" aria-haspopup="true" aria-expanded="false"><span class="label" id="companyLabel">Studio</span><span class="caret"></span><span class="num" id="companyCount"></span></button>
             <ul id="companyMenu" class="role-menu company-menu" hidden></ul>
           </div>
           <div class="company-pick">
-            <button id="franchiseBtn" type="button" class="role-btn tag" style="--line-c:var(--muted);--tag:var(--text)" aria-haspopup="true" aria-expanded="false"><span class="label" id="franchiseLabel">Franchise</span><span class="caret"></span><span class="num" id="franchiseCount"></span></button>
+            <button id="franchiseBtn" type="button" class="role-btn tag" style="--line-c:var(--text);--tag:var(--surface)" aria-haspopup="true" aria-expanded="false"><span class="label" id="franchiseLabel">Franchise</span><span class="caret"></span><span class="num" id="franchiseCount"></span></button>
             <ul id="franchiseMenu" class="role-menu company-menu" hidden></ul>
           </div>
-          <div id="roleRows" class="role-stack" title="People with 3 or more credits in a role get a line; the number is how many qualify"></div>
+          <div id="roleRows" class="role-stack"></div>
         </section>
         <section class="roles-free layout" aria-label="Layout">
-          <div class="role-btn tag ctl-tag" style="--line-c:var(--muted);--tag:var(--text)" title="In a person's or studio's view, how many films someone must share with it to appear (raised automatically when there'd be more than 20 people)">
+          <div class="role-btn tag ctl-tag" data-hint="collab" style="--line-c:var(--muted);--tag:var(--text)">
             <span class="label">Collaborations</span>
             <span class="stepper">
               <button id="collabLess" type="button" aria-label="Fewer shared films (more people)">−</button>
@@ -66,7 +67,7 @@
               <button id="collabMore" type="button" aria-label="More shared films (fewer people)">+</button>
             </span>
           </div>
-          <div class="role-btn tag ctl-tag" style="--line-c:var(--muted);--tag:var(--text)" title="How strongly each person's films pull together, against unrelated films pushing apart">
+          <div class="role-btn tag ctl-tag" data-hint="tension" style="--line-c:var(--muted);--tag:var(--text)">
             <span class="label">Tension</span>
             <span class="stepper">
               <button id="looser" type="button" aria-label="Less tension (unrelated films further apart)">−</button>
@@ -74,7 +75,7 @@
               <button id="tighter" type="button" aria-label="More tension (each person's films closer together)">+</button>
             </span>
           </div>
-          <div class="role-btn tag ctl-tag" style="--line-c:var(--muted);--tag:var(--text)" title="How strongly lines resist bending">
+          <div class="role-btn tag ctl-tag" data-hint="stiffness" style="--line-c:var(--muted);--tag:var(--text)">
             <span class="label">Stiffness</span>
             <span class="stepper">
               <button id="stiffLess" type="button" aria-label="Less stiff (lines bend more)">−</button>
@@ -82,7 +83,7 @@
               <button id="stiffMore" type="button" aria-label="Stiffer (lines straighter)">+</button>
             </span>
           </div>
-          <button id="fit" type="button" class="role-btn tag" style="--line-c:var(--muted);--tag:var(--text)" title="Fit everything (F)"><span class="label">Fit</span></button>
+          <button id="fit" type="button" class="role-btn tag" style="--line-c:var(--muted);--tag:var(--text)"><span class="label">Fit</span></button>
         </section>
       </aside>
     </div>

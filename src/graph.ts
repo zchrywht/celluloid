@@ -28,7 +28,7 @@ export const ROLE_LABEL: Record<Kind, string> = {
   production: "Production designer",
   costume: "Costume designer",
   producer: "Producer",
-  casting: "Casting",
+  casting: "Casting director",
   vfx: "VFX supervisor",
 };
 

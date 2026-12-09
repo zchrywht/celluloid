@@ -598,6 +598,7 @@ kbd {
   text-transform: none;
 }
 .company-pick .label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.company-pick .label .kind-pre { text-decoration: underline; text-underline-offset: 3px; }
 .company-menu .n { font: var(--t-mono); opacity: 0.7; letter-spacing: 0; }
 /* a panel with an open menu sits above the panels after it */
 .box:has(.role-menu:not([hidden])) { z-index: 50; opacity: 1; }
@@ -1128,6 +1129,12 @@ a.photo-frame { cursor: pointer; }
 /* (typing still selects in text boxes) */
 input, textarea { user-select: text; -webkit-user-select: text; }
 
+/* the studio and franchise pickers: inverted (paper lettering on ink, like their menus), so they read as
+   something other than people's roles (their colors come from index.html: --line-c ink, --tag paper) */
+.roles-free .company-pick .role-btn.tag { background: var(--line-c) !important; }
+/* a role that would connect parts of a studio's or franchise's view that aren't connected: a star by its count */
+.role-btn.tag .num.bridge::before { content: "\2605\00a0("; }
+
 /* the hint at the bottom left of the graph (src/tooltips.json): in the name tags' mono, straight on the graph's
    background (a halo of it keeps the lettering clear of lines); whatever it names as it looks elsewhere (see
    updateHint) */
@@ -1144,17 +1151,22 @@ input, textarea { user-select: text; -webkit-user-select: text; }
   color: var(--text);
   text-shadow: 0 0 3px var(--surface), 0 0 3px var(--surface), 0 0 6px var(--surface);
 }
-/* a person: their name tag exactly as on the graph (10.5px mono, 17px high, 8px either side of the name, a long
-   point), outlined in their role's color */
+/* a person: their name tag at the hint's own text size, in the graph tag's proportions (8px either side of a
+   10.5px name, 17px high), outlined in their role's color; no point (it isn't attached to a line here) */
 .hint .hint-tag {
-  --tip: 11px;
+  --tip: 0px;
   display: inline-block;
-  height: 17px;
-  font: 400 10.5px/17px var(--mono) !important;
-  padding: 0 8px 0 calc(var(--tip) + 8px) !important;
+  height: 1.62em;
+  font: var(--t-mono) !important;
+  line-height: 1.62em !important;
+  padding: 0 0.76em !important;
   vertical-align: middle;
   white-space: nowrap;
+  clip-path: none;
+  background: var(--panel-solid) !important;
+  box-shadow: inset 0 0 0 var(--rim) var(--line-c) !important;
 }
+.hint .hint-tag::after { display: none; }
 /* "film(s)": a film's title label (small capitals in the titles' face, on paper with a tight shadow) */
 .hint .hint-film {
   display: inline-block;
@@ -1170,9 +1182,22 @@ input, textarea { user-select: text; -webkit-user-select: text; }
 }
 /* the Random button's choice: underlined as on the button */
 .hint .hint-pick { text-decoration: underline; text-underline-offset: 3px; }
-/* a studio or franchise: the serif its name is printed in on the graph */
-.hint .hint-studio { font: 700 15px/1 var(--display); }
+/* a studio or franchise: inverted, as on its picker in the sidebar */
+.hint .hint-studio {
+  display: inline-block;
+  height: 1.62em;
+  padding: 0 0.76em;
+  line-height: 1.62em;
+  vertical-align: middle;
+  white-space: nowrap;
+  color: var(--surface);
+  background: var(--text);
+  text-shadow: none;
+  filter: drop-shadow(1.5px 2px 2.5px var(--c-shadow));
+}
 .hint:empty { display: none; }
+/* the sidebar's hint: at the bottom right, beside the sidebar (its right edge set in updateSideHint) */
+.hint.side-hint { left: auto; right: 370px; text-align: right; max-width: min(460px, calc(100vw - 760px)); }
 .hint .status-icon { vertical-align: -4px; }
 /* (nothing to hover on a touch screen, and the card has the bottom of a phone's screen) */
 @media (hover: none), (max-width: 700px) { .hint { display: none; } }
