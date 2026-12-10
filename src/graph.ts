@@ -305,6 +305,22 @@ function linksFor(line: Line): Link[] {
   return out;
 }
 
+/**
+ * A wire through these films (in release order) that's nobody's: no roles, no credits. Joins a graph's films that
+ * nobody in it is on into one piece of their own (see isoGraph in main.ts). Its films get its hole, as a person's.
+ */
+export function chainLine(films: FilmNode[], key: string): { line: Line; links: Link[] } {
+  const zero = Object.fromEntries(ROLES.map((k) => [k, 0])) as Record<Kind, number>;
+  const line: Line = {
+    key, id: key, name: "", kind: ROLES[0], credits: zero, all: zero, total: 0,
+    films: [...films].sort((a, b) => a.t - b.t),
+    roles: new Map(films.map((n) => [n.m.id, []])),
+    weights: new Map(),
+  };
+  for (const n of line.films) n.lines.push(line);
+  return { line, links: linksFor(line) };
+}
+
 export type IsoCenter = { type: "film"; id: string } | { type: "line"; key: string } | { type: "company"; name: string };
 
 /**

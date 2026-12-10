@@ -1,6 +1,7 @@
 import * as d3 from "d3";
 import {
   buildGraph,
+  chainLine,
   isolateGraph,
   landingGraph,
   ROLE_LABEL,
@@ -109,7 +110,14 @@ let hover: Target | null = null;
  *  already held). Clicking a film holds everyone on it: the film itself is never held (see togglePin). */
 let held: Target[] = [];
 /** The people a film or person stands for when clicked. */
-const pinPeople = (t: Target): Line[] => (t.type === "line" ? [t.line] : t.n.lines);
+/** The wire joining a graph's films that nobody in it is on (see isoGraph): a line, but nobody's. */
+const WIRE_KEY = "~unlinked";
+const isWire = (l: Line) => l.key === WIRE_KEY;
+/** The people on a film (its lines, but the wire). */
+const peopleOn = (n: FilmNode) => n.lines.filter((l) => !isWire(l));
+/** A line's color: its person's main role's, the wire's gray. */
+const lineColor = (l: Line) => (isWire(l) ? colors.muted : colors[l.kind]);
+const pinPeople = (t: Target): Line[] => (t.type === "line" ? [t.line] : peopleOn(t.n));
 const isPinned = (l: Line) => held.some((h) => h.type === "line" && h.line.key === l.key);
 /** Whether clicking it again would let go: everyone it stands for is held. */
 const allPinned = (t: Target) => pinPeople(t).every(isPinned);
@@ -125,9 +133,9 @@ let lastPicked: Target | null = null;
 let relabel = false;
 /** Whether a film or person is one of those held (a person on a held film counts: holding a film holds everyone on it). */
 const isHeld = (t: Target | null) =>
-  !!t && held.some((h) => sameTarget(h, t) || (t.type === "line" && h.type === "film" && h.n.lines.some((l) => l.key === t.line.key)));
+  !!t && held.some((h) => sameTarget(h, t) || (t.type === "line" && h.type === "film" && peopleOn(h.n).some((l) => l.key === t.line.key)));
 /** What's held, as people: a held film stands for everyone on it. */
-const heldPeople = (): Target[] => held.flatMap((t): Target[] => (t.type === "line" ? [t] : t.n.lines.map((line) => ({ type: "line", line }))));
+const heldPeople = (): Target[] => held.flatMap((t): Target[] => (t.type === "line" ? [t] : peopleOn(t.n).map((line) => ({ type: "line", line }))));
 const sameTarget = (a: Target, b: Target) => (a.type === "film" ? b.type === "film" && a.n.m.id === b.n.m.id : b.type === "line" && a.line.key === b.line.key);
 let quadtree: d3.Quadtree<FilmNode>;
 let quadDirty = true; // films have moved since the quadtree was built (it's rebuilt when next used)
@@ -462,7 +470,7 @@ function computeComponents() {
   components = [...groups.values()];
 }
 function centerForce() {
-  const GAP = 40; // world units kept between separate clusters that share years
+  const GAP = 110; // world units kept between separate clusters that share years
   return (alpha: number) => {
     if (components.length < 2) return; // a single cluster has nothing to drift away from
     // each cluster's extent (active films only)
@@ -490,7 +498,7 @@ function centerForce() {
       }
     components.forEach((c, k) => {
       // pulled gently toward the middle (so clusters don't drift apart), pushed apart where they overlap
-      const shift = (-ext[k].mean * 0.02 + ext[k].push * 0.04) * alpha; // (gently: harder made pairs bounce)
+      const shift = (-ext[k].mean * 0.02 + ext[k].push * 0.07) * alpha; // (gently: much harder made pairs bounce)
       for (const n of c) n.vy! += shift;
     });
   };
@@ -752,7 +760,7 @@ function traceLine(l: Line, p: CanvasRenderingContext2D | Path2D = ctx) {
 
 function focusOf(t: Target | null): Set<Line> {
   if (!t) return new Set();
-  return new Set(t.type === "line" ? [t.line] : t.n.lines);
+  return new Set(t.type === "line" ? [t.line] : peopleOn(t.n));
 }
 
 /**
@@ -761,7 +769,7 @@ function focusOf(t: Target | null): Set<Line> {
  */
 /** Whether someone counts in a role: they have enough credits in it for a line (whatever their main role), or it's
  *  their main role (pinned people can have a line without qualifying). */
-const hasRole = (l: Line, k: Kind) => l.kind === k || (l.all?.[k] ?? 0) >= settings.roles[k].min;
+const hasRole = (l: Line, k: Kind) => !isWire(l) && (l.kind === k || (l.all?.[k] ?? 0) >= settings.roles[k].min);
 
 /** A role hovered in the sidebar: every line of that role is highlighted, as if all were hovered at once. */
 let roleHover: Kind | null = null;
@@ -1399,9 +1407,17 @@ function draw() {
     ctx.lineWidth = LINE_W;
     ctx.globalAlpha = lerp(0.55, 0.07, hf);
     ctx.beginPath();
-    for (const l of graph.lines) if (l.kind === kind && l.films.length > 1 && !focus.has(l) && lineInView(l)) traceLine(l);
+    for (const l of graph.lines) if (l.kind === kind && !isWire(l) && l.films.length > 1 && !focus.has(l) && lineInView(l)) traceLine(l);
     softStroke(colors[kind], LINE_W);
   }
+  // (the wire through the films nobody's on: gray, as the background lines)
+  for (const l of graph.lines)
+    if (isWire(l) && lineInView(l)) {
+      ctx.globalAlpha = lerp(0.8, 0.07, hf);
+      ctx.beginPath();
+      traceLine(l);
+      softStroke(colors.muted, LINE_W);
+    }
   noGlow();
   ctx.globalAlpha = 1;
 
@@ -1414,8 +1430,8 @@ function draw() {
     ctx.globalAlpha = s.alpha;
     ctx.beginPath();
     traceLine(l);
-    if (s.style === "bg") softStroke(colors[l.kind], s.width);
-    else inkedStroke(colors[l.kind], s.width, s.strength);
+    if (s.style === "bg") softStroke(lineColor(l), s.width);
+    else inkedStroke(lineColor(l), s.width, s.strength);
     noGlow();
   }
   ctx.globalAlpha = 1;
@@ -1428,7 +1444,7 @@ function draw() {
   const isoCo = isoCenter();
   const coFilms: Set<string> | null = // (by id: views copy nodes)
     isoCo?.type === "company"
-      ? new Set(companyFilms(isoCo.name).map((n) => n.m.id))
+      ? new Set(companyFilmsAll(isoCo.name).map((n) => n.m.id))
       : isoCo?.type === "line"
         ? new Set((graph.byPerson.get(isoCo.key)?.films ?? []).map((n) => n.m.id))
         : isoCo?.type === "film"
@@ -1487,7 +1503,7 @@ function draw() {
         const st = lineStyle(l);
         if (st.alpha <= 0.01) continue;
         ctx.globalAlpha = st.alpha;
-        ctx.strokeStyle = colors[l.kind];
+        ctx.strokeStyle = lineColor(l);
         ctx.lineWidth = st.width;
         ctx.lineCap = "butt";
         ctx.beginPath();
@@ -1517,8 +1533,8 @@ function draw() {
     ctx.globalAlpha = st.alpha;
     ctx.beginPath();
     traceLine(l);
-    if (st.style === "bg") softStroke(colors[l.kind], st.width);
-    else inkedStroke(colors[l.kind], st.width, st.strength);
+    if (st.style === "bg") softStroke(lineColor(l), st.width);
+    else inkedStroke(lineColor(l), st.width, st.strength);
     noGlow();
     ctx.globalAlpha = 1;
   };
@@ -1546,6 +1562,7 @@ function draw() {
   // A person's name at both ends of their line, each on a leader continuing the line's direction (up to 45°).
   // Leader lengths flex to keep names clear of other text and lines.
   const placeName = (l: Line, font: string, color = colors.text, _gap = 5) => {
+    if (isWire(l)) return false; // (nobody's: no name)
     const c = screenCurve(l);
     const n = c.xs.length;
     const dir = (m: number) => {
@@ -1657,7 +1674,7 @@ function draw() {
     // own films (only at rest: hovering or holding someone shows theirs instead)
     if (iso) {
       const center = iso.type === "film" ? graph.byFilm.get(iso.id) : undefined;
-      const company = iso.type === "company" ? new Set(companyFilms(iso.name).map((n) => n.m.id)) : null;
+      const company = iso.type === "company" ? new Set(companyFilmsAll(iso.name).map((n) => n.m.id)) : null;
       const titled = center
         ? graph.nodes.filter((n) => n !== center && n.lines.filter((l) => center.lines.includes(l)).length >= 2)
         : company
@@ -1780,7 +1797,7 @@ function rankedLines(): Line[] {
   if (center) for (const f of center.films) for (const l of f.lines) shared.set(l, (shared.get(l) ?? 0) + 1);
   const score = (l: Line) =>
     center ? (shared.get(l) ?? 0) * 1000 + l.total : film ? (l.weights.get(film.m.id) ?? 0) * 1000 + l.total : l.total;
-  return [...graph.lines].sort((a, b) => score(b) - score(a));
+  return graph.lines.filter((l) => !isWire(l)).sort((a, b) => score(b) - score(a));
 }
 
 /** A film's plate drawn again, above the line just redrawn over it (which shows through its sprocket holes), with
@@ -2110,6 +2127,7 @@ function studioShapes(): StudioShape[] {
   type Group = { films: Set<FilmNode>; tube: [number, number][]; runs: { x: number; y: number; angle: number; len: number }[] };
   const groups = new Map<string, Group>();
   for (const l of g0.lines) {
+    if (isWire(l)) continue;
     let curve: { xs: number[]; ys: number[]; ms: number[] } | null = null;
     for (let i = 0; i + 1 < l.films.length; i++) {
       const a = l.films[i];
@@ -2721,7 +2739,7 @@ function hitTest(mx: number, my: number): Target | null {
 
   // lines: test the drawn spline itself; a tight tolerance first, then a looser one; stronger roles first
   const candidates = graph.lines
-    .filter((l) => l.films.length > 1 && mx >= sx(l.films[0]) - 8 && mx <= sx(l.films[l.films.length - 1]) + 8)
+    .filter((l) => !isWire(l) && l.films.length > 1 && mx >= sx(l.films[0]) - 8 && mx <= sx(l.films[l.films.length - 1]) + 8)
     .sort((a, b) => STYLE[b.kind].order - STYLE[a.kind].order);
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -2734,6 +2752,14 @@ function hitTest(mx: number, my: number): Target | null {
         if (ctx.isPointInStroke(path, mx, my)) return { type: "line", line: l };
       }
     }
+    // (then the wire through the films nobody's on: hovered for its hint, but nothing to click, see isWire)
+    for (const l of graph.lines)
+      if (isWire(l)) {
+        ctx.lineWidth = 8;
+        const path = new Path2D();
+        traceLine(l, path);
+        if (ctx.isPointInStroke(path, mx, my)) return { type: "line", line: l };
+      }
   } finally {
     ctx.restore();
   }
@@ -2884,7 +2910,7 @@ function strip(kind: "seen" | "unseen" | "missing") {
 
 /** A franchise's panel: its name, years and watched tally, and its films in order (oldest first, as a series). */
 function franchiseHtml(name: string) {
-  const films = [...companyFilms(name)].sort((a, b) => a.t - b.t);
+  const films = [...companyFilmsAll(name)].sort((a, b) => a.t - b.t);
   const watched = films.filter((n) => n.m.user.played && !n.m.external).length;
   const y0 = films[0]?.year, y1 = films[films.length - 1]?.year;
   return `
@@ -2921,7 +2947,7 @@ const logoUrl = (logo: string) =>
  *  watched tally; below, Wikipedia's summary and the films it made, newest first. */
 function companyHtml(name: string) {
   if (isFranchise(name)) return franchiseHtml(name);
-  const films = [...companyFilms(name)].sort((a, b) => b.t - a.t);
+  const films = [...companyFilmsAll(name)].sort((a, b) => b.t - a.t);
   const watched = films.filter((n) => n.m.user.played && !n.m.external).length;
   const info = studioInfo[companyFamily(name).toLowerCase()];
   const years = info?.founded ? `${info.founded} – ${info.dissolved ?? ""}` : "";
@@ -3308,7 +3334,7 @@ canvas.addEventListener("pointermove", (e) => {
         requestDraw();
       }
       requestHover(t);
-      canvas.style.cursor = t || st ? "pointer" : "grab";
+      canvas.style.cursor = (t && !(t.type === "line" && isWire(t.line))) || st ? "pointer" : "grab";
       previewCard(t);
     });
   pending = e;
@@ -3321,7 +3347,8 @@ canvas.addEventListener("pointerleave", () => {
 });
 canvas.addEventListener("click", (e) => {
   const r = canvas.getBoundingClientRect();
-  const t = hitAt(e.clientX - r.left, e.clientY - r.top);
+  let t = hitAt(e.clientX - r.left, e.clientY - r.top);
+  if (t?.type === "line" && isWire(t.line)) t = null; // (the wire's nobody's: like empty space)
   if (t && touchInput && lastPicked && sameTarget(lastPicked, t) && allPinned(t)) {
     isolateCenter(t); // (a second tap: see hitAt)
     return;
@@ -3344,7 +3371,7 @@ canvas.addEventListener("click", (e) => {
 canvas.addEventListener("dblclick", (e) => {
   const r = canvas.getBoundingClientRect();
   const t = hitTest(e.clientX - r.left, e.clientY - r.top);
-  if (t) isolateCenter(t);
+  if (t && !(t.type === "line" && isWire(t.line))) isolateCenter(t);
 });
 
 // ---------- isolation ----------
@@ -3835,11 +3862,21 @@ const onlyRoleOn = (k: Kind) => ROLES.every((r) => r === k || !settings.roles[r]
 /** A franchise's or studio's films, everyone on them whatever roles are on (companyFilms: only those someone's on
  *  with the roles that are). */
 function companyFilmsAll(name: string): FilmNode[] {
-  const fr = franchises.get(name);
-  if (fr) return everyone().nodes.filter((n) => !!n.m.tmdb && fr.has(n.m.tmdb));
-  const fam = companyFamily(name).toLowerCase();
-  return everyone().nodes.filter((n) => productionOf(n.m).some((p) => companyFamily(p).toLowerCase() === fam));
+  // (cached per everyone-on graph: drawing asks every frame)
+  const ev = everyone();
+  if (allFilmsCache.ev !== ev) allFilmsCache = { ev, by: new Map() };
+  let out = allFilmsCache.by.get(name);
+  if (!out) {
+    const fr = franchises.get(name);
+    const fam = companyFamily(name).toLowerCase();
+    out = fr
+      ? ev.nodes.filter((n) => !!n.m.tmdb && fr.has(n.m.tmdb))
+      : ev.nodes.filter((n) => productionOf(n.m).some((p) => companyFamily(p).toLowerCase() === fam));
+    allFilmsCache.by.set(name, out);
+  }
+  return out;
 }
+let allFilmsCache: { ev: Graph | null; by: Map<string, FilmNode[]> } = { ev: null, by: new Map() };
 /** A film by id: in the graph of the roles switched on, else (nobody on it in those) the everyone-on one. */
 const filmNode = (id: string) => fullGraph.byFilm.get(id) ?? everyone().byFilm.get(id);
 
@@ -3853,7 +3890,17 @@ function isoGraph(c: IsoCenter): (Graph & { minShared?: number }) | null {
   const g = isolateGraph(fullGraph, c, opts);
   const own = c.type === "film" ? [filmNode(c.id)].filter((n): n is FilmNode => !!n) : c.type === "company" ? companyFilmsAll(c.name) : [];
   const missing = own.filter((n) => !g?.byFilm.has(n.m.id));
-  return missing.length ? isolateGraph(fullGraph, c, { ...opts, extraFilms: missing }) : g;
+  if (!missing.length) return g;
+  const out = isolateGraph(fullGraph, c, { ...opts, extraFilms: missing });
+  // two or more of them: one piece of their own, joined in release order by a gray wire that's nobody's (one
+  // alone just sits there)
+  const lone = out?.nodes.filter((n) => !n.lines.length) ?? [];
+  if (out && lone.length >= 2) {
+    const { line, links } = chainLine(lone, WIRE_KEY);
+    out.lines.push(line);
+    out.links.push(...links);
+  }
+  return out;
 }
 
 /**
@@ -4078,7 +4125,7 @@ const hintPeople = (ls: Line[]) => {
 /** Everyone isolated (held people, and everyone on a held film). */
 const isolatedPeople = () => [...new Set(heldPeople().flatMap((t) => (t.type === "line" ? [t.line] : [])))];
 /** Whom clicking this would add to the isolation. */
-const hoverAdds = (t: Target) => (t.type === "line" ? [t.line] : t.n.lines).filter((l) => !isolatedPeople().includes(l));
+const hoverAdds = (t: Target) => (t.type === "line" ? [t.line] : peopleOn(t.n)).filter((l) => !isolatedPeople().includes(l));
 /** The graph's films with these people (isolated), in one sentence with the graph's subject: on a person's graph
  *  them first ("Films with Director A and Actor B"), a film's or a studio's or franchise's named before them. */
 function isolationHint(iso: Line[]) {
@@ -4130,7 +4177,25 @@ function updateHint() {
   };
   const named = (t: Target) => (t.type === "line" ? who(t.line) : what(t.n));
   let html: string;
+  // (a studio's or franchise's films that nobody in the graph is on, hovered, or the wire joining them: which
+  // roles switched on would connect them, see wouldAdd)
+  const unlinked = (films: FilmNode[]) => {
+    const ids = new Set(films.map((n) => n.m.id)), ev = everyone();
+    const ks = ROLES.filter((k) => !settings.roles[k].on && wouldAdd(k).some((key) => ev.byPerson.get(key)?.films.some((f) => ids.has(f.m.id))));
+    const roles = ks.map((k) => hintRole(ROLE_LABEL[k] + "s"));
+    return roles.length
+      ? fill(H.unlinkedRoles, { roles: roles.length > 1 ? `${roles.slice(0, -1).join(", ")} or ${roles[roles.length - 1]}` : roles[0], them: films.length > 1 ? "them" : "it" })
+      : "";
+  };
+  const fr = c?.type === "company" && isFranchise(c.name);
   if (randomHover) html = fill(tips.random, { role: `<span class="hint-pick">${esc($("randomRole").textContent ?? "")}</span>` });
+  else if (hover?.type === "line" && isWire(hover.line) && c?.type === "company") {
+    const more = unlinked(hover.line.films);
+    html = fill(fr ? H.wireFranchise : H.wireStudio, subj) + (more ? "<br>" + more : "");
+  } else if (hover?.type === "film" && c?.type === "company" && !peopleOn(hover.n).length) {
+    const more = unlinked([hover.n]);
+    html = fill(fr ? H.filmUnlinkedFranchise : H.filmUnlinkedStudio, { ...subj, ...what(hover.n) }) + (more ? " " + more : "") + "<br>" + fill(H.unlinkedActions, what(hover.n));
+  }
   // the graph's own subject: just that
   else if (hover && c && (hover.type === "line" ? c.type === "line" && c.key === hover.line.key : c.type === "film" && c.id === hover.n.m.id))
     html = fill(hover.type === "line" ? H.subjectPerson : H.subjectFilm, named(hover));
@@ -4162,12 +4227,12 @@ function updateHint() {
       ...subj,
       ...what(hover.n),
       // (with their roles: whom clicking isolates; on a person's graph, them first)
-      people: hintPeople(c?.type === "line" ? [...hover.n.lines].sort((a, b) => +(b.key === c.key) - +(a.key === c.key)) : hover.n.lines),
-      s: hover.n.lines.length === 1 ? "" : "s", // ("collaborator{s}")
+      people: hintPeople(c?.type === "line" ? peopleOn(hover.n).sort((a, b) => +(b.key === c.key) - +(a.key === c.key)) : peopleOn(hover.n)),
+      s: peopleOn(hover.n).length === 1 ? "" : "s", // ("collaborator{s}")
     };
     let tpl = H.film;
     if (c?.type === "company") {
-      const own = companyFilms(c.name).some((n) => n.m.id === m.id);
+      const own = companyFilmsAll(c.name).some((n) => n.m.id === m.id);
       tpl = isFranchise(c.name) ? (own ? H.filmOwnFranchise : H.filmFranchise) : own ? H.filmOwnStudio : H.filmStudio;
     } else if (c?.type === "film") tpl = H.filmFilm;
     else if (c?.type === "line") {
@@ -4462,7 +4527,7 @@ function bindControls() {
 function viable(t: Target) {
   const c = toIso(t);
   const g = isoGraph(c);
-  return !!g && g.lines.length >= 2;
+  return !!g && g.lines.filter((l) => !isWire(l)).length >= 2;
 }
 /** One of `pool` at random whose graph shows more than one person (any, if a few dozen tries find none). */
 function randomViable(pool: Target[]): Target | null {

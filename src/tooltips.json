@@ -19,7 +19,7 @@
 
   "random": "Load graph of a random {role}.",
 
-  "_hover": "What's under the mouse. subjectPerson, subjectFilm: the graph's own subject. person, personWith (on another person's graph), personFilm, personFranchise, personStudio: anyone else. A film that's the graph's own: filmOwnPerson, filmOwnStudio, filmOwnFranchise (film on a film's graph or none); one that isn't (dotted until hovered): filmWithout on a person's graph, filmFranchise, filmStudio, filmFilm. With people isolated, a person or film clicking would add: the isolation as it would then be (the isolated messages), then addPerson or addFilm; one clicking would remove: the isolation as it is, then removePerson or removeFilm (endPerson, endFilm when nobody would be left).",
+  "_hover": "What's under the mouse. subjectPerson, subjectFilm: the graph's own subject. person, personWith (on another person's graph), personFilm, personFranchise, personStudio: anyone else. A film that's the graph's own: filmOwnPerson, filmOwnStudio, filmOwnFranchise (film on a film's graph or none); one that isn't (dotted until hovered): filmWithout on a person's graph, filmFranchise, filmStudio, filmFilm. With people isolated, a person or film clicking would add: the isolation as it would then be (the isolated messages), then addPerson or addFilm; one clicking would remove: the isolation as it is, then removePerson or removeFilm (endPerson, endFilm when nobody would be left). A studio's or franchise's film nobody in the graph is on: filmUnlinkedStudio or filmUnlinkedFranchise, then unlinkedRoles ({roles}: the roles switched off that would connect it, {them}: \"it\" or \"them\"; left out if none would), then unlinkedActions. The gray wire joining two or more of them: wireStudio or wireFranchise, then unlinkedRoles.",
   "hover": {
     "subjectPerson": "{role} {person}, subject of current graph.",
     "subjectFilm": "{film}, subject of current graph.",
@@ -41,7 +41,13 @@
     "removePerson": "Click to remove from the isolation, double-click to load {person}'s graph.",
     "removeFilm": "Click to remove its collaborators from the isolation, double-click to load graph for {film}.",
     "endPerson": "Click to clear the isolation, double-click to load {person}'s graph.",
-    "endFilm": "Click to clear the isolation, double-click to load graph for {film}."
+    "endFilm": "Click to clear the isolation, double-click to load graph for {film}.",
+    "filmUnlinkedStudio": "{icon} {status} film by Studio {studio}, with no one in the graph.",
+    "filmUnlinkedFranchise": "{icon} {status} film in the {franchise} Franchise, with no one in the graph.",
+    "wireStudio": "Films by Studio {studio} with no one in the graph, joined by a gray wire in release order.",
+    "wireFranchise": "Films in the {franchise} Franchise with no one in the graph, joined by a gray wire in release order.",
+    "unlinkedRoles": "Switching on {roles} would connect {them}.",
+    "unlinkedActions": "Double-click to load graph for {film}."
   },
 
   "status": {
@@ -103,7 +109,8 @@
       "endPerson": "Tap to clear the isolation.",
       "endFilm": "Tap to clear the isolation.",
       "againPerson": "Tap again to load {person}'s graph.",
-      "againFilm": "Tap again to load graph for {film}."
+      "againFilm": "Tap again to load graph for {film}.",
+      "unlinkedActions": "Double-tap to load graph for {film}."
     },
     "sidebar": {
       "fit": "Fit graph to screen."
