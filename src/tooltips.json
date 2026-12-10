@@ -1,28 +1,36 @@
 {
-  "_about": "The hint at the bottom left of the graph. {name}: the person, film, studio or franchise (or the person hovered); {subject}: whose graph it is; {names}: everyone isolated, each with their role (\"Director A and Actor B\"); {role}: what the person, studio or franchise is (Director, Actor, Studio...), or the Random button's choice; {subjectRole}: what the graph's subject is; {icon}: the film's watched/unwatched icon; {status}: the words under \"status\"; {watched}, {unwatched}: the two icons (in view and isolated); {people}: the people in the graph who made a film ({s}: \"s\" if more than one). A film that isn't the graph's own (untitled until hovered) uses filmWithout on a person's graph, filmFranchise or filmStudio on a franchise's or studio's, filmFilm on a film's. \n starts a new line. Leave a message empty to show nothing. Edit and reload.",
+  "_about": "The hint at the bottom left of the graph. {name}: the person, film, studio or franchise (or the person hovered); {subject}: whose graph it is; {names}: everyone isolated, each with their role (\"Director A and Actor B\"); {role}: what the person, studio or franchise is (Director, Actor, Studio...), or the Random button's choice; {subjectRole}: what the graph's subject is; {icon}: the film's watched/unwatched icon; {status}: the words under \"status\"; {watched}, {unwatched}: the two icons (in view and isolated); {people}: the people in the graph who made a film ({s}: \"s\" if more than one). {studio}: the studio or franchise whose graph it is (personStudio, personFranchise); {film}: the film whose graph it is (personFilm, isolatedFilm); {target}: the person or film hovered, whose graph double-clicking loads. A film that's the graph's own uses filmOwnPerson, filmOwnStudio or filmOwnFranchise (film on a film's graph or none); one that isn't (untitled until hovered) uses filmWithout on a person's graph, filmFranchise or filmStudio on a franchise's or studio's, filmFilm on a film's. \n starts a new line. Leave a message empty to show nothing. Edit and reload.",
 
   "view": {
-    "person": "Watched {watched} and unwatched {unwatched} films by {role} {name}.",
-    "studio": "Watched {watched} and unwatched {unwatched} films by {role} {name}.",
+    "person": "Watched {watched} and unwatched {unwatched} films with {role} {name}.",
+    "studio": "Watched {watched} and unwatched {unwatched} films made by {role} {name}.",
     "franchise": "Watched {watched} and unwatched {unwatched} films in the {name} franchise.",
-    "film": "Watched {watched} and unwatched {unwatched} films by the people who made {name}.",
+    "film": "Watched {watched} and unwatched {unwatched} films with the people who made {name}.",
     "overview": ""
   },
 
-  "_isolated": "isolated: on a person's graph, in place of the line above, with them first in {names}; isolatedAlso: on any other graph, a second line under it.",
-  "isolated": "Watched {watched} and unwatched {unwatched} films made by {names}.",
-  "isolatedAlso": "Isolated: films made by {names}.",
+  "_isolated": "Who's isolated, in place of the line above. isolated: on a person's graph (them first in {names}) or none; isolatedFilm: on a film's graph, the film ({film}) named once before them; isolatedFranchise, isolatedStudio: on a franchise's or studio's ({name}). {names} lists each role once (\"Director A and Actors B and C\").",
+  "isolated": "Watched {watched} and unwatched {unwatched} films with {names}.",
+  "isolatedFilm": "Watched {watched} and unwatched {unwatched} films with {film} {names}.",
+  "isolatedFranchise": "Watched {watched} and unwatched {unwatched} films in the {name} franchise with {names}.",
+  "isolatedStudio": "Watched {watched} and unwatched {unwatched} films made by {role} {name} with {names}.",
 
   "random": "Load the graph of a random {role}.",
 
   "hover": {
-    "person": "Films in library made by {role} {name}.\nClick to isolate, double-click to load graph.",
-    "personWith": "Films made by {subjectRole} {subject} and {role} {name}.\nClick to isolate, double-click to load graph.",
-    "film": "{icon} {status} film.\nClick to isolate, double-click to load graph.",
-    "filmWithout": "{icon} {status} film made by {people} without {name}.\nClick to isolate, double-click to load graph.",
-    "filmFranchise": "{icon} {status} film made by {name} collaborator{s} {people}.\nClick to isolate, double-click to load graph.",
-    "filmStudio": "{icon} {status} film made by {name} collaborator{s} {people}.\nClick to isolate, double-click to load graph.",
-    "filmFilm": "{icon} {status} film made by {name} collaborator{s} {people}.\nClick to isolate, double-click to load graph."
+    "person": "Films with {role} {name}.\nClick to isolate, double-click to load {target}'s graph.",
+    "personWith": "Films with {subjectRole} {subject} and {role} {name}.\nClick to isolate, double-click to load {target}'s graph.",
+    "personFilm": "Watched {watched} and unwatched {unwatched} films with {film} {role} {name}.\nClick to isolate, double-click to load {target}'s graph.",
+    "personFranchise": "Films in the {studio} franchise with {role} {name}.\nClick to isolate, double-click to load {target}'s graph.",
+    "personStudio": "Films made by {studio} with {role} {name}.\nClick to isolate, double-click to load {target}'s graph.",
+    "film": "{icon} {status} film.\nClick to isolate collaborators, double-click to load {target}'s graph.",
+    "filmOwnPerson": "{icon} {status} film with {role} {name}.\nClick to isolate collaborators, double-click to load {target}'s graph.",
+    "filmOwnFranchise": "{icon} {status} film in the {name} franchise.\nClick to isolate collaborators, double-click to load {target}'s graph.",
+    "filmOwnStudio": "{icon} {status} film made by {name}.\nClick to isolate collaborators, double-click to load {target}'s graph.",
+    "filmWithout": "{icon} {status} film with {people}, without {name}.\nClick to isolate collaborators, double-click to load {target}'s graph.",
+    "filmFranchise": "{icon} {status} film with {people}, {name} collaborator{s}.\nClick to isolate collaborators, double-click to load {target}'s graph.",
+    "filmStudio": "{icon} {status} film with {people}, {name} collaborator{s}.\nClick to isolate collaborators, double-click to load {target}'s graph.",
+    "filmFilm": "{icon} {status} film with {people}, {name} collaborator{s}.\nClick to isolate collaborators, double-click to load {target}'s graph."
   },
 
   "status": {
@@ -40,16 +48,16 @@
     "roleOnSubject": "Hide ({count}) {role}s with {min} or more collaborations, except {name}.",
     "roleOff": "Add (+{count}) {role}s with {min} or more collaborations.",
     "roleNone": "No {role}s with {min} or more collaborations.",
-    "collaborations": "Increase (+) or decrease (−) the collaborations with {name} needed to appear in the graph (now {count} or more).",
+    "collaborations": "Increase (+) or decrease (−) minimum collaborations with {name}.",
     "collaborationsOff": "How many films someone must share with a person, studio or franchise to appear in its graph.",
-    "tension": "Increase (+) or decrease (−) the tension between nodes in the graph.",
-    "stiffness": "Increase (+) or decrease (−) the stiffness of wires in the graph.",
-    "collaborationsLess": "Decrease the collaborations needed to appear in the graph, to {count} or more.",
-    "collaborationsMore": "Increase the collaborations needed to appear in the graph, to {count} or more.",
-    "tensionLess": "Decrease the tension between nodes in the graph.",
-    "tensionMore": "Increase the tension between nodes in the graph.",
-    "stiffnessLess": "Decrease the stiffness of wires in the graph.",
-    "stiffnessMore": "Increase the stiffness of wires in the graph.",
-    "fit": "Fit the whole graph on screen.\nShortcut: F."
+    "tension": "Increase (+) or decrease (−) the tension between graph nodes.",
+    "stiffness": "Increase (+) or decrease (−) the stiffness of graph wires.",
+    "collaborationsLess": "Decrease collaborations needed to appear in the graph.",
+    "collaborationsMore": "Increase collaborations needed to appear in the graph.",
+    "tensionLess": "Decrease tension between graph nodes.",
+    "tensionMore": "Increase tension between graph nodes.",
+    "stiffnessLess": "Decrease stiffness of graph wires.",
+    "stiffnessMore": "Increase stiffness of wires graph wires.",
+    "fit": "Fit graph to screen.\nShortcut: F."
   }
 }

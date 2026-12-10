@@ -43,7 +43,7 @@ const FR = [
   { name: "Riddick", collections: [2794] },
   { name: "Back to the Future", collections: [264] },
   { name: "Die Hard", collections: [1570] },
-  { name: "Ocean's", collections: [304], movies: [["Ocean's Eleven", 1960]] },
+  { name: "Ocean's", collections: [304], movies: [["Ocean's Eleven", 1960], ["Ocean's Eight", 2018]] },
   { name: "Men in Black", collections: [86055] },
   { name: "Austin Powers", collections: [1006] },
   { name: "Ghostbusters", collections: [2980] },
