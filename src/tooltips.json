@@ -1,5 +1,5 @@
 {
-  "_about": "The hint at the bottom left of the graph. {name}: the person, film, studio or franchise (or the person hovered); {subject}: whose graph it is; {names}: everyone isolated, each with their role (\"Director A and Actor B\"); {role}: what the person, studio or franchise is (Director, Actor, Studio...), or the Random button's choice; {subjectRole}: what the graph's subject is; {icon}: the film's watched/unwatched icon; {status}: the words under \"status\"; {watched}, {unwatched}: the two icons (in view and isolated); {people}: the people in the graph who made a film ({s}: \"s\" if more than one). {studio}: the studio or franchise whose graph it is (personStudio, personFranchise); {film}: the film whose graph it is (personFilm, isolatedFilm); {target}: the person or film hovered, whose graph double-clicking loads. A film that's the graph's own uses filmOwnPerson, filmOwnStudio or filmOwnFranchise (film on a film's graph or none); one that isn't (untitled until hovered) uses filmWithout on a person's graph, filmFranchise or filmStudio on a franchise's or studio's, filmFilm on a film's. \n starts a new line. Leave a message empty to show nothing. Edit and reload.",
+  "_about": "The hint at the bottom left of the graph. {name}: the person, film, studio or franchise (or the person hovered); {subject}: whose graph it is; {names}: everyone isolated, each with their role (\"Director A and Actor B\"); {role}: what the person, studio or franchise is (Director, Actor, Studio...), or the Random button's choice; {subjectRole}: what the graph's subject is; {icon}: the film's watched/unwatched icon; {status}: the words under \"status\"; {watched}, {unwatched}: the two icons (in view and isolated); {people}: the people in the graph who made a film, with their roles ({s}: \"s\" if more than one). {studio}: the studio or franchise whose graph it is (personStudio, personFranchise); {film}: the film whose graph it is (personFilm, isolatedFilm); {target}: the person or film hovered, whose graph double-clicking loads. A film that's the graph's own uses filmOwnPerson, filmOwnStudio or filmOwnFranchise (film on a film's graph or none); one that isn't (untitled until hovered) uses filmWithout on a person's graph, filmFranchise or filmStudio on a franchise's or studio's, filmFilm on a film's. \n starts a new line. Leave a message empty to show nothing. Edit and reload.",
 
   "view": {
     "person": "Watched {watched} and unwatched {unwatched} films with {role} {name}.",
@@ -23,14 +23,18 @@
     "personFilm": "Watched {watched} and unwatched {unwatched} films with {film} {role} {name}.\nClick to isolate, double-click to load {target}'s graph.",
     "personFranchise": "Films in the {studio} franchise with {role} {name}.\nClick to isolate, double-click to load {target}'s graph.",
     "personStudio": "Films made by {studio} with {role} {name}.\nClick to isolate, double-click to load {target}'s graph.",
-    "film": "{icon} {status} film.\nClick to isolate collaborators, double-click to load {target}'s graph.",
-    "filmOwnPerson": "{icon} {status} film with {role} {name}.\nClick to isolate collaborators, double-click to load {target}'s graph.",
-    "filmOwnFranchise": "{icon} {status} film in the {name} franchise.\nClick to isolate collaborators, double-click to load {target}'s graph.",
-    "filmOwnStudio": "{icon} {status} film made by {name}.\nClick to isolate collaborators, double-click to load {target}'s graph.",
-    "filmWithout": "{icon} {status} film with {people}, without {name}.\nClick to isolate collaborators, double-click to load {target}'s graph.",
-    "filmFranchise": "{icon} {status} film with {people}, {name} collaborator{s}.\nClick to isolate collaborators, double-click to load {target}'s graph.",
-    "filmStudio": "{icon} {status} film with {people}, {name} collaborator{s}.\nClick to isolate collaborators, double-click to load {target}'s graph.",
-    "filmFilm": "{icon} {status} film with {people}, {name} collaborator{s}.\nClick to isolate collaborators, double-click to load {target}'s graph."
+    "film": "{icon} {status} film with {people}.\nClick to isolate collaborators, double-click to load the graph for {target}.",
+    "filmOwnPerson": "{icon} {status} film with {role} {name}.\nClick to isolate collaborators, double-click to load the graph for {target}.",
+    "filmOwnFranchise": "{icon} {status} film in the {name} franchise.\nClick to isolate collaborators, double-click to load the graph for {target}.",
+    "filmOwnStudio": "{icon} {status} film made by {name}.\nClick to isolate collaborators, double-click to load the graph for {target}.",
+    "filmWithout": "{icon} {status} film with {people}, without {name}.\nClick to isolate collaborators, double-click to load the graph for {target}.",
+    "filmFranchise": "{icon} {status} film with {people}, {name} franchise collaborator{s}.\nClick to isolate collaborators, double-click to load the graph for {target}.",
+    "filmStudio": "{icon} {status} film with {people}, {name} studio collaborator{s}.\nClick to isolate collaborators, double-click to load the graph for {target}.",
+    "filmFilm": "{icon} {status} film with {people}, {name} collaborator{s}.\nClick to isolate collaborators, double-click to load the graph for {target}.",
+    "_add": "With people already isolated, hovering someone (or a film) clicking would add: the isolation as it would then be (the isolated messages above), then this line.",
+    "addPerson": "Click to add to the isolation, double-click to load {target}'s graph.",
+    "addFilm": "Click to add its collaborators to the isolation, double-click to load the graph for {target}.",
+    "removePerson": "Click to remove from the isolation, double-click to load {target}'s graph."
   },
 
   "status": {
@@ -38,18 +42,26 @@
     "unwatched": "Unwatched"
   },
 
-  "_sidebar": "The hint at the bottom right, beside the sidebar, for the control under the mouse. {role}: the role (or Studio, Franchise), and {role}s its plural (singular when the number is 1); {count}: the number by it; {min}: the Collaborations setting (for a role: roleNone when its number is 0); {name}: the studio, franchise or person whose graph it is.",
+  "_sidebar": "The hint at the bottom right, beside the sidebar, for the control under the mouse. {role}: the role (or Studio, Franchise), and {role}s its plural (singular when the number is 1); {count}: the number by it; {min}: the Collaborations setting (for a role: roleNone when its number is 0; the role messages ending in Film are for a film's graph, All for the landing view); {star}: for a starred role that's off, how many separate fragments of the graph it would join (roleOffLinks, in place of roleOff's final period); {name}: whose graph it is, with what it is (\"the Riddick franchise\", \"the Searchlight studio\", \"Director A\").",
   "sidebar": {
     "studio": "Load the graph of a {role}.",
     "studioActive": "Load the graph of a different {role}.",
     "franchise": "Load the graph of a {role}.",
     "franchiseActive": "Load the graph of a different {role}.",
-    "roleOn": "Hide ({count}) {role}s with {min} or more collaborations.",
+    "roleOn": "Hide ({count}) {role}s with {min} or more collaborations with {name}.",
+    "roleOnFilm": "Hide ({count}) {role}s of {name}.",
+    "roleOnAll": "Hide ({count}) {role}s from the graph.",
     "roleOnSubject": "Hide ({count}) {role}s with {min} or more collaborations, except {name}.",
-    "roleOff": "Add (+{count}) {role}s with {min} or more collaborations.",
-    "roleNone": "No {role}s with {min} or more collaborations.",
+    "roleOff": "Add (+{count}) {role}s with {min} or more collaborations with {name}.",
+    "roleOffFilm": "Add (+{count}) {role}s of {name}.",
+    "roleOffAll": "Show {role}s.",
+    "roleOffLinks": ", linking (★) {star} graph fragments.",
+    "roleNone": "No {role}s with {min} or more collaborations with {name}.",
+    "roleNoneFilm": "No {role}s of {name}.",
+    "roleNoneAll": "No {role}s in the graph.",
     "collaborations": "Increase (+) or decrease (−) minimum collaborations with {name}.",
     "collaborationsOff": "How many films someone must share with a person, studio or franchise to appear in its graph.",
+    "collaborationsFilm": "Not used on the graph for {name}: it has everyone who made it.",
     "tension": "Increase (+) or decrease (−) the tension between graph nodes.",
     "stiffness": "Increase (+) or decrease (−) the stiffness of graph wires.",
     "collaborationsLess": "Decrease collaborations needed to appear in the graph.",

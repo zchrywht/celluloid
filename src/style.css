@@ -1150,6 +1150,7 @@ input, textarea { user-select: text; -webkit-user-select: text; }
   line-height: 25px;
   color: var(--text);
   text-shadow: 0 0 3px var(--surface), 0 0 3px var(--surface), 0 0 6px var(--surface);
+  text-wrap: balance; /* (a sentence that wraps: its lines about the same length) */
 }
 /* a person: their name tag at the hint's own text size, in the graph tag's proportions (8px either side of a
    10.5px name, 17px high), outlined in their role's color; no point (it isn't attached to a line here) */
