@@ -1,6 +1,5 @@
 {
   "_about": "The messages in the hints: bottom left of the graph (view, isolated, random, hover), and bottom right beside the sidebar (sidebar). These notes aren't shown anywhere. Placeholders, filled in where a message has them. The graph's subject (whose graph it is): {subjectPerson} with {subjectRole} (Director, Actor...), {subjectFilm}, {studio}, {franchise}. What's hovered: {person} with {role}, or {film} with {icon} (its watched/unwatched icon) and {status} (the words under \"status\"), and {people}: who made it, each role named once (\"Director A and Actors B and C\"), with {s}: \"s\" if more than one. {isolated}: everyone isolated, the same way. {watched}, {unwatched}, {missing}: the icons. \"the {studio}\" or \"the {franchise}\" drops its \"the\" when the name starts with \"The\". \\n starts a new line. The words Studio and Franchise are underlined, like roles. Leave a message empty to show nothing. Edit and reload.",
-
   "view": {
     "person": "Watched {watched} and unwatched {unwatched} films with {subjectRole} {subjectPerson}.",
     "studio": "Watched {watched} and unwatched {unwatched} films by Studio {studio}.",
@@ -9,16 +8,13 @@
     "overview": "",
     "missing": "Faded {missing} films aren't in your library."
   },
-
   "_isolated": "Who's isolated, in place of the view message (and the line under the hover message that would change who's isolated). isolated: on a person's graph (them first in {isolated}) or none; isolatedFilm, isolatedFranchise, isolatedStudio: on a film's, franchise's or studio's graph. isolatedActions: the line under it when nothing's hovered.",
   "isolated": "Watched {watched} and unwatched {unwatched} films with {isolated}.",
   "isolatedFilm": "Watched {watched} and unwatched {unwatched} films with {subjectFilm} {isolated}.",
   "isolatedFranchise": "Watched {watched} and unwatched {unwatched} films in the {franchise} Franchise with {isolated}.",
   "isolatedStudio": "Watched {watched} and unwatched {unwatched} films by Studio {studio} with {isolated}.",
   "isolatedActions": "Click someone to remove them from the isolation, or press Esc to clear it.",
-
   "random": "Load graph of a random {role}.",
-
   "_hover": "What's under the mouse. subjectPerson, subjectFilm: the graph's own subject. person, personWith (on another person's graph), personFilm, personFranchise, personStudio: anyone else. A film that's the graph's own: filmOwnPerson, filmOwnStudio, filmOwnFranchise (film on a film's graph or none); one that isn't (dotted until hovered): filmWithout on a person's graph, filmFranchise, filmStudio, filmFilm. With people isolated, a person or film clicking would add: the isolation as it would then be (the isolated messages), then addPerson or addFilm; one clicking would remove: the isolation as it is, then removePerson or removeFilm (endPerson, endFilm when nobody would be left). A studio's or franchise's film nobody in the graph is on: filmUnlinkedStudio or filmUnlinkedFranchise, then unlinkedRoles ({roles}: the roles switched off that would connect it, {them}: \"it\" or \"them\"; left out if none would), then unlinkedActions. The gray wire joining two or more of them: wireStudio or wireFranchise, then unlinkedRoles.",
   "hover": {
     "subjectPerson": "{role} {person}, subject of current graph.",
@@ -46,27 +42,39 @@
     "filmUnlinkedFranchise": "{icon} {status} film in the {franchise} Franchise, with no one in the graph.",
     "wireStudio": "Films by Studio {studio} with no one in the graph, joined by a gray wire in release order.",
     "wireFranchise": "Films in the {franchise} Franchise with no one in the graph, joined by a gray wire in release order.",
-    "unlinkedRoles": "Switching on {roles} would connect {them}.",
+    "unlinkedRoles": "Adding more {roles} (+) could connect {them}.",
     "unlinkedActions": "Double-click to load graph for {film}."
   },
-
   "status": {
     "watched": "Watched",
     "unwatched": "Unwatched",
     "missing": "Unwatched (not in library)"
   },
-
   "_sidebar": "The hint at the bottom right, beside the sidebar, for the control under the mouse. {subject}: whose graph it is, with what it is (\"Director A\", \"the Riddick Franchise\", \"Studio Searchlight\", a film's title). {role}: the role (or Studio, Franchise), and {role}s its plural (singular when the number is 1); {count}: the number by it (for the Collaborations buttons: what it would go to); {min}: the Collaborations setting (1 on a film's graph). A role uses roleLast when it's the only one shown (it can't be switched off), roleNone when its number is 0, roleOnSubject for the graph's person's own role, and the Landing messages when there's no graph subject. {star}: for a starred role that's off, how many separate fragments of the graph it would join (roleOffLinks, in place of roleOff's final period). collaborationsFilm: the Collaborations row and its buttons on a film's graph; collaborationsOff: with no graph subject.",
   "sidebar": {
     "studio": "Load graph of a {role}.",
     "studioActive": "Load graph of a different {role}.",
     "franchise": "Load graph of a {role}.",
     "franchiseActive": "Load graph of a different {role}.",
-    "roleOn": "Hide ({count}) {role}s with {min} or more collaborations with {subject}.",
-    "roleOnSubject": "Hide ({count}) {role}s with {min} or more collaborations, except {subject}.",
-    "roleOff": "Add (+{count}) {role}s with {min} or more collaborations with {subject}.",
-    "roleOffLinks": ", linking (★) {star} graph fragments.",
-    "roleNone": "No {role}s with {min} or more collaborations with {subject}.",
+    "roleRow": "{count} {roles} most connected to {subject}.\nRemove (−) the least connected or add (+) the next. Click {role} to hide them all.",
+    "roleRowSubject": "{subject} and the {count} {roles} most connected to them.\nRemove (−) the least connected or add (+) the next. Click {role} to hide the others.",
+    "roleRowSubjectOnly": "{subject}, the only {role} in graph. Add (+) the {role}s most connected to them.",
+    "roleRowSubjectAlone": "{subject}, the only {role} connected to them.",
+    "roleRowFilm": "{count} {roles} in graph of {subject}.\nRemove (−) the least connected or add (+) the next. Click {role} to hide them all.",
+    "roleRowNone": "No {role}s in graph. Click {role} or add (+) to bring in {person}.",
+    "roleRowBack": "No {role}s in graph. Click {role} to bring back {count} {roles}.",
+    "roleRowEmpty": "No {role}s connected to {subject}.",
+    "roleLess": "Remove {person}, the least connected {role} in graph.",
+    "roleLessNone": "No {role}s in graph to remove.",
+    "roleMore": "Add {person}, the next most connected {role} to {subject}.",
+    "roleMoreGraph": "Add {person}, the {role} on the most unlabeled films in graph.",
+    "roleMoreFilm": "Add {person}, the {role} who has worked most with the people on {subject}.",
+    "roleMoreOwn": "Add {person}, a {role} on {subject}.",
+    "roleMoreStar": "Add {person}, a {role} who joins {star} separate graph fragments.",
+    "roleMoreNone": "No more {role}s connected to {subject}.",
+    "roleStar": "★: add (+) {role}s who join separate graph fragments first. Some would.",
+    "roleStarNone": "★: add (+) {role}s who join separate graph fragments first. None would now.",
+    "roleStarOn": "★ on: adding (+) {role}s who join separate graph fragments first. Click to turn off.",
     "roleLast": "{role}s can't be hidden: at least one role must be shown.",
     "roleOnLanding": "Hide ({count}) {role}s from graph.",
     "roleOffLanding": "Show {role}s in graph.",
@@ -82,16 +90,8 @@
     "stiffness": "Increase (+) or decrease (−) stiffness of graph wires.",
     "stiffnessLess": "Decrease stiffness of graph wires.",
     "stiffnessMore": "Increase stiffness of graph wires.",
-    "fit": "Fit graph to screen.\nShortcut: F.",
-    "core": "{count} people most integral to {subject}, whatever their roles ({min} connect every film to something).\nRemove (−) the last or add (+) the next.",
-    "coreStart": "Build graph from the people most integral to {subject}, whatever their roles, starting from the fewest who connect every film ({min}).",
-    "coreLess": "Remove {role} {person}, the least integral person in graph.",
-    "coreMore": "Add {role} {person}, the next most integral to {subject}.",
-    "coreMin": "Show the fewest people who connect every film of {subject} to something ({min}), whatever their roles.",
-    "coreMinActive": "Back to graph by roles and Collaborations.",
-    "coreOff": "Only for the graph of a studio or franchise."
+    "fit": "Fit graph to screen.\nShortcut: F."
   },
-
   "_touch": "On a touch screen, in place of the messages with the same names above. Touching and holding something is hovering it: it shows its message and changes nothing. A tap isolates (or removes from the isolation); tapping again what was just tapped loads its graph (againPerson, againFilm: the line under the isolation then).",
   "touch": {
     "isolatedActions": "Tap someone to remove them from the isolation, or tap empty space to clear it.",

@@ -1206,7 +1206,14 @@ body.side-hinting .hint:not(.side-hint) { visibility: hidden; }
 /* (nothing to hover on a touch screen, and the card has the bottom of a phone's screen) */
 @media (hover: none), (max-width: 700px) { .hint { display: none; } }
 
-/* Fit, and beside it Minimum (the fewest people who connect a studio's or franchise's films: see coreRanking) */
-.fit-row { display: flex; gap: 6px; }
-.fit-row > .role-btn { flex: 1; }
-.fit-row #coreMin[aria-pressed="true"] { background: var(--text) !important; color: var(--surface) !important; }
+/* a role's row: its name (click: none of them, or back), then − its count +, and ★ (fragment-joiners first) */
+.role-row .label { cursor: pointer; }
+.roles-free .role-btn.tag.role-row { padding: 3px 7px 3px 12px !important; min-height: 28px; }
+.role-row .stepper .end { width: 40px; }
+.role-row .stepper .star { margin-left: 4px; color: var(--muted); }
+.role-row .stepper .star[aria-pressed="true"] { background: var(--text); color: var(--surface); }
+.role-row .stepper .star.can:not([aria-pressed="true"]) { color: var(--text); }
+.roles-free [hidden] { display: none !important; }
+.role-row .stepper .end.num::before, .role-row .stepper .end.num::after { content: none; }
+.role-row .stepper .star:disabled { opacity: 0.3; }
+.role-row .stepper .star.star:hover:not(:disabled) { background: var(--text); color: var(--surface); }

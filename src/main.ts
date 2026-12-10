@@ -770,7 +770,8 @@ function focusOf(t: Target | null): Set<Line> {
  */
 /** Whether someone counts in a role: they have enough credits in it for a line (whatever their main role), or it's
  *  their main role (pinned people can have a line without qualifying). */
-const hasRole = (l: Line, k: Kind) => !isWire(l) && (l.kind === k || (l.all?.[k] ?? 0) >= settings.roles[k].min);
+// (a graph's people are in the role they were picked in, see picks; the overview's, in any role that's switched on)
+const hasRole = (l: Line, k: Kind) => !isWire(l) && (l.kind === k || (!isoCenter() && (l.all?.[k] ?? 0) >= settings.roles[k].min));
 
 /** A role hovered in the sidebar: every line of that role is highlighted, as if all were hovered at once. */
 let roleHover: Kind | null = null;
@@ -1391,10 +1392,6 @@ function draw() {
   // One style per line, shared by the line and the leaders at its ends so they always match.
   const hovered = focusOf(hover);
   const lineStyle = (l: Line): { width: number; alpha: number; strength: number; style: "bg" | "ink" } => {
-    const s = lineStyle0(l);
-    return isBridge(l) ? { ...s, alpha: s.alpha * BRIDGE_ALPHA } : s;
-  };
-  const lineStyle0 = (l: Line): { width: number; alpha: number; strength: number; style: "bg" | "ink" } => {
     // the person whose graph it is: always a highlighted line (heavier still when hovered or emphasized)
     if (isoNow?.type === "line" && isoNow.key === l.key)
       return { width: thick.has(l) || emph.has(l) ? HIGHLIGHT_W : 1.8, alpha: 1, strength: emph.has(l) ? 1.6 : 0.7, style: "ink" };
@@ -1412,12 +1409,7 @@ function draw() {
     ctx.lineWidth = LINE_W;
     ctx.globalAlpha = lerp(0.55, 0.07, hf);
     ctx.beginPath();
-    for (const l of graph.lines) if (l.kind === kind && !isWire(l) && !isBridge(l) && l.films.length > 1 && !focus.has(l) && lineInView(l)) traceLine(l);
-    softStroke(colors[kind], LINE_W);
-    // (people added only to join the graph's pieces: fainter, see bridgesFor)
-    ctx.globalAlpha = lerp(0.55, 0.07, hf) * BRIDGE_ALPHA;
-    ctx.beginPath();
-    for (const l of graph.lines) if (l.kind === kind && isBridge(l) && l.films.length > 1 && !focus.has(l) && lineInView(l)) traceLine(l);
+    for (const l of graph.lines) if (l.kind === kind && !isWire(l) && l.films.length > 1 && !focus.has(l) && lineInView(l)) traceLine(l);
     softStroke(colors[kind], LINE_W);
   }
   // (the wire through the films nobody's on: gray, as the background lines)
@@ -1585,7 +1577,7 @@ function draw() {
     const lAlpha = ls.alpha, lWidth = ls.width;
     const lStyle = ls.style === "bg" ? "bg" : ls.strength;
     // someone in the background while others are highlighted: their tag fades as the films do
-    const tAlpha = (anyFocus && !focus.has(l) && !(isoNow?.type === "line" && isoNow.key === l.key) ? lerp(1, 0.14, hf) : 1) * (isBridge(l) ? BRIDGE_ALPHA + 0.15 : 1);
+    const tAlpha = (anyFocus && !focus.has(l) && !(isoNow?.type === "line" && isoNow.key === l.key) ? lerp(1, 0.14, hf) : 1);
     const cost = (pts: [number, number][]) => {
       let hits = 0;
       for (const [x, y] of pts)
@@ -3100,7 +3092,7 @@ function showDetails(c: IsoCenter | null) {
     return;
   }
   const n = c?.type === "film" ? filmNode(c.id) : undefined;
-  const l = c?.type === "line" ? fullGraph.byPerson.get(c.key) : undefined;
+  const l = c?.type === "line" ? personLine(c.key) : undefined;
   if (!n && !l) return; // nothing to show: keep showing the last one
   panelBody.innerHTML = n ? filmHtml(n) : lineHtml(l!);
   panel.classList.add("open");
@@ -3120,7 +3112,7 @@ function previewCard(t: Target | null) {
     return;
   }
   const n = t.type === "film" ? filmNode(t.n.m.id) : undefined;
-  const l = t.type === "line" ? fullGraph.byPerson.get(t.line.key) : undefined;
+  const l = t.type === "line" ? personLine(t.line.key) : undefined;
   if (!n && !l) return;
   panelBody.innerHTML = n ? filmHtml(n) : lineHtml(l!);
   panel.classList.add("open", "temp");
@@ -3461,7 +3453,6 @@ function showLevel(push: boolean, keepPhysics = false) {
   renderTrail();
   writeHash(push);
   syncCollab();
-  syncCore();
   updateRoleCounts();
   showDetails(isoCenter());
 }
@@ -3782,12 +3773,6 @@ function syncControls() {
 /** Collaborator threshold chosen by hand for a person's view, by view (otherwise automatic: see isolateGraph). */
 const collabFor = new Map<string, number>();
 const collabOf = (c: IsoCenter | null) => (c ? collabFor.get(isoKey(c)) : undefined);
-/**
- * Core mode (an experiment), by studio's or franchise's view: its graph is the first so many of its people in
- * order of how integral they are to it (see coreRanking), whatever their roles, in place of the roles and the
- * Collaborations threshold.
- */
-const coreFor = new Map<string, number>();
 type Core = { order: Line[]; min: number };
 let coreCache: { ev: Graph | null; by: Map<string, Core> } = { ev: null, by: new Map() };
 /**
@@ -3827,18 +3812,6 @@ function coreRanking(name: string): Core {
   coreCache.by.set(name, out);
   return out;
 }
-/** The Core control: how many people, and the fewest that connect every film (off outside studios and franchises). */
-function syncCore() {
-  const c = isoCenter();
-  const n = c?.type === "company" ? coreFor.get(isoKey(c)) : undefined;
-  const core = c?.type === "company" ? coreRanking(c.name) : null;
-  $<HTMLButtonElement>("coreLess").disabled = !core || (n !== undefined && n <= 1);
-  $<HTMLButtonElement>("coreMore").disabled = !core || (n !== undefined && n >= core.order.length);
-  $<HTMLButtonElement>("coreMin").disabled = !core;
-  $("coreMin").setAttribute("aria-pressed", String(n !== undefined));
-  $("coreValue").textContent = n === undefined || !core ? "–" : `${n}${n === core.min ? " · min" : ""}`;
-}
-
 /** The Collaborations control shows the current person view's threshold (automatic or chosen); off elsewhere. */
 function syncCollab() {
   const min = (graph as Graph & { minShared?: number })?.minShared;
@@ -3913,7 +3886,6 @@ function rebuild(url: "push" | "replace" | "none" = "replace", simulate = true) 
   updateRoleCounts();
   renderTrail();
   syncCollab();
-  syncCore();
   showDetails(isoCenter());
   if (url !== "none") writeHash(url === "push");
 }
@@ -3949,37 +3921,215 @@ let allFilmsCache: { ev: Graph | null; by: Map<string, FilmNode[]> } = { ev: nul
 /** A film by id: in the graph of the roles switched on, else (nobody on it in those) the everyone-on one. */
 const filmNode = (id: string) => fullGraph.byFilm.get(id) ?? everyone().byFilm.get(id);
 
-/**
- * The graph around a center (see isolateGraph), with all its own films, a studio's or franchise's (or a film's,
- * itself), even those nobody in it is on: they sit alone, and a role that would join them to the rest has its
- * star (see bridgedPieces).
- */
-function isoGraph(c: IsoCenter): (Graph & { minShared?: number }) | null {
-  // (core mode: its most integral people, see coreRanking; its films nobody among them is on, on the wire)
-  const coreN = c.type === "company" ? coreFor.get(isoKey(c)) : undefined;
-  if (c.type === "company" && coreN !== undefined) {
-    const g = subgraph(everyone(), coreRanking(c.name).order.slice(0, coreN), undefined, companyFilmsAll(c.name));
-    addWire(g);
-    return g;
-  }
-  const opts = { minShared: collabOf(c), companyFilms };
-  const g = isolateGraph(fullGraph, c, opts);
-  const own = c.type === "film" ? [filmNode(c.id)].filter((n): n is FilmNode => !!n) : c.type === "company" ? companyFilmsAll(c.name) : [];
-  const missing = own.filter((n) => !g?.byFilm.has(n.m.id));
-  if (!missing.length && c.type !== "company") return g;
-  let out = missing.length ? isolateGraph(fullGraph, c, { ...opts, extraFilms: missing }) : g;
-  // a studio's or franchise's graph in separate pieces: the fewest more people, whatever their roles, that join
-  // them (see bridgesFor), drawn fainter (see isBridge)
-  if (out && c.type === "company") {
-    const bridges = bridgesFor(out, own);
-    if (bridges.length) {
-      out = isolateGraph(fullGraph, c, { ...opts, extraFilms: missing, bridges });
-      if (out) (out as Graph & { bridges?: Set<string> }).bridges = new Set(bridges.map((l) => l.key));
+// ---------- who's shown: picked per role, by how connected they are (the role-counts experiment) ----------
+// Connected means through the graph's own films (a studio's or franchise's, a person's, or the film itself): in
+// each role, + brings in whoever is on the most of them, then, among those on as many (and once everyone on any of
+// them is in), whoever is on the most of the graph's other, unlabeled films. − takes out the least connected
+// (whoever shares the fewest of those with someone else in the graph). ★: + brings in whoever joins the most
+// separate fragments of the graph first. A film's graph starts with everyone who made it (in the roles shown by
+// default); the others start with START_PEOPLE people, in any role.
+
+/** How many people a graph starts with (a studio's or franchise's: its fewest who put someone on every film
+ *  first, as many of them as fit, see coreRanking). */
+const START_PEOPLE = 10;
+/** A candidate for a graph: their line (everyone-on), the role they'd have in it (the one they're most credited in
+ *  on its own films; their main role, if on none), and how many of its own films they're on. */
+type Cand = { l: Line; role: Kind; own: number };
+type Ranking = { cands: Map<string, Cand>; byRole: Map<Kind, Cand[]>; own: Set<string>; initial: string[]; subject?: Line };
+let rankCache: { ev: Graph | null; by: Map<string, Ranking> } = { ev: null, by: new Map() };
+const careerOf = (l: Line) => (l.extra ? [...l.films, ...l.extra] : l.films);
+/** The role a person has most on these films (their main role, if none of them). */
+function roleOn(l: Line, ids: Iterable<string>): Kind {
+  const n = new Map<Kind, number>();
+  for (const id of ids) for (const k of l.roles.get(id) ?? []) n.set(k, (n.get(k) ?? 0) + 1);
+  let best: Kind = l.kind, most = 0;
+  for (const [k, v] of n) if (v > most || (v === most && k === l.kind)) (best = k), (most = v);
+  return best;
+}
+/** Everyone on a graph's own films (see Cand), and whom it starts with. */
+function ranking(c: IsoCenter): Ranking {
+  const ev = everyone();
+  if (rankCache.ev !== ev) rankCache = { ev, by: new Map() };
+  const key = isoKey(c);
+  const hit = rankCache.by.get(key);
+  if (hit) return hit;
+  let subject: Line | undefined;
+  let ownIds: string[] = [];
+  if (c.type === "line") {
+    subject = ev.byPerson.get(c.key);
+    if (subject) ownIds = careerOf(subject).map((n) => n.m.id);
+  } else if (c.type === "company") ownIds = companyFilmsAll(c.name).map((n) => n.m.id);
+  else if (ev.byFilm.has(c.id)) ownIds = [c.id];
+  const own = new Set(ownIds);
+  const on = new Map<Line, string[]>();
+  for (const id of own) for (const l of ev.byFilm.get(id)?.lines ?? []) if (l !== subject) (on.get(l) ?? on.set(l, []).get(l)!).push(id);
+  const cands = new Map<string, Cand>();
+  for (const [l, ids] of on) cands.set(l.key, { l, role: roleOn(l, ids), own: ids.length });
+  let initial: string[] = [];
+  if (c.type === "film") initial = [...cands.values()].filter((x) => settings.roles[x.role].on).map((x) => x.l.key);
+  else {
+    if (c.type === "company") {
+      const cover = coreRanking(c.name);
+      initial = cover.order.slice(0, Math.min(cover.min, START_PEOPLE)).map((l) => l.key).filter((k) => cands.has(k));
+    }
+    // then one at a time: on the most own films, then the most unlabeled films of those picked so far
+    const seen = new Set(own), shared = new Map<string, number>();
+    const addFilms = (l: Line) => {
+      for (const f of careerOf(l))
+        if (!seen.has(f.m.id)) {
+          seen.add(f.m.id);
+          for (const p of f.lines) shared.set(p.key, (shared.get(p.key) ?? 0) + 1);
+        }
+    };
+    if (subject) addFilms(subject);
+    for (const k of initial) addFilms(cands.get(k)!.l);
+    const picked = new Set(initial);
+    while (initial.length < START_PEOPLE) {
+      let best: Cand | null = null, bestScore = -1;
+      for (const x of cands.values()) {
+        if (picked.has(x.l.key)) continue;
+        const s = x.own * 1e6 + (shared.get(x.l.key) ?? 0);
+        if (s > bestScore) (best = x), (bestScore = s);
+      }
+      if (!best) break;
+      initial.push(best.l.key);
+      picked.add(best.l.key);
+      addFilms(best.l);
     }
   }
-  if (out) addWire(out);
+  const byRole = new Map<Kind, Cand[]>(ROLES.map((k) => [k, []]));
+  for (const x of cands.values()) byRole.get(x.role)!.push(x);
+  for (const list of byRole.values()) list.sort((a, b) => b.own - a.own);
+  const out = { cands, byRole, own, initial, subject };
+  rankCache.by.set(key, out);
   return out;
 }
+
+/** Who's picked in each role, by view (and before a role's name was clicked to empty it; and roles starred). */
+type Picks = { by: Map<Kind, string[]>; prev: Map<Kind, string[]>; stars: Set<Kind> };
+const picksFor = new Map<string, Picks>();
+function picks(c: IsoCenter): Picks {
+  const key = isoKey(c);
+  let p = picksFor.get(key);
+  if (!p) {
+    const r = ranking(c);
+    p = { by: new Map(ROLES.map((k) => [k, []])), prev: new Map(), stars: new Set() };
+    for (const k of r.initial) {
+      const x = r.cands.get(k);
+      if (x) p.by.get(x.role)!.push(k);
+    }
+    picksFor.set(key, p);
+  }
+  return p;
+}
+
+/** For a graph: how many of its unlabeled films (not its own, see ranking) each person is on (`out`), and each of
+ *  its people shares with someone else in it (`held`). */
+type Shared = { out: Map<string, number>; held: Map<string, number> };
+const sharedCache = new WeakMap<Graph, Shared>();
+function sharedFilms(g: Graph, own: Set<string>): Shared {
+  const hit = sharedCache.get(g);
+  if (hit) return hit;
+  const ev = everyone();
+  const out = new Map<string, number>(), held = new Map<string, number>();
+  for (const n of g.nodes) {
+    if (own.has(n.m.id)) continue;
+    for (const l of ev.byFilm.get(n.m.id)?.lines ?? []) out.set(l.key, (out.get(l.key) ?? 0) + 1);
+    const here = n.lines.filter((l) => !isWire(l));
+    if (here.length > 1) for (const l of here) held.set(l.key, (held.get(l.key) ?? 0) + 1);
+  }
+  const s = { out, held };
+  sharedCache.set(g, s);
+  return s;
+}
+/** Whom + could bring in, in role k, most connected first: on the most own films, then unlabeled ones (people on
+ *  none of its own films: by their main role). */
+function pool(c: IsoCenter, k: Kind, g: Graph = graph): (Cand & { score: number })[] {
+  const p = picks(c), r = ranking(c), ev = everyone();
+  const taken = new Set([...p.by.values()].flat());
+  if (r.subject) taken.add(r.subject.key);
+  const sh = sharedFilms(g, r.own);
+  const list = r.byRole.get(k)!.filter((x) => !taken.has(x.l.key)).map((x) => ({ ...x, score: x.own * 1e6 + (sh.out.get(x.l.key) ?? 0) }));
+  for (const [key, n] of sh.out) {
+    if (taken.has(key) || r.cands.has(key)) continue;
+    const l = ev.byPerson.get(key);
+    if (l && l.kind === k) list.push({ l, role: k, own: 0, score: n });
+  }
+  return list.sort((a, b) => b.score - a.score);
+}
+/** A role's picks, least connected last (by own films, then unlabeled ones shared with someone else in the graph). */
+const sortPicks = (c: IsoCenter, keys: string[]) => {
+  const r = ranking(c), sh = sharedFilms(graph, r.own);
+  const score = (key: string) => (r.cands.get(key)?.own ?? 0) * 1e6 + (sh.held.get(key) ?? 0);
+  return keys.sort((a, b) => score(b) - score(a));
+};
+/** The graph's separate pieces, by film id (union-find over its lines, but the wire). */
+function pieces(g: Graph) {
+  const parent = new Map<string, string>();
+  const find = (id: string): string => {
+    let r = id;
+    while (parent.get(r) !== r) r = parent.get(r)!;
+    parent.set(id, r);
+    return r;
+  };
+  for (const n of g.nodes) parent.set(n.m.id, n.m.id);
+  for (const l of g.lines) if (!isWire(l)) for (let i = 1; i < l.films.length; i++) parent.set(find(l.films[i].m.id), find(l.films[0].m.id));
+  return { has: (id: string) => parent.has(id), find, count: new Set([...parent.keys()].map(find)).size };
+}
+/** How many of the graph's pieces a person would join to another (0: none). */
+function joins(pc: ReturnType<typeof pieces>, l: Line): number {
+  if (pc.count < 2) return 0;
+  const touched = new Set<string>();
+  for (const f of careerOf(l)) if (pc.has(f.m.id)) touched.add(pc.find(f.m.id));
+  return touched.size > 1 ? touched.size : 0;
+}
+/** Who + would bring in, in role k: the most connected, or (★) whoever joins the most pieces first. */
+function nextPick(c: IsoCenter, k: Kind, g: Graph = graph): { cand: Cand; joins: number } | null {
+  const left = pool(c, k, g);
+  if (!left.length) return null;
+  if (picks(c).stars.has(k)) {
+    const pc = pieces(g);
+    let best: { cand: Cand; joins: number } | null = null;
+    for (const x of left.slice(0, 300)) {
+      const j = joins(pc, x.l);
+      if (j > (best?.joins ?? 0)) best = { cand: x, joins: j };
+    }
+    if (best) return best;
+  }
+  return { cand: left[0], joins: 0 };
+}
+/** Whether anyone in role k would join the graph's pieces (its ★ lit). */
+function canJoin(c: IsoCenter, k: Kind): boolean {
+  const pc = pieces(graph);
+  return pc.count > 1 && pool(c, k).slice(0, 300).some((x) => joins(pc, x.l) > 0);
+}
+
+/**
+ * The graph around a center: its subject (a person's line, a film, or a studio's or franchise's films, all of
+ * them, even those nobody in it is on: two or more of those are joined by the gray wire, see addWire), and the
+ * people picked in each role (see picks), each in that role.
+ */
+function isoGraph(c: IsoCenter): Graph | null {
+  const ev = everyone();
+  const r = ranking(c), p = picks(c);
+  const lines: Line[] = [];
+  if (c.type === "line") {
+    if (!r.subject) return null;
+    lines.push(r.subject);
+  }
+  for (const [k, keys] of p.by)
+    for (const key of keys) {
+      const l = ev.byPerson.get(key);
+      if (l) lines.push(l.kind === k ? l : { ...l, kind: k });
+    }
+  const extra = c.type === "company" ? companyFilmsAll(c.name) : c.type === "film" ? [ev.byFilm.get(c.id)].filter((n): n is FilmNode => !!n) : [];
+  if (!lines.length && !extra.length) return null;
+  const subj = r.subject;
+  const g = subgraph(ev, lines, (l) => (l.key === subj?.key && l.extra ? [...l.films, ...l.extra].sort((a, b) => a.t - b.t) : l.films), extra);
+  addWire(g);
+  return g;
+}
+
 /** Films in a graph that nobody in it is on: two or more, one piece of their own, joined in release order by a
  *  gray wire that's nobody's (one alone just sits there). */
 function addWire(g: Graph) {
@@ -3990,138 +4140,6 @@ function addWire(g: Graph) {
   g.links.push(...links);
 }
 
-/** Lines added to a studio's or franchise's graph only to join its pieces (see bridgesFor): drawn fainter. */
-const BRIDGE_ALPHA = 0.35;
-const isBridge = (l: Line) => !!(graph as Graph & { bridges?: Set<string> }).bridges?.has(l.key);
-/**
- * The people to add to a graph in separate pieces (films joined by lines; a film nobody's on is a piece of its
- * own) so that as many of them as can be are joined: taken greedily, each time whoever joins the most pieces (the
- * main one first, then who's on more of its own films), from everyone credited on its own films (`own`), in any
- * role. Stops when nobody joins any more.
- */
-function bridgesFor(g: Graph, own: FilmNode[]): Line[] {
-  const parent = new Map<string, string>();
-  const find = (id: string): string => {
-    let r = id;
-    while (parent.get(r) !== r) r = parent.get(r)!;
-    parent.set(id, r);
-    return r;
-  };
-  for (const n of g.nodes) parent.set(n.m.id, n.m.id);
-  for (const l of g.lines) if (!isWire(l)) for (let i = 1; i < l.films.length; i++) parent.set(find(l.films[i].m.id), find(l.films[0].m.id));
-  const size = new Map<string, number>();
-  for (const n of g.nodes) size.set(find(n.m.id), (size.get(find(n.m.id)) ?? 0) + 1);
-  if (size.size < 2) return [];
-  const main = () => [...size.keys()].filter((r) => find(r) === r).sort((a, b) => size.get(b)! - size.get(a)!)[0];
-  // (the candidates: on its own films, not in it already; each with the graph's films they're on)
-  const ev = everyone(), ownIds = new Set(own.map((n) => n.m.id));
-  const cands = new Map<string, { l: Line; ids: string[]; own: number }>();
-  for (const n of own)
-    for (const l of ev.byFilm.get(n.m.id)?.lines ?? [])
-      if (!g.byPerson.has(l.key) && !cands.has(l.key)) {
-        const ids = (l.extra ? [...l.films, ...l.extra] : l.films).map((f) => f.m.id).filter((id) => parent.has(id));
-        cands.set(l.key, { l, ids, own: ids.filter((id) => ownIds.has(id)).length });
-      }
-  const out: Line[] = [];
-  for (;;) {
-    const m = main();
-    let best: { l: Line; ids: string[]; own: number } | null = null, bestScore = 0;
-    for (const c of cands.values()) {
-      const roots = new Set(c.ids.map(find));
-      if (roots.size < 2) continue;
-      const score = (roots.size - 1) * 1e6 + (roots.has(m) ? 1e5 : 0) + c.own * 100 + Math.min(99, c.l.total);
-      if (score > bestScore) (best = c), (bestScore = score);
-    }
-    if (!best) return out;
-    out.push(best.l);
-    cands.delete(best.l.key);
-    const [first, ...rest] = best.ids.map(find);
-    for (const r of rest) {
-      const a = find(r), b = find(first);
-      if (a === b) continue;
-      parent.set(a, b);
-      size.set(b, size.get(b)! + size.get(a)!);
-      size.delete(a);
-    }
-  }
-}
-
-/**
- * How many people switching role k on would add to the current view, read straight off the credits (through the
- * everyone-on graph): people not in the view who'd have a line with the role on, credited on the view's films, in
- * a role that'd be on, at least as many times as the collaborator threshold (a film's view: once).
- */
-function wouldAdd(k: Kind, g: Graph = graph, c: IsoCenter | null = isoCenter()): string[] {
-  if (!c) return []; // (the landing view isn't built from a rule)
-  const ev = everyone();
-  let films: FilmNode[] = [];
-  let min = (g as Graph & { minShared?: number }).minShared ?? collabOf(c) ?? 2;
-  if (c.type === "film") {
-    films = [ev.byFilm.get(c.id)].filter((n): n is FilmNode => !!n);
-    min = 1;
-  } else if (c.type === "line") {
-    const p = ev.byPerson.get(c.key);
-    if (p) films = p.extra ? [...p.films, ...p.extra] : p.films;
-  } else films = companyFilmsAll(c.name);
-  const counts = (r: Kind) => r === k || settings.roles[r].on;
-  const shared = new Map<string, number>();
-  for (const f of films)
-    for (const l of f.lines) {
-      if (g.byPerson.has(l.key)) continue;
-      // a line with the role on: one already (just not in this view), or earned by this role
-      if (!fullGraph.byPerson.has(l.key) && (l.all?.[k] ?? 0) < settings.roles[k].min && !pinnedPeople.has(l.key)) continue;
-      if (!(l.roles.get(f.m.id) ?? []).some(counts)) continue;
-      shared.set(l.key, (shared.get(l.key) ?? 0) + 1);
-    }
-  return [...shared].filter(([, v]) => v >= min).map(([key]) => key);
-}
-
-/**
- * In a studio's or franchise's view that falls into separate pieces (people and films with nothing connecting
- * them), whether any of these people (whom a role would add) would join two of the pieces: someone with films in
- * both, whose line would run between them.
- */
-function wouldBridge(keys: string[]): boolean {
-  return bridgedPieces(keys) > 0;
-}
-/** How many of the view's separate pieces these people would join to another (0: none, or it's in one piece). */
-function bridgedPieces(keys: string[]): number {
-  if (isoCenter()?.type !== "company" || !keys.length) return 0;
-  // the pieces: films joined by everyone's lines (union-find over film ids)
-  const parent = new Map<string, string>();
-  const find = (id: string): string => {
-    let r = id;
-    while (parent.get(r) !== r) r = parent.get(r)!;
-    parent.set(id, r);
-    return r;
-  };
-  for (const n of graph.nodes) parent.set(n.m.id, n.m.id);
-  for (const l of graph.lines)
-    for (let i = 1; i < l.films.length; i++) {
-      const a = find(l.films[0].m.id), b = find(l.films[i].m.id);
-      if (a !== b) parent.set(a, b);
-    }
-  const roots = [...new Set(graph.nodes.map((n) => find(n.m.id)))];
-  if (roots.length < 2) return 0;
-  // each of them who spans two or more pieces joins those pieces (pieces, by their roots, joined in a second
-  // union-find); the count is how many pieces end up joined to another
-  const ev = everyone();
-  const up = new Map(roots.map((r) => [r, r]));
-  const top = (r: string): string => (up.get(r) === r ? r : top(up.get(r)!));
-  for (const key of keys) {
-    const l = ev.byPerson.get(key);
-    if (!l) continue;
-    const pieces = new Set<string>();
-    for (const f of l.extra ? [...l.films, ...l.extra] : l.films) if (parent.has(f.m.id)) pieces.add(find(f.m.id));
-    const [first, ...rest] = [...pieces];
-    for (const r of rest) if (top(r) !== top(first)) up.set(top(r), top(first));
-  }
-  const size = new Map<string, number>();
-  for (const r of roots) size.set(top(r), (size.get(top(r)) ?? 0) + 1);
-  return roots.filter((r) => size.get(top(r))! > 1).length;
-}
-
-let roleCountsReady = false, roleCountsQueued = false;
 function updateRoleCounts() {
   // the studio box: the studio whose view this is (with its film count), else how many are in its menu
   const co = document.getElementById("companyCount"), coLabel = document.getElementById("companyLabel");
@@ -4151,41 +4169,71 @@ function updateRoleCounts() {
       el.textContent = "no data";
       continue;
     }
-    el.classList.remove("bridge");
-    if (settings.roles[k].on) {
-      const n = graph.lines.filter((l) => hasRole(l, k)).length;
-      el.textContent = String(n);
-    } else if (!everyoneGraph && !roleCountsReady) {
-      // (the first time, the everyone-on graph these need waits until the page has drawn: it's a second graph
-      // as big as the first, and on a phone that's a noticeable wait for a count in the controls)
-      el.textContent = "";
-      if (!roleCountsQueued) {
-        roleCountsQueued = true;
-        setTimeout(() => {
-          roleCountsReady = true;
-          updateRoleCounts();
-        }, 500);
-      }
-    } else {
-      const add = wouldAdd(k);
-      const n = add.length;
-      const bridge = wouldBridge(add);
-      // (a star: some of them would connect parts of this view that aren't connected)
-      el.classList.toggle("bridge", bridge);
-      el.textContent = `+${n}`;
+    const row = el.closest<HTMLElement>(".role-row")!;
+    const btn = (act: string) => row.querySelector<HTMLButtonElement>(`[data-act="${act}"]`)!;
+    const n = graph.lines.filter((l) => hasRole(l, k)).length;
+    el.textContent = String(n);
+    const c = isoCenter();
+    if (!c) {
+      // (the overview: built from the roles switched on, no picks)
+      row.setAttribute("aria-pressed", String(settings.roles[k].on));
+      for (const act of ["less", "more", "star"]) btn(act).disabled = true;
+      btn("star").setAttribute("aria-pressed", "false");
+      btn("star").classList.remove("can");
+      continue;
     }
+    const p = picks(c);
+    row.setAttribute("aria-pressed", String(n > 0));
+    btn("less").disabled = !p.by.get(k)!.length;
+    btn("more").disabled = !nextPick(c, k);
+    btn("star").disabled = false;
+    btn("star").setAttribute("aria-pressed", String(p.stars.has(k)));
+    btn("star").classList.toggle("can", canJoin(c, k));
   }
   if (sideHover) updateSideHint(); // (the counts in it too)
 }
 
+/** Show the current graph again after its picks changed (see picks): everyone else stays where they are. */
+function repick() {
+  const c = isoCenter();
+  if (!c) return;
+  const prevY = new Map(graph.nodes.map((n) => [n.m.id, n.y]));
+  const heldKeys = held.map((t) => (t.type === "film" ? t.n.m.id : t.line.key));
+  graph = isoGraph(c) || landing;
+  cancelHover();
+  select(
+    heldKeys.flatMap((k): Target[] => {
+      const again = graph.byFilm.get(k) ?? graph.byPerson.get(k);
+      return !again ? [] : "m" in again ? [{ type: "film", n: again }] : [{ type: "line", line: again }];
+    }),
+    false,
+  );
+  startSimulation(prevY);
+  updateRoleCounts();
+  showDetails(c);
+}
+
+/** A role's least connected pick (whom − would take out), if any. */
+function lastPick(c: IsoCenter, k: Kind): Line | null {
+  const keys = sortPicks(c, [...picks(c).by.get(k)!]);
+  const key = keys[keys.length - 1];
+  return key ? (everyone().byPerson.get(key) ?? null) : null;
+}
+
 function buildRoleRows() {
-  // a stack of toggle buttons, one per role: pressed in when on
+  // a stack of name tags, one per role, each with − its count + and ★ (see picks)
   const stack = $("roleRows");
   stack.innerHTML = ROLES.map(
     // each a name tag like the graph's: outlined in the role's line color, lettered in its readable shade
-    (k) => `<button type="button" class="role-btn tag" data-role="${k}" aria-pressed="${settings.roles[k].on}" style="--line-c:${colors[k]};--tag:${tagColor(colors[k])}">
-      <span class="label">${ROLE_LABEL[k]}</span><span class="num" data-count="${k}"></span>
-    </button>`,
+    (k) => `<div class="role-btn tag ctl-tag role-row" data-role="${k}" aria-pressed="true" style="--line-c:${colors[k]};--tag:${tagColor(colors[k])}">
+      <span class="label" data-act="toggle">${ROLE_LABEL[k]}</span>
+      <span class="stepper">
+        <button type="button" data-act="less" aria-label="One ${ROLE_LABEL[k].toLowerCase()} fewer">−</button>
+        <span class="end num" data-count="${k}"></span>
+        <button type="button" data-act="more" aria-label="One ${ROLE_LABEL[k].toLowerCase()} more">+</button>
+        <button type="button" data-act="star" class="star" aria-pressed="false" aria-label="Prefer ${ROLE_LABEL[k].toLowerCase()}s who join separate pieces of the graph">★</button>
+      </span>
+    </div>`,
   ).join("");
 
   let t: number | undefined;
@@ -4196,7 +4244,7 @@ function buildRoleRows() {
   // hovering a role highlights all its lines
   stack.addEventListener("pointerover", (e) => {
     const b = (e.target as HTMLElement).closest<HTMLElement>("[data-role]");
-    const k = b && settings.roles[b.dataset.role as Kind].on ? (b.dataset.role as Kind) : null;
+    const k = b && graph.lines.some((l) => hasRole(l, b.dataset.role as Kind)) ? (b.dataset.role as Kind) : null;
     if (k !== roleHover) {
       roleHover = k;
       requestDraw();
@@ -4210,13 +4258,52 @@ function buildRoleRows() {
     const b = (e.target as HTMLElement).closest<HTMLElement>("[data-role]");
     if (!b) return;
     const k = b.dataset.role as Kind;
-    // (the last role shown stays on: a graph needs someone's line. Its hint says so, see updateSideHint)
-    if (settings.roles[k].on && onlyRoleOn(k)) return;
-    settings.roles[k].on = !settings.roles[k].on;
-    b.setAttribute("aria-pressed", String(settings.roles[k].on));
-    roleHover = settings.roles[k].on ? k : null; // (a role switched off has no lines to highlight)
-    later(() => rebuild("push"));
-    save();
+    const act = (e.target as HTMLElement).closest<HTMLElement>("[data-act]")?.dataset.act;
+    const c = isoCenter();
+    if (!c) {
+      // the overview: the role's name switches it on or off (the last one stays on, see updateSideHint)
+      if (act !== "toggle") return;
+      if (settings.roles[k].on && onlyRoleOn(k)) return;
+      settings.roles[k].on = !settings.roles[k].on;
+      b.setAttribute("aria-pressed", String(settings.roles[k].on));
+      roleHover = settings.roles[k].on ? k : null;
+      later(() => rebuild("push"));
+      save();
+      return;
+    }
+    const p = picks(c);
+    const mine = p.by.get(k)!;
+    if (act === "less") {
+      const l = lastPick(c, k);
+      if (!l) return;
+      mine.splice(mine.indexOf(l.key), 1);
+      p.prev.delete(k);
+    } else if (act === "more") {
+      const next = nextPick(c, k);
+      if (!next) return;
+      mine.push(next.cand.l.key);
+      p.prev.delete(k);
+    } else if (act === "star") {
+      if (p.stars.has(k)) p.stars.delete(k);
+      else p.stars.add(k);
+      updateRoleCounts();
+      return;
+    } else if (act === "toggle") {
+      // the name: empties the role, or brings back who was in it (or, never having had anyone, one person)
+      if (mine.length) {
+        p.prev.set(k, [...mine]);
+        mine.length = 0;
+      } else if (p.prev.get(k)?.length) {
+        mine.push(...p.prev.get(k)!);
+        p.prev.delete(k);
+      } else {
+        const next = nextPick(c, k);
+        if (!next) return;
+        mine.push(next.cand.l.key);
+      }
+    } else return;
+    roleHover = mine.length ? k : null;
+    repick();
   });
 }
 
@@ -4276,7 +4363,7 @@ const hoverAdds = (t: Target) => (t.type === "line" ? [t.line] : peopleOn(t.n)).
 function isolationHint(iso: Line[]) {
   const c = isoCenter();
   const v = { ...hintIcons, ...subjectVars(c) };
-  const line = c?.type === "line" ? fullGraph.byPerson.get(c.key) : undefined;
+  const line = c?.type === "line" ? personLine(c.key) : undefined;
   if (line) return fillHint(tips.isolated, { ...v, isolated: hintPeople([line, ...iso.filter((l) => l.key !== line.key)]) });
   if (c?.type === "film") return fillHint(tips.isolatedFilm, { ...v, isolated: hintPeople(iso) });
   if (c?.type === "company") return fillHint(isFranchise(c.name) ? tips.isolatedFranchise : tips.isolatedStudio, { ...v, isolated: hintPeople(iso) });
@@ -4286,7 +4373,7 @@ function isolationHint(iso: Line[]) {
 /** The graph's subject, for the messages: {subjectPerson} and {subjectRole}, {subjectFilm}, {studio} or {franchise}. */
 function subjectVars(c: IsoCenter | null): Record<string, string> {
   if (c?.type === "line") {
-    const l = fullGraph.byPerson.get(c.key);
+    const l = personLine(c.key);
     return l ? { subjectPerson: hintPerson(l), subjectRole: hintRole(ROLE_LABEL[l.kind]) } : {};
   }
   if (c?.type === "film") {
@@ -4325,8 +4412,11 @@ function updateHint() {
   // (a studio's or franchise's films that nobody in the graph is on, hovered, or the wire joining them: which
   // roles switched on would connect them, see wouldAdd)
   const unlinked = (films: FilmNode[]) => {
-    const ids = new Set(films.map((n) => n.m.id)), ev = everyone();
-    const ks = ROLES.filter((k) => !settings.roles[k].on && wouldAdd(k).some((key) => ev.byPerson.get(key)?.films.some((f) => ids.has(f.m.id))));
+    const ids = new Set(films.map((n) => n.m.id));
+    // (roles with someone not yet in the graph who's on them, see ranking)
+    const r = c ? ranking(c) : null;
+    const taken = c ? new Set([...picks(c).by.values()].flat()) : new Set<string>();
+    const ks = !r ? [] : ROLES.filter((k) => r.byRole.get(k)!.some((x) => !taken.has(x.l.key) && x.l.films.some((f) => ids.has(f.m.id))));
     const roles = ks.map((k) => hintRole(ROLE_LABEL[k] + "s"));
     return roles.length
       ? fill(H.unlinkedRoles, { roles: roles.length > 1 ? `${roles.slice(0, -1).join(", ")} or ${roles[roles.length - 1]}` : roles[0], them: films.length > 1 ? "them" : "it" })
@@ -4381,7 +4471,7 @@ function updateHint() {
       tpl = isFranchise(c.name) ? (own ? H.filmOwnFranchise : H.filmFranchise) : own ? H.filmOwnStudio : H.filmStudio;
     } else if (c?.type === "film") tpl = H.filmFilm;
     else if (c?.type === "line") {
-      const subject = fullGraph.byPerson.get(c.key);
+      const subject = personLine(c.key);
       const own = !!subject && (subject.films.some((n) => n.m.id === m.id) || !!subject.extra?.some((n) => n.m.id === m.id));
       tpl = own ? H.filmOwnPerson : H.filmWithout;
     }
@@ -4431,36 +4521,56 @@ function updateSideHint() {
   let html = "";
   const c = isoCenter();
   const subjectName = c ? hintSubject(c) : "";
-  const subject = c?.type === "line" ? fullGraph.byPerson.get(c.key) : undefined;
-  const k = t?.dataset.role as Kind | undefined;
+  const subject = c?.type === "line" ? personLine(c.key) : undefined;
+  // (a role's row, or one of its buttons: see buildRoleRows)
+  const row = t?.closest<HTMLElement>("[data-role]");
+  const k = row?.dataset.role as Kind | undefined;
   if (k) {
-    // the number by it (on: how many are in the graph; off: how many switching it on would add), and the collaborator
-    // threshold, as Collaborations shows it (a film's graph: anyone on it)
-    const on = settings.roles[k].on;
-    const n = on ? graph.lines.filter((l) => hasRole(l, k)).length : c ? wouldAdd(k).length : 0;
+    const act = t!.dataset.act;
+    const n = graph.lines.filter((l) => hasRole(l, k)).length;
     // ("{role}s": plural unless there's just one)
-    const role = hintRole(ROLE_LABEL[k]), roles = hintRole(ROLE_LABEL[k] + (n === 1 ? "" : "s"));
-    const vars = { role, roles, count: String(n), min: String(c?.type === "film" ? 1 : ((graph as Graph & { minShared?: number })?.minShared ?? 1)) };
-    // (a starred role: how many of the view's separate pieces it would join, at the end of the sentence)
-    // (in the message, before it's filled: so the period doesn't stay glued to the name before it, see fillHint)
-    const linking = (k: Kind, tpl: string, vars: Record<string, string>) => {
-      const star = bridgedPieces(wouldAdd(k));
-      return fillHint(star ? tpl.replace(/\.$/, "") + s.roleOffLinks : tpl, { ...vars, star: String(star) });
-    };
-    // (whose graph it is, with what it is: see hintSubject; the landing view has its own, with no one to collaborate with)
-    const named = { ...vars, subject: subjectName };
-    // (the one role on can't be switched off: see the role stack's click)
-    html = on && onlyRoleOn(k)
-      ? fillHint(s.roleLast, named)
-      : !c
-        ? fillHint(!on ? s.roleOffLanding : n ? s.roleOnLanding : s.roleNoneLanding, named) // (off: no count without a subject)
-        : !n
-          ? fillHint(s.roleNone, named)
-          : !on
-            ? linking(k, s.roleOff, named)
-            : subject && subject.kind === k // (on a person's graph in their own role: they stay when it's off, see viewedPerson)
-              ? fillHint(s.roleOnSubject, named)
-              : fillHint(s.roleOn, named);
+    // ("{role}s": the plural; "{count} {roles}", plural unless there's just one: see counted)
+    const role = hintRole(ROLE_LABEL[k]);
+    const vars: Record<string, string> = { role, roles: hintRole(ROLE_LABEL[k] + "s"), count: String(n), subject: subjectName };
+    const counted = (m: number) => ({ ...vars, count: String(m), roles: hintRole(ROLE_LABEL[k] + (m === 1 ? "" : "s")) });
+    // (someone as they'd be in the graph: in the role they're picked in)
+    const as = (l: Line) => hintPerson(l.kind === k ? l : { ...l, kind: k });
+    if (!c) {
+      // the overview: roles switched on or off (the one on can't be switched off: see the role stack's click)
+      const on = settings.roles[k].on;
+      html = fillHint(on && onlyRoleOn(k) ? s.roleLast : !on ? s.roleOffLanding : n ? s.roleOnLanding : s.roleNoneLanding, vars);
+    } else {
+      const p = picks(c);
+      const next = nextPick(c, k);
+      if (act === "less") {
+        const l = lastPick(c, k);
+        html = fillHint(l ? s.roleLess : s.roleLessNone, { ...vars, person: l ? as(l) : "" });
+      } else if (act === "more") {
+        const tpl = !next
+          ? s.roleMoreNone
+          : next.joins
+            ? s.roleMoreStar
+            : c.type === "film"
+              ? next.cand.own
+                ? s.roleMoreOwn
+                : s.roleMoreFilm
+              : next.cand.own
+                ? s.roleMore
+                : s.roleMoreGraph;
+        html = fillHint(tpl, { ...vars, person: next ? as(next.cand.l) : "", star: String(next?.joins ?? 0) });
+      } else if (act === "star") html = fillHint(p.stars.has(k) ? s.roleStarOn : canJoin(c, k) ? s.roleStar : s.roleStarNone, vars);
+      else if (!n) {
+        const back = p.prev.get(k)?.length ?? 0;
+        html = back
+          ? fillHint(s.roleRowBack, counted(back))
+          : next
+            ? fillHint(s.roleRowNone, { ...vars, person: as(next.cand.l) })
+            : fillHint(s.roleRowEmpty, vars);
+      } else if (subject && subject.kind === k) {
+        // (a person's graph, in their own role: they stay when it's emptied, see the role stack's click)
+        html = fillHint(n > 1 ? s.roleRowSubject : next ? s.roleRowSubjectOnly : s.roleRowSubjectAlone, counted(n - 1));
+      } else html = fillHint(c.type === "film" ? s.roleRowFilm : s.roleRow, counted(n));
+    }
   } else if (t) {
     const id = t.id || t.dataset.hint || "";
     const co = c?.type === "company" ? c.name : null;
@@ -4489,23 +4599,6 @@ function updateSideHint() {
     else if (id === "tension") html = fillHint(s.tension, {});
     else if (id === "stiffness") html = fillHint(s.stiffness, {});
     else if (id === "fit") html = fillHint(s.fit, {});
-    else if (id === "core" || id === "coreLess" || id === "coreMore" || id === "coreMin") {
-      // (core: see coreRanking)
-      const core = c?.type === "company" ? coreRanking(c.name) : null;
-      const n = c?.type === "company" ? coreFor.get(isoKey(c)) : undefined;
-      const at = n ?? core?.min ?? 0;
-      const next = core?.order[at], last = core?.order[at - 1];
-      const v = { subject: subjectName, count: String(at), min: String(core?.min ?? 0) };
-      html = !core
-        ? fillHint(s.coreOff, {})
-        : id === "coreMin"
-          ? fillHint(n === undefined ? s.coreMin : s.coreMinActive, v)
-          : id === "coreMore" && next && n !== undefined
-            ? fillHint(s.coreMore, { ...v, person: hintPerson(next), role: hintRole(ROLE_LABEL[next.kind]) })
-            : id === "coreLess" && last && n !== undefined
-              ? fillHint(s.coreLess, { ...v, person: hintPerson(last), role: hintRole(ROLE_LABEL[last.kind]) })
-              : fillHint(n === undefined ? s.coreStart : s.core, v);
-    }
   }
   placeHints();
   if (el.innerHTML !== html) el.innerHTML = html;
@@ -4522,7 +4615,7 @@ function bindControls() {
     const el = e.target as HTMLElement;
     const t = el.closest("#panel")
       ? null
-      : (el.closest<HTMLElement>(".roles-free [data-role], #companyBtn, #franchiseBtn, .stepper button, [data-hint], #fit, #coreMin") ?? sideHover);
+      : (el.closest<HTMLElement>(".role-row [data-act]:not(.label), .roles-free [data-role], #companyBtn, #franchiseBtn, .stepper button, [data-hint], #fit") ?? sideHover);
     if (t === sideHover) return;
     sideHover = t;
     updateSideHint();
@@ -4554,20 +4647,6 @@ function bindControls() {
     showLevel(false);
   };
   $("collabLess").addEventListener("click", () => step(-1));
-  // core (an experiment): one person fewer or more in a studio's or franchise's core (from the fewest that connect
-  // every film, if it's off); Minimum: the fewest, or (pressed) back to roles and Collaborations
-  const coreStep = (d: number | "min") => {
-    const c = isoCenter();
-    if (c?.type !== "company") return;
-    const core = coreRanking(c.name), k = isoKey(c), n = coreFor.get(k);
-    if (d === "min") n === undefined ? coreFor.set(k, core.min) : coreFor.delete(k);
-    else coreFor.set(k, n === undefined ? core.min : Math.max(1, Math.min(core.order.length, n + d)));
-    showLevel(false);
-    updateSideHint();
-  };
-  $("coreLess").addEventListener("click", () => coreStep(-1));
-  $("coreMore").addEventListener("click", () => coreStep(1));
-  $("coreMin").addEventListener("click", () => coreStep("min"));
   $("collabMore").addEventListener("click", () => step(1));
 
   // stiffness: how strongly each line is pulled straight between its films
@@ -4702,8 +4781,8 @@ function bindControls() {
 /** Whether a film's or person's graph would show more than the one person (with the roles now switched on). */
 function viable(t: Target) {
   const c = toIso(t);
-  const g = isoGraph(c);
-  return !!g && g.lines.filter((l) => !isWire(l)).length >= 2;
+  const r = ranking(c);
+  return c.type === "line" ? !!r.subject && r.initial.length >= 1 : r.initial.length >= 2;
 }
 /** One of `pool` at random whose graph shows more than one person (any, if a few dozen tries find none). */
 function randomViable(pool: Target[]): Target | null {
