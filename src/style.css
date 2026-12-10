@@ -1199,5 +1199,6 @@ input, textarea { user-select: text; -webkit-user-select: text; }
 /* the sidebar's hint: at the bottom right, beside the sidebar (its right edge set in updateSideHint) */
 .hint.side-hint { left: auto; right: 370px; text-align: right; max-width: min(460px, calc(100vw - 760px)); }
 .hint .status-icon { vertical-align: -4px; }
+.hint .status-icon .strip { margin-right: 0; } /* (the space after it is the text's own) */
 /* (nothing to hover on a touch screen, and the card has the bottom of a phone's screen) */
 @media (hover: none), (max-width: 700px) { .hint { display: none; } }

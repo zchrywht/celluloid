@@ -1530,9 +1530,9 @@ function draw() {
     // inverted while it's hovered, and only then; in a graph with its own films (see coFilms), every title is
     // lettered in full ink
     const inverted = hover?.type === "film" && hover.n.m.id === n.m.id;
-    // a studio's, franchise's or person's view titles only its own films; any other film's title shows only while
-    // it's hovered (or it's among the films of someone hovered or held)
-    if ((isoCo?.type === "company" || isoCo?.type === "line") && !coFilms!.has(n.m.id) && !inverted && !((hover?.type === "line" || held.length > 0) && inFocus(n))) return false;
+    // every view titles only its own films (a film's: just it; a studio's, franchise's or person's: theirs); any
+    // other film's title shows only while that film is hovered (whoever else is hovered or isolated)
+    if (coFilms && !coFilms.has(n.m.id) && !inverted) return false;
     if (coFilms) color = colors.text;
     const alpha = anyFocus && !inverted && !inFocus(n) ? lerp(1, 0.14, hf) : 1;
     const gap = 7; // clear of the film's backing
@@ -3937,6 +3937,11 @@ const hintPerson = (l: Line) =>
   `<span class="tag hint-tag" style="--line-c:${colors[l.kind]};--tag:${tagColor(colors[l.kind])}">${esc(l.name)}</span>`;
 const hintStudio = (name: string) => `<span class="hint-studio">${esc(name)}</span>`;
 const hintRole = (label: string) => `<span class="hint-pick">${esc(label)}</span>`;
+/** People by name: "A, B and C". */
+const hintNames = (ls: Line[]) => {
+  const each = ls.map(hintPerson);
+  return each.length > 1 ? `${each.slice(0, -1).join(", ")} and ${each[each.length - 1]}` : (each[0] ?? "");
+};
 /** People with their roles: "Director A, Actor B and Writer C". */
 const hintPeople = (ls: Line[]) => {
   const each = ls.map((l) => `${hintRole(ROLE_LABEL[l.kind])} ${hintPerson(l)}`);
@@ -3967,42 +3972,49 @@ function updateHint() {
   else if (hover?.type === "film") {
     const m = hover.n.m;
     const kind = m.external ? "missing" : m.user.played ? "seen" : "unseen";
-    // a film that isn't the view's own (whose titles show only its own): why
+    // a film that isn't the view's own (untitled until hovered): why it's in the graph, i.e. who made it
     const c = isoCenter();
-    let reason = "";
-    if (c && c.type !== "film") {
-      if (c.type === "company" && !companyFilms(c.name).some((n) => n.m.id === m.id))
-        reason = isFranchise(c.name)
-          ? fill(tips.dotted.franchise, { name: studioName(c.name), role: roleOf("Franchise") })
-          : fill(tips.dotted.studio, { name: studioName(studioLabel(c.name)), role: roleOf("Studio") });
-      const subject = c.type === "line" ? fullGraph.byPerson.get(c.key) : undefined;
-      if (subject && !subject.films.some((n) => n.m.id === m.id) && !subject.extra?.some((n) => n.m.id === m.id))
-        reason = fill(tips.dotted.person, { name: personTag(subject), role: roleOf(ROLE_LABEL[subject.kind]) });
-    }
-    html = fill(tips.hover.film, {
-      reason,
-      name: `<span class="hint-film">${esc(m.title)}</span>`,
+    const vars = {
+      name: "",
+      people: hintNames(hover.n.lines),
+      s: hover.n.lines.length === 1 ? "" : "s", // ("collaborator{s}")
       icon: `<span class="status-icon">${strip(kind)}</span>`,
       status: esc(m.user.played && !m.external ? tips.status.watched : tips.status.unwatched),
-    });
+    };
+    const subject = c?.type === "line" ? fullGraph.byPerson.get(c.key) : undefined;
+    let tpl = tips.hover.film;
+    if (c?.type === "company" && !companyFilms(c.name).some((n) => n.m.id === m.id)) {
+      tpl = isFranchise(c.name) ? tips.hover.filmFranchise : tips.hover.filmStudio;
+      vars.name = studioName(isFranchise(c.name) ? c.name : studioLabel(c.name));
+    } else if (c?.type === "film" && c.id !== m.id) {
+      const film = fullGraph.byFilm.get(c.id);
+      tpl = tips.hover.filmFilm;
+      vars.name = film ? `<span class="hint-film">${esc(film.m.title)}</span>` : "";
+    } else if (subject && !subject.films.some((n) => n.m.id === m.id) && !subject.extra?.some((n) => n.m.id === m.id)) {
+      tpl = tips.hover.filmWithout;
+      vars.name = personTag(subject);
+    }
+    html = fill(tpl, vars);
   } else {
     const c = isoCenter();
     const line = c?.type === "line" ? fullGraph.byPerson.get(c.key) : undefined;
     const film = c?.type === "film" ? fullGraph.byFilm.get(c.id) : undefined;
     const iso = [...new Set(heldPeople().flatMap((t) => (t.type === "line" ? [t.line] : [])))];
+    // (the watched and unwatched icons, explained)
+    const ic = { watched: `<span class="status-icon">${strip("seen")}</span>`, unwatched: `<span class="status-icon">${strip("unseen")}</span>` };
     html = !c
-      ? fill(tips.view.overview, {})
+      ? fill(tips.view.overview, ic)
       : c.type === "line"
-        ? fill(tips.view.person, { name: line ? personTag(line) : "", role: line ? roleOf(ROLE_LABEL[line.kind]) : "" })
+        ? fill(tips.view.person, { ...ic, name: line ? personTag(line) : "", role: line ? roleOf(ROLE_LABEL[line.kind]) : "" })
         : c.type === "film"
-          ? fill(tips.view.film, { name: film ? `<span class="hint-film">${esc(film.m.title)}</span>` : "" })
+          ? fill(tips.view.film, { ...ic, name: film ? `<span class="hint-film">${esc(film.m.title)}</span>` : "" })
           : isFranchise(c.name)
-            ? fill(tips.view.franchise, { name: studioName(c.name), role: roleOf("Franchise") })
-            : fill(tips.view.studio, { name: studioName(studioLabel(c.name)), role: roleOf("Studio") });
+            ? fill(tips.view.franchise, { ...ic, name: studioName(c.name), role: roleOf("Franchise") })
+            : fill(tips.view.studio, { ...ic, name: studioName(studioLabel(c.name)), role: roleOf("Studio") });
     // then everyone isolated: on a person's graph, with them, in one sentence ("Films made by Director A and
     // Actor B"); elsewhere on a line of their own
-    if (iso.length && line) html = fill(tips.isolated, { names: hintPeople([line, ...iso.filter((l) => l.key !== line.key)]) });
-    else if (iso.length) html = [html, fill(tips.isolated, { names: hintPeople(iso) })].filter(Boolean).join("<br>");
+    if (iso.length && line) html = fill(tips.isolated, { ...ic, names: hintPeople([line, ...iso.filter((l) => l.key !== line.key)]) });
+    else if (iso.length) html = [html, fill(tips.isolatedAlso, { ...ic, names: hintPeople(iso) })].filter(Boolean).join("<br>");
   }
   if (html === hintShown) return;
   hintShown = html;
@@ -4020,19 +4032,20 @@ function updateSideHint() {
   const subject = c?.type === "line" ? fullGraph.byPerson.get(c.key) : undefined;
   const k = t?.dataset.role as Kind | undefined;
   if (k) {
-    const role = hintRole(ROLE_LABEL[k]), roles = hintRole(ROLE_LABEL[k] + "s");
-    if (settings.roles[k].on) {
-      const count = String(graph.lines.filter((l) => hasRole(l, k)).length);
-      // (on a person's graph in their own role: they stay when it's off, see viewedPerson)
-      html =
-        subject && subject.kind === k
-          ? fillHint(s.roleOnSubject, { role, roles, count, name: hintPerson(subject) })
-          : fillHint(s.roleOn, { role, roles, count });
-    } else {
-      // (the collaborator threshold, as Collaborations shows it; a film's graph: anyone on it)
-      const min = c?.type === "film" ? 1 : ((graph as Graph & { minShared?: number })?.minShared ?? 1);
-      html = fillHint(s.roleOff, { role, roles, count: String(min) });
-    }
+    // the number by it (on: how many are in the graph; off: how many switching it on would add), and the collaborator
+    // threshold, as Collaborations shows it (a film's graph: anyone on it)
+    const on = settings.roles[k].on;
+    const n = on ? graph.lines.filter((l) => hasRole(l, k)).length : c ? wouldAdd(k).length : 0;
+    // ("{role}s": plural unless there's just one)
+    const role = hintRole(ROLE_LABEL[k]), roles = hintRole(ROLE_LABEL[k] + (n === 1 ? "" : "s"));
+    const vars = { role, roles, count: String(n), min: String(c?.type === "film" ? 1 : ((graph as Graph & { minShared?: number })?.minShared ?? 1)) };
+    html = !n
+      ? fillHint(s.roleNone, vars)
+      : !on
+        ? fillHint(s.roleOff, vars)
+        : subject && subject.kind === k // (on a person's graph in their own role: they stay when it's off, see viewedPerson)
+          ? fillHint(s.roleOnSubject, { ...vars, name: hintPerson(subject) })
+          : fillHint(s.roleOn, vars);
   } else if (t) {
     const id = t.id || t.dataset.hint || "";
     const co = c?.type === "company" ? c.name : null;

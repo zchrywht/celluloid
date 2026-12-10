@@ -1,28 +1,28 @@
 {
-  "_about": "The hint at the bottom left of the graph. {name}: the person, film, studio or franchise (or the person hovered); {subject}: whose graph it is; {names}: everyone isolated, each with their role (\"Director A and Actor B\"); {role}: what the person, studio or franchise is (Director, Actor, Studio...), or the Random button's choice; {subjectRole}: what the graph's subject is; {icon}: the film's watched/unwatched icon; {status}: the words under \"status\"; {reason}: why a film is drawn as a dot (the messages under \"dotted\"), else nothing. \n starts a new line. Leave a message empty to show nothing. Edit and reload.",
+  "_about": "The hint at the bottom left of the graph. {name}: the person, film, studio or franchise (or the person hovered); {subject}: whose graph it is; {names}: everyone isolated, each with their role (\"Director A and Actor B\"); {role}: what the person, studio or franchise is (Director, Actor, Studio...), or the Random button's choice; {subjectRole}: what the graph's subject is; {icon}: the film's watched/unwatched icon; {status}: the words under \"status\"; {watched}, {unwatched}: the two icons (in view and isolated); {people}: the people in the graph who made a film ({s}: \"s\" if more than one). A film that isn't the graph's own (untitled until hovered) uses filmWithout on a person's graph, filmFranchise or filmStudio on a franchise's or studio's, filmFilm on a film's. \n starts a new line. Leave a message empty to show nothing. Edit and reload.",
 
   "view": {
-    "person": "Films by {role} {name}",
-    "studio": "Films by {role} {name}",
-    "franchise": "Films in the {name} franchise.",
-    "film": "",
+    "person": "Watched {watched} and unwatched {unwatched} films by {role} {name}.",
+    "studio": "Watched {watched} and unwatched {unwatched} films by {role} {name}.",
+    "franchise": "Watched {watched} and unwatched {unwatched} films in the {name} franchise.",
+    "film": "Watched {watched} and unwatched {unwatched} films by the people who made {name}.",
     "overview": ""
   },
 
-  "isolated": "Films made by {names}.",
+  "_isolated": "isolated: on a person's graph, in place of the line above, with them first in {names}; isolatedAlso: on any other graph, a second line under it.",
+  "isolated": "Watched {watched} and unwatched {unwatched} films made by {names}.",
+  "isolatedAlso": "Isolated: films made by {names}.",
 
   "random": "Load the graph of a random {role}.",
 
   "hover": {
     "person": "Films in library made by {role} {name}.\nClick to isolate, double-click to load graph.",
     "personWith": "Films made by {subjectRole} {subject} and {role} {name}.\nClick to isolate, double-click to load graph.",
-    "film": "{icon} {status} film. {reason}\nClick to isolate, double-click to load graph."
-  },
-
-  "dotted": {
-    "franchise": "Not in the {name} franchise.",
-    "studio": "Not made by {role} {name}.",
-    "person": "Not made by {role} {name}."
+    "film": "{icon} {status} film.\nClick to isolate, double-click to load graph.",
+    "filmWithout": "{icon} {status} film made by {people} without {name}.\nClick to isolate, double-click to load graph.",
+    "filmFranchise": "{icon} {status} film made by {name} collaborator{s} {people}.\nClick to isolate, double-click to load graph.",
+    "filmStudio": "{icon} {status} film made by {name} collaborator{s} {people}.\nClick to isolate, double-click to load graph.",
+    "filmFilm": "{icon} {status} film made by {name} collaborator{s} {people}.\nClick to isolate, double-click to load graph."
   },
 
   "status": {
@@ -30,19 +30,20 @@
     "unwatched": "Unwatched"
   },
 
-  "_sidebar": "The hint at the bottom right, beside the sidebar, for the control under the mouse. {role}: the role (or Studio, Franchise), and {role}s its plural; {count}: the number by it (for a role that's off, the Collaborations setting); {name}: the studio, franchise or person whose graph it is.",
+  "_sidebar": "The hint at the bottom right, beside the sidebar, for the control under the mouse. {role}: the role (or Studio, Franchise), and {role}s its plural (singular when the number is 1); {count}: the number by it; {min}: the Collaborations setting (for a role: roleNone when its number is 0); {name}: the studio, franchise or person whose graph it is.",
   "sidebar": {
     "studio": "Load the graph of a {role}.",
     "studioActive": "Load the graph of a different {role}.",
     "franchise": "Load the graph of a {role}.",
     "franchiseActive": "Load the graph of a different {role}.",
-    "roleOn": "Hide {role}s from the graph.",
-    "roleOnSubject": "Credited as {role} in this graph: {count}.\nClick to hide them, except {name}.",
-    "roleOff": "Show {role}s with {count} or more collaborations.",
-    "collaborations": "People who made at least {count} films with {name}.\nClick − for more people, + for fewer.",
+    "roleOn": "Hide ({count}) {role}s with {min} or more collaborations.",
+    "roleOnSubject": "Hide ({count}) {role}s with {min} or more collaborations, except {name}.",
+    "roleOff": "Add (+{count}) {role}s with {min} or more collaborations.",
+    "roleNone": "No {role}s with {min} or more collaborations.",
+    "collaborations": "Increase (+) or decrease (−) the collaborations with {name} needed to appear in the graph (now {count} or more).",
     "collaborationsOff": "How many films someone must share with a person, studio or franchise to appear in its graph.",
-    "tension": "How strongly each person's films pull together, against unrelated films pushing apart.\nClick − or + to change it.",
-    "stiffness": "How strongly lines resist bending.\nClick − or + to change it.",
+    "tension": "Increase (+) or decrease (−) the tension between nodes in the graph.",
+    "stiffness": "Increase (+) or decrease (−) the stiffness of wires in the graph.",
     "collaborationsLess": "Decrease the collaborations needed to appear in the graph, to {count} or more.",
     "collaborationsMore": "Increase the collaborations needed to appear in the graph, to {count} or more.",
     "tensionLess": "Decrease the tension between nodes in the graph.",
