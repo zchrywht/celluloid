@@ -1143,7 +1143,7 @@ input, textarea { user-select: text; -webkit-user-select: text; }
   left: 16px;
   bottom: 14px;
   z-index: 2;
-  max-width: min(620px, calc(100vw - 360px));
+  right: var(--hint-right, 370px); /* (the room left of the sidebar: see placeHints) */
   margin: 0;
   pointer-events: none;
   font: var(--t-mono);
@@ -1197,8 +1197,10 @@ input, textarea { user-select: text; -webkit-user-select: text; }
   filter: drop-shadow(1.5px 2px 2.5px var(--c-shadow));
 }
 .hint:empty { display: none; }
-/* the sidebar's hint: at the bottom right, beside the sidebar (its right edge set in updateSideHint) */
-.hint.side-hint { left: auto; right: 370px; text-align: right; max-width: min(460px, calc(100vw - 760px)); }
+/* the sidebar's hint: the same room, its text at the right, beside the sidebar; while it shows, the graph's hint is
+   hidden (see updateSideHint) */
+.hint.side-hint { text-align: right; }
+body.side-hinting .hint:not(.side-hint) { visibility: hidden; }
 .hint .status-icon { vertical-align: -4px; }
 .hint .status-icon .strip { margin-right: 0; } /* (the space after it is the text's own) */
 /* (nothing to hover on a touch screen, and the card has the bottom of a phone's screen) */

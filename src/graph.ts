@@ -309,9 +309,10 @@ export type IsoCenter = { type: "film"; id: string } | { type: "line"; key: stri
 
 /**
  * A self-contained graph of the given people (each optionally cut down to some of their films), with fresh
- * node objects so it can be simulated on its own without disturbing any other graph's positions.
+ * node objects so it can be simulated on its own without disturbing any other graph's positions. `extra`: films
+ * it has whether or not anyone's on them.
  */
-export function subgraph(full: Graph, people: Iterable<Line>, filmsFor: (l: Line) => FilmNode[] = (l) => l.films): Graph {
+export function subgraph(full: Graph, people: Iterable<Line>, filmsFor: (l: Line) => FilmNode[] = (l) => l.films, extra: FilmNode[] = []): Graph {
   const nodeMap = new Map<FilmNode, FilmNode>();
   const copy = (n: FilmNode) => {
     let c = nodeMap.get(n);
@@ -324,6 +325,7 @@ export function subgraph(full: Graph, people: Iterable<Line>, filmsFor: (l: Line
     lines.push(nl);
     for (const n of nl.films) n.lines.push(nl);
   }
+  for (const n of extra) copy(n);
   const nodes = [...nodeMap.values()];
   return {
     nodes,
@@ -350,13 +352,15 @@ export function landingGraph(full: Graph, count: number): Graph {
 export function isolateGraph(
   full: Graph,
   center: IsoCenter,
-  opts: { minShared?: number; maxPeople?: number; companyFilms?: (name: string) => FilmNode[] } = {},
+  opts: { minShared?: number; maxPeople?: number; companyFilms?: (name: string) => FilmNode[]; extraFilms?: FilmNode[] } = {},
 ): (Graph & { minShared?: number }) | null {
   if (center.type === "company") {
     // a company: the people who made its films repeatedly (auto: from 2 shared films up, at most maxPeople), with
     // their whole careers, so its films sit among everything else they made
+    // (extraFilms: its films that nobody in it is on, kept anyway)
+    const extra = opts.extraFilms ?? [];
     const films = opts.companyFilms?.(center.name) ?? [];
-    if (!films.length) return null;
+    if (!films.length && !extra.length) return null;
     const shared = new Map<Line, number>();
     for (const f of films) for (const l of f.lines) shared.set(l, (shared.get(l) ?? 0) + 1);
     let min = opts.minShared ?? 2;
@@ -365,12 +369,13 @@ export function isolateGraph(
       while ([...shared.values()].filter((k) => k >= min).length > max && min < 30) min++;
     }
     const people = [...shared].filter(([, k]) => k >= min).map(([l]) => l);
-    if (!people.length) return null;
-    return Object.assign(subgraph(full, people), { minShared: min });
+    if (!people.length && !extra.length) return null;
+    return Object.assign(subgraph(full, people, undefined, extra), { minShared: min });
   }
   if (center.type === "film") {
+    // (a film nobody's on, with the roles switched on: in extraFilms, if it's to be shown anyway)
     const n = full.byFilm.get(center.id);
-    return n ? subgraph(full, n.lines) : null;
+    return n ? subgraph(full, n.lines) : opts.extraFilms?.length ? subgraph(full, [], undefined, opts.extraFilms) : null;
   }
   const person = full.byPerson.get(center.key);
   if (!person) return null;

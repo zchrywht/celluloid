@@ -3040,7 +3040,7 @@ function panelTarget(a: HTMLElement): Target | null {
 }
 function openPanelLink(a: HTMLElement) {
   if (a.dataset.line) goPerson(a.dataset.line);
-  else go({ type: "film", n: fullGraph.byFilm.get(a.dataset.film!)! });
+  else go({ type: "film", n: filmNode(a.dataset.film!)! });
 }
 panelBody.addEventListener("dblclick", (e) => {
   const a = (e.target as HTMLElement).closest<HTMLAnchorElement>("a[data-line], a[data-film]");
@@ -3063,7 +3063,7 @@ function showDetails(c: IsoCenter | null) {
     markOverflow();
     return;
   }
-  const n = c?.type === "film" ? fullGraph.byFilm.get(c.id) : undefined;
+  const n = c?.type === "film" ? filmNode(c.id) : undefined;
   const l = c?.type === "line" ? fullGraph.byPerson.get(c.key) : undefined;
   if (!n && !l) return; // nothing to show: keep showing the last one
   panelBody.innerHTML = n ? filmHtml(n) : lineHtml(l!);
@@ -3083,7 +3083,7 @@ function previewCard(t: Target | null) {
     if (previewing !== null) showDetails(cur);
     return;
   }
-  const n = t.type === "film" ? fullGraph.byFilm.get(t.n.m.id) : undefined;
+  const n = t.type === "film" ? filmNode(t.n.m.id) : undefined;
   const l = t.type === "line" ? fullGraph.byPerson.get(t.line.key) : undefined;
   if (!n && !l) return;
   panelBody.innerHTML = n ? filmHtml(n) : lineHtml(l!);
@@ -3195,8 +3195,11 @@ function yExtent(films: FilmNode[], robust = false) {
 /** Fit the whole timeline: width sets the zoom, then vertical stretch is chosen so the height fills the screen. */
 /**
  * The parts of the canvas covered by the floating panels (px from each edge), so fitting frames the graph in the
- * open area: the sidebar on the right (or along the bottom on narrow screens) and the search row along the top.
+ * open area: the sidebar on the right (or along the bottom on narrow screens) and the search row along the top,
+ * and (beside a sidebar on the right) the hint's bottom line along the bottom (see .hint: hidden on touch screens and
+ * narrow ones).
  */
+const HINT_ROOM = 14 + 25; // (its bottom margin, and one line)
 function panelInsets() {
   const side = document.querySelector(".sidebar")!.getBoundingClientRect();
   const top = document.querySelector(".top")!.getBoundingClientRect();
@@ -3207,7 +3210,7 @@ function panelInsets() {
     l: 0,
     r: beside && !under ? Math.max(0, W - side.left) : 0,
     t: Math.max(0, top.bottom),
-    b: beside ? 0 : Math.max(0, H - side.top),
+    b: beside ? (matchMedia("(hover: none), (max-width: 700px)").matches ? 0 : HINT_ROOM) : Math.max(0, H - side.top),
   };
 }
 
@@ -3362,9 +3365,9 @@ const toIso = (t: Target): IsoCenter => (t.type === "film" ? { type: "film", id:
 // (a person's graph exists whatever roles are switched off: they're kept on it, see buildFull)
 const personLine = (key: string) => fullGraph.byPerson.get(key) ?? everyone().byPerson.get(key);
 const isoExists = (c: IsoCenter) =>
-  c.type === "film" ? fullGraph.byFilm.has(c.id) : c.type === "company" ? companyFilms(c.name).length > 0 : !!personLine(c.key);
+  c.type === "film" ? !!isoGraph(c) : c.type === "company" ? companyFilms(c.name).length > 0 || !!isoGraph(c) : !!personLine(c.key);
 const isoName = (c: IsoCenter) =>
-  c.type === "film" ? fullGraph.byFilm.get(c.id)!.m.title : c.type === "company" ? studioLabel(c.name) : personLine(c.key)!.name;
+  c.type === "film" ? filmNode(c.id)!.m.title : c.type === "company" ? studioLabel(c.name) : personLine(c.key)!.name;
 
 /** Whose graph is showing, if a person's: they keep their line, in all their roles, whatever roles are switched
  *  off (so switching off their own role hides only the others in it: who an actor worked with, other actors aside) */
@@ -3394,7 +3397,7 @@ function showLevel(push: boolean, keepPhysics = false) {
   // another person's graph, with a role switched off: the one kept on the graph changes (see viewedPerson)
   if (viewedPerson() !== builtFor && ROLES.some((k) => !settings.roles[k].on)) buildFull();
   const c = isoCenter();
-  const sub = c ? isolateGraph(fullGraph, c, { minShared: collabOf(c), companyFilms }) : null;
+  const sub = c ? isoGraph(c) : null;
   if (fromLanding && sub) fullView = { t: transform, aspect };
   graph = sub ?? landing;
   resetFitMargins(); // a new view's labels get measured afresh
@@ -3496,7 +3499,7 @@ function bindHistory() {
     if (!c) return;
     if (c.type === "company") return goCompany(c.name);
     if (c.type === "line") return isolateIso(c); // (whatever roles are off: see viewedPerson)
-    if (fullGraph.byFilm.has(c.id)) isolateCenter({ type: "film", n: fullGraph.byFilm.get(c.id)! });
+    if (filmNode(c.id)) isolateCenter({ type: "film", n: filmNode(c.id)! });
   };
   $("historyLabel").addEventListener("click", () => goTo(trail.length - 2));
   historyMenu = dropdown({
@@ -3802,7 +3805,7 @@ function rebuild(url: "push" | "replace" | "none" = "replace", simulate = true) 
     if (t) trail = [toIso(t)];
   }
   const c = isoCenter();
-  graph = (c && isolateGraph(fullGraph, c, { minShared: collabOf(c), companyFilms })) || landing;
+  graph = (c && isoGraph(c)) || landing;
   cancelHover();
   select(
     heldKeys.flatMap((k): Target[] => {
@@ -3827,31 +3830,54 @@ function roleNoun(k: Kind, n: number): string {
   return n === 1 ? w : w + "s";
 }
 
+/** Whether k is the one role switched on. */
+const onlyRoleOn = (k: Kind) => ROLES.every((r) => r === k || !settings.roles[r].on);
+/** A franchise's or studio's films, everyone on them whatever roles are on (companyFilms: only those someone's on
+ *  with the roles that are). */
+function companyFilmsAll(name: string): FilmNode[] {
+  const fr = franchises.get(name);
+  if (fr) return everyone().nodes.filter((n) => !!n.m.tmdb && fr.has(n.m.tmdb));
+  const fam = companyFamily(name).toLowerCase();
+  return everyone().nodes.filter((n) => productionOf(n.m).some((p) => companyFamily(p).toLowerCase() === fam));
+}
+/** A film by id: in the graph of the roles switched on, else (nobody on it in those) the everyone-on one. */
+const filmNode = (id: string) => fullGraph.byFilm.get(id) ?? everyone().byFilm.get(id);
+
+/**
+ * The graph around a center (see isolateGraph), with all its own films, a studio's or franchise's (or a film's,
+ * itself), even those nobody in it is on: they sit alone, and a role that would join them to the rest has its
+ * star (see bridgedPieces).
+ */
+function isoGraph(c: IsoCenter): (Graph & { minShared?: number }) | null {
+  const opts = { minShared: collabOf(c), companyFilms };
+  const g = isolateGraph(fullGraph, c, opts);
+  const own = c.type === "film" ? [filmNode(c.id)].filter((n): n is FilmNode => !!n) : c.type === "company" ? companyFilmsAll(c.name) : [];
+  const missing = own.filter((n) => !g?.byFilm.has(n.m.id));
+  return missing.length ? isolateGraph(fullGraph, c, { ...opts, extraFilms: missing }) : g;
+}
+
 /**
  * How many people switching role k on would add to the current view, read straight off the credits (through the
  * everyone-on graph): people not in the view who'd have a line with the role on, credited on the view's films, in
  * a role that'd be on, at least as many times as the collaborator threshold (a film's view: once).
  */
-function wouldAdd(k: Kind): string[] {
-  const c = isoCenter();
+function wouldAdd(k: Kind, g: Graph = graph, c: IsoCenter | null = isoCenter()): string[] {
   if (!c) return []; // (the landing view isn't built from a rule)
   const ev = everyone();
   let films: FilmNode[] = [];
-  let min = (graph as Graph & { minShared?: number }).minShared ?? 1;
+  let min = (g as Graph & { minShared?: number }).minShared ?? collabOf(c) ?? 2;
   if (c.type === "film") {
     films = [ev.byFilm.get(c.id)].filter((n): n is FilmNode => !!n);
     min = 1;
   } else if (c.type === "line") {
     const p = ev.byPerson.get(c.key);
     if (p) films = p.extra ? [...p.films, ...p.extra] : p.films;
-  } else {
-    films = companyFilms(c.name).map((n) => ev.byFilm.get(n.m.id)).filter((n): n is FilmNode => !!n);
-  }
+  } else films = companyFilmsAll(c.name);
   const counts = (r: Kind) => r === k || settings.roles[r].on;
   const shared = new Map<string, number>();
   for (const f of films)
     for (const l of f.lines) {
-      if (graph.byPerson.has(l.key)) continue;
+      if (g.byPerson.has(l.key)) continue;
       // a line with the role on: one already (just not in this view), or earned by this role
       if (!fullGraph.byPerson.has(l.key) && (l.all?.[k] ?? 0) < settings.roles[k].min && !pinnedPeople.has(l.key)) continue;
       if (!(l.roles.get(f.m.id) ?? []).some(counts)) continue;
@@ -3994,6 +4020,8 @@ function buildRoleRows() {
     const b = (e.target as HTMLElement).closest<HTMLElement>("[data-role]");
     if (!b) return;
     const k = b.dataset.role as Kind;
+    // (the last role shown stays on: a graph needs someone's line. Its hint says so, see updateSideHint)
+    if (settings.roles[k].on && onlyRoleOn(k)) return;
     settings.roles[k].on = !settings.roles[k].on;
     b.setAttribute("aria-pressed", String(settings.roles[k].on));
     roleHover = settings.roles[k].on ? k : null; // (a role switched off has no lines to highlight)
@@ -4008,13 +4036,15 @@ function buildRoleRows() {
 const fillHint = (tpl: string, vars: Record<string, string>) =>
   esc(tpl)
     .replace(/(?<!\{)\b(films?)\b(?!\})/gi, '<span class="hint-film">$1</span>') // (not a {film} placeholder)
+    // ("Studio" and "Franchise" underlined, like the roles they stand beside)
+    .replace(/\b(Studio|Franchise)\b/g, '<span class="hint-pick">$1</span>')
     // ("the {name}" when the name starts with "The" itself: just the name, "The Addams Family franchise")
     .replace(/\bthe \{(\w+)\}/gi, (m, k: string) => (/^the\s/i.test((vars[k] ?? "").replace(/<[^>]*>/g, "")) ? `{${k}}` : m))
     // ("{role}s": the plural, when there's one, so it's underlined whole)
     .replace(/\{(\w+)\}(s?)/g, (_, k: string, s: string) => (s && vars[k + "s"] !== undefined ? vars[k + "s"] : (vars[k] ?? "") + s))
     .replace(/\n/g, "<br>")
     // (punctuation stays on the line of the tag or label before it: never a comma starting a line)
-    .replace(/(<span class="(?:tag hint-tag|hint-studio|hint-film)"[^>]*>[^<]*<\/span>)([,.;:!?]|'s)/g, '<span class="nw">$1$2</span>');
+    .replace(/(<span class="(?:tag hint-tag|hint-studio|hint-film|hint-pick)"[^>]*>[^<]*<\/span>)([,.;:!?]|'s)/g, '<span class="nw">$1$2</span>');
 const hintPerson = (l: Line) =>
   `<span class="tag hint-tag" style="--line-c:${colors[l.kind]};--tag:${tagColor(colors[l.kind])}">${esc(l.name)}</span>`;
 const hintStudio = (name: string) => `<span class="hint-studio">${esc(name)}</span>`;
@@ -4068,7 +4098,7 @@ function subjectVars(c: IsoCenter | null): Record<string, string> {
     return l ? { subjectPerson: hintPerson(l), subjectRole: hintRole(ROLE_LABEL[l.kind]) } : {};
   }
   if (c?.type === "film") {
-    const n = fullGraph.byFilm.get(c.id);
+    const n = filmNode(c.id);
     return n ? { subjectFilm: hintFilm(n.m.title) } : {};
   }
   if (c?.type === "company") return isFranchise(c.name) ? { franchise: hintStudio(c.name) } : { studio: hintStudio(studioLabel(c.name)) };
@@ -4160,18 +4190,27 @@ function updateHint() {
   }
   if (html === hintShown) return;
   hintShown = html;
+  placeHints();
   $("hint").innerHTML = html;
 }
 
-/** Whose graph it is, with what they are: "Director [A]", "the [Riddick] franchise" ("[The Addams Family]
- *  franchise"), "studio [Searchlight]", "[The Master]". */
+/** Whose graph it is, with what they are: "Director [A]", "the [Riddick] Franchise" ("[The Addams Family]
+ *  Franchise"), "Studio [Searchlight]", "[The Master]". */
 function hintSubject(c: IsoCenter): string {
   const v = subjectVars(c);
   if (c.type === "line") return v.subjectPerson ? `${v.subjectRole} ${v.subjectPerson}` : "";
   if (c.type === "film") return v.subjectFilm ?? "";
-  if (v.franchise) return `${/^the\s/i.test(c.name) ? "" : "the "}${v.franchise} franchise`;
-  return `studio ${v.studio}`;
+  if (v.franchise) return `${/^the\s/i.test(c.name) ? "" : "the "}${v.franchise} ${hintRole("Franchise")}`;
+  return `${hintRole("Studio")} ${v.studio}`;
 }
+
+/** Both hints span the room left of the sidebar, wherever it is (--hint-right: from the window's right edge to the
+ *  gap before it). */
+function placeHints() {
+  const side = document.querySelector(".sidebar")?.getBoundingClientRect();
+  if (side) document.documentElement.style.setProperty("--hint-right", `${Math.max(16, innerWidth - side.left + 14)}px`);
+}
+addEventListener("resize", placeHints);
 
 /** The sidebar's hint, at the bottom right beside it: what the control under the mouse does (tips.sidebar). */
 let sideHover: HTMLElement | null = null;
@@ -4200,15 +4239,18 @@ function updateSideHint() {
     };
     // (whose graph it is, with what it is: see hintSubject; the landing view has its own, with no one to collaborate with)
     const named = { ...vars, subject: subjectName };
-    html = !c
-      ? fillHint(!on ? s.roleOffLanding : n ? s.roleOnLanding : s.roleNoneLanding, named) // (off: no count without a subject)
-      : !n
-        ? fillHint(s.roleNone, named)
-        : !on
-          ? linking(k, s.roleOff, named)
-          : subject && subject.kind === k // (on a person's graph in their own role: they stay when it's off, see viewedPerson)
-            ? fillHint(s.roleOnSubject, named)
-            : fillHint(s.roleOn, named);
+    // (the one role on can't be switched off: see the role stack's click)
+    html = on && onlyRoleOn(k)
+      ? fillHint(s.roleLast, named)
+      : !c
+        ? fillHint(!on ? s.roleOffLanding : n ? s.roleOnLanding : s.roleNoneLanding, named) // (off: no count without a subject)
+        : !n
+          ? fillHint(s.roleNone, named)
+          : !on
+            ? linking(k, s.roleOff, named)
+            : subject && subject.kind === k // (on a person's graph in their own role: they stay when it's off, see viewedPerson)
+              ? fillHint(s.roleOnSubject, named)
+              : fillHint(s.roleOn, named);
   } else if (t) {
     const id = t.id || t.dataset.hint || "";
     const co = c?.type === "company" ? c.name : null;
@@ -4238,24 +4280,27 @@ function updateSideHint() {
     else if (id === "stiffness") html = fillHint(s.stiffness, {});
     else if (id === "fit") html = fillHint(s.fit, {});
   }
-  // (beside the sidebar, wherever it is)
-  const side = document.querySelector(".sidebar")?.getBoundingClientRect();
-  if (side) el.style.right = `${innerWidth - side.left + 14}px`;
+  placeHints();
   if (el.innerHTML !== html) el.innerHTML = html;
+  // (while it shows, the graph's hint is hidden: see .side-hinting)
+  document.body.classList.toggle("side-hinting", !!html);
 }
 
 function bindControls() {
   buildRoleRows();
-  // the sidebar's hint follows the control under the mouse
-  for (const box of document.querySelectorAll<HTMLElement>(".sidebar .roles-free")) {
-    box.addEventListener("pointerover", (e) => {
-      const t = (e.target as HTMLElement).closest<HTMLElement>("[data-role], #companyBtn, #franchiseBtn, .stepper button, [data-hint], #fit");
-      if (t === sideHover) return;
-      sideHover = t;
-      updateSideHint();
-    });
-    box.addEventListener("pointerleave", () => ((sideHover = null), updateSideHint()));
-  }
+  // the sidebar's hint follows the control under the mouse; between controls (the gaps, a row's padding) it keeps
+  // the last one's, until the mouse reaches another or leaves the controls (off the sidebar, or onto the card)
+  const sidebar = document.querySelector<HTMLElement>(".sidebar")!;
+  sidebar.addEventListener("pointerover", (e) => {
+    const el = e.target as HTMLElement;
+    const t = el.closest("#panel")
+      ? null
+      : (el.closest<HTMLElement>(".roles-free [data-role], #companyBtn, #franchiseBtn, .stepper button, [data-hint], #fit") ?? sideHover);
+    if (t === sideHover) return;
+    sideHover = t;
+    updateSideHint();
+  });
+  sidebar.addEventListener("pointerleave", () => ((sideHover = null), updateSideHint()));
   for (const id of ["randomPerson", "randomRole"]) {
     $(id).addEventListener("pointerenter", () => ((randomHover = true), updateHint()));
     $(id).addEventListener("pointerleave", () => ((randomHover = false), updateHint()));
@@ -4416,7 +4461,7 @@ function bindControls() {
 /** Whether a film's or person's graph would show more than the one person (with the roles now switched on). */
 function viable(t: Target) {
   const c = toIso(t);
-  const g = isolateGraph(fullGraph, c, { minShared: collabOf(c), companyFilms });
+  const g = isoGraph(c);
   return !!g && g.lines.length >= 2;
 }
 /** One of `pool` at random whose graph shows more than one person (any, if a few dozen tries find none). */

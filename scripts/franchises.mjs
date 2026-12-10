@@ -49,6 +49,7 @@ const FR = [
   { name: "Ghostbusters", collections: [2980] },
   { name: "Look Who's Talking", collections: [9521] },
   { name: "Jaws", collections: [2366] },
+  { name: "National Treasure", search: "National Treasure" },
   // ---- likely to be covered
   { name: "X-Men", collections: [748, 448150, 453993], movies: [["The New Mutants", 2020]] },
   { name: "Wizarding World", collections: [1241, 435259] },
@@ -65,7 +66,7 @@ const FR = [
   { name: "Transformers", collections: [8650], movies: [["The Transformers: The Movie", 1986], ["Transformers One", 2024]] },
   { name: "Twilight", collections: [33514] },
   { name: "Shrek", collections: [2150, 94602] },
-  { name: "Dune", collections: [726871], movies: [["Dune", 1984]] },
+  { name: "Dune", collections: [726871], movies: [["Dune", 1984], ["Dune: Part Three", 2026]] },
   // ---- often discussed
   { name: "Friday the 13th", collections: [9735], movies: [["Freddy vs. Jason", 2003]] },
   { name: "A Nightmare on Elm Street", collections: [8581], movies: [["Freddy vs. Jason", 2003], ["A Nightmare on Elm Street", 2010]] },
@@ -202,10 +203,11 @@ const out = [];
 for (const fr of FR) {
   const f = fr;
   const ids = new Set();
-  const add = (m) => {
+  // (released films only, but for one listed by title: forthcoming ones are listed on purpose)
+  const add = (m, listed = false) => {
     if (!m?.id) return;
     const s = slim(m);
-    if (!s.date || s.date > today) return; // (released films only)
+    if (!s.date || (s.date > today && !listed)) return;
     info.set(s.tmdb, s);
     ids.add(s.tmdb);
   };
@@ -228,7 +230,7 @@ for (const fr of FR) {
     const same = (x) => x.title.toLowerCase() === title.toLowerCase();
     const m = res.find((x) => same(x) && x.release_date?.startsWith(String(year))) ?? res.find(same) ?? res[0];
     if (!m) console.log(`  ${f.name}: no match for ${title} (${year})`);
-    add(m);
+    add(m, true);
   }
   // (no shorts, 40 minutes or less, and no documentaries: the MCU keyword brings its one-shots and making-ofs)
   for (const id of [...ids]) {
