@@ -4,6 +4,7 @@ import {
   chainLine,
   isolateGraph,
   landingGraph,
+  subgraph,
   ROLE_LABEL,
   ROLE_TYPE,
   ROLES,
@@ -3460,6 +3461,7 @@ function showLevel(push: boolean, keepPhysics = false) {
   renderTrail();
   writeHash(push);
   syncCollab();
+  syncCore();
   updateRoleCounts();
   showDetails(isoCenter());
 }
@@ -3780,6 +3782,63 @@ function syncControls() {
 /** Collaborator threshold chosen by hand for a person's view, by view (otherwise automatic: see isolateGraph). */
 const collabFor = new Map<string, number>();
 const collabOf = (c: IsoCenter | null) => (c ? collabFor.get(isoKey(c)) : undefined);
+/**
+ * Core mode (an experiment), by studio's or franchise's view: its graph is the first so many of its people in
+ * order of how integral they are to it (see coreRanking), whatever their roles, in place of the roles and the
+ * Collaborations threshold.
+ */
+const coreFor = new Map<string, number>();
+type Core = { order: Line[]; min: number };
+let coreCache: { ev: Graph | null; by: Map<string, Core> } = { ev: null, by: new Map() };
+/**
+ * A studio's or franchise's people, most integral first: each next, whoever's on the most of its films nobody
+ * before them is on (a greedy set cover), then whoever's on films already in, then on more of its films. `min`:
+ * how many it takes for every film anyone made to have someone on it (so each is connected to something).
+ */
+function coreRanking(name: string): Core {
+  const ev = everyone();
+  if (coreCache.ev !== ev) coreCache = { ev, by: new Map() };
+  const hit = coreCache.by.get(name);
+  if (hit) return hit;
+  const own = new Set(companyFilmsAll(name).map((n) => n.m.id));
+  const cands = new Map<string, { l: Line; ids: string[] }>();
+  for (const id of own)
+    for (const l of ev.byFilm.get(id)?.lines ?? [])
+      if (!cands.has(l.key)) cands.set(l.key, { l, ids: l.films.map((f) => f.m.id).filter((x) => own.has(x)) });
+  const coverable = new Set([...cands.values()].flatMap((c) => c.ids));
+  const covered = new Set<string>();
+  const order: Line[] = [];
+  let min = -1;
+  while (cands.size && order.length < 80) {
+    let best: { l: Line; ids: string[] } | null = null, bestScore = -1;
+    for (const c of cands.values()) {
+      const fresh = c.ids.filter((x) => !covered.has(x)).length;
+      const touches = c.ids.some((x) => covered.has(x));
+      const score = fresh * 1e6 + (touches ? 1e4 : 0) + c.ids.length * 10 + Math.min(9, c.l.total / 10);
+      if (score > bestScore) (best = c), (bestScore = score);
+    }
+    if (!best) break;
+    order.push(best.l);
+    cands.delete(best.l.key);
+    for (const x of best.ids) covered.add(x);
+    if (min < 0 && covered.size === coverable.size) min = order.length;
+  }
+  const out = { order, min: min < 0 ? order.length : min };
+  coreCache.by.set(name, out);
+  return out;
+}
+/** The Core control: how many people, and the fewest that connect every film (off outside studios and franchises). */
+function syncCore() {
+  const c = isoCenter();
+  const n = c?.type === "company" ? coreFor.get(isoKey(c)) : undefined;
+  const core = c?.type === "company" ? coreRanking(c.name) : null;
+  $<HTMLButtonElement>("coreLess").disabled = !core || (n !== undefined && n <= 1);
+  $<HTMLButtonElement>("coreMore").disabled = !core || (n !== undefined && n >= core.order.length);
+  $<HTMLButtonElement>("coreMin").disabled = !core;
+  $("coreMin").setAttribute("aria-pressed", String(n !== undefined));
+  $("coreValue").textContent = n === undefined || !core ? "–" : `${n}${n === core.min ? " · min" : ""}`;
+}
+
 /** The Collaborations control shows the current person view's threshold (automatic or chosen); off elsewhere. */
 function syncCollab() {
   const min = (graph as Graph & { minShared?: number })?.minShared;
@@ -3854,6 +3913,7 @@ function rebuild(url: "push" | "replace" | "none" = "replace", simulate = true) 
   updateRoleCounts();
   renderTrail();
   syncCollab();
+  syncCore();
   showDetails(isoCenter());
   if (url !== "none") writeHash(url === "push");
 }
@@ -3895,6 +3955,13 @@ const filmNode = (id: string) => fullGraph.byFilm.get(id) ?? everyone().byFilm.g
  * star (see bridgedPieces).
  */
 function isoGraph(c: IsoCenter): (Graph & { minShared?: number }) | null {
+  // (core mode: its most integral people, see coreRanking; its films nobody among them is on, on the wire)
+  const coreN = c.type === "company" ? coreFor.get(isoKey(c)) : undefined;
+  if (c.type === "company" && coreN !== undefined) {
+    const g = subgraph(everyone(), coreRanking(c.name).order.slice(0, coreN), undefined, companyFilmsAll(c.name));
+    addWire(g);
+    return g;
+  }
   const opts = { minShared: collabOf(c), companyFilms };
   const g = isolateGraph(fullGraph, c, opts);
   const own = c.type === "film" ? [filmNode(c.id)].filter((n): n is FilmNode => !!n) : c.type === "company" ? companyFilmsAll(c.name) : [];
@@ -3910,15 +3977,17 @@ function isoGraph(c: IsoCenter): (Graph & { minShared?: number }) | null {
       if (out) (out as Graph & { bridges?: Set<string> }).bridges = new Set(bridges.map((l) => l.key));
     }
   }
-  // two or more of them: one piece of their own, joined in release order by a gray wire that's nobody's (one
-  // alone just sits there)
-  const lone = out?.nodes.filter((n) => !n.lines.length) ?? [];
-  if (out && lone.length >= 2) {
-    const { line, links } = chainLine(lone, WIRE_KEY);
-    out.lines.push(line);
-    out.links.push(...links);
-  }
+  if (out) addWire(out);
   return out;
+}
+/** Films in a graph that nobody in it is on: two or more, one piece of their own, joined in release order by a
+ *  gray wire that's nobody's (one alone just sits there). */
+function addWire(g: Graph) {
+  const lone = g.nodes.filter((n) => !n.lines.length);
+  if (lone.length < 2) return;
+  const { line, links } = chainLine(lone, WIRE_KEY);
+  g.lines.push(line);
+  g.links.push(...links);
 }
 
 /** Lines added to a studio's or franchise's graph only to join its pieces (see bridgesFor): drawn fainter. */
@@ -4164,6 +4233,8 @@ const fillHint = (tpl: string, vars: Record<string, string>) =>
     // ("{role}s": the plural, when there's one, so it's underlined whole)
     .replace(/\{(\w+)\}(s?)/g, (_, k: string, s: string) => (s && vars[k + "s"] !== undefined ? vars[k + "s"] : (vars[k] ?? "") + s))
     .replace(/\n/g, "<br>")
+    // (a name ending in a period, "Warner Bros.", ends the sentence too: not "Bros..")
+    .replace(/\.(<\/span>)\./g, ".$1")
     // (punctuation stays on the line of the tag or label before it: never a comma starting a line)
     .replace(/(<span class="(?:tag hint-tag|hint-studio|hint-film|hint-pick)"[^>]*>[^<]*<\/span>)([,.;:!?]|'s)/g, '<span class="nw">$1$2</span>');
 const hintPerson = (l: Line) =>
@@ -4418,6 +4489,23 @@ function updateSideHint() {
     else if (id === "tension") html = fillHint(s.tension, {});
     else if (id === "stiffness") html = fillHint(s.stiffness, {});
     else if (id === "fit") html = fillHint(s.fit, {});
+    else if (id === "core" || id === "coreLess" || id === "coreMore" || id === "coreMin") {
+      // (core: see coreRanking)
+      const core = c?.type === "company" ? coreRanking(c.name) : null;
+      const n = c?.type === "company" ? coreFor.get(isoKey(c)) : undefined;
+      const at = n ?? core?.min ?? 0;
+      const next = core?.order[at], last = core?.order[at - 1];
+      const v = { subject: subjectName, count: String(at), min: String(core?.min ?? 0) };
+      html = !core
+        ? fillHint(s.coreOff, {})
+        : id === "coreMin"
+          ? fillHint(n === undefined ? s.coreMin : s.coreMinActive, v)
+          : id === "coreMore" && next && n !== undefined
+            ? fillHint(s.coreMore, { ...v, person: hintPerson(next), role: hintRole(ROLE_LABEL[next.kind]) })
+            : id === "coreLess" && last && n !== undefined
+              ? fillHint(s.coreLess, { ...v, person: hintPerson(last), role: hintRole(ROLE_LABEL[last.kind]) })
+              : fillHint(n === undefined ? s.coreStart : s.core, v);
+    }
   }
   placeHints();
   if (el.innerHTML !== html) el.innerHTML = html;
@@ -4434,7 +4522,7 @@ function bindControls() {
     const el = e.target as HTMLElement;
     const t = el.closest("#panel")
       ? null
-      : (el.closest<HTMLElement>(".roles-free [data-role], #companyBtn, #franchiseBtn, .stepper button, [data-hint], #fit") ?? sideHover);
+      : (el.closest<HTMLElement>(".roles-free [data-role], #companyBtn, #franchiseBtn, .stepper button, [data-hint], #fit, #coreMin") ?? sideHover);
     if (t === sideHover) return;
     sideHover = t;
     updateSideHint();
@@ -4466,6 +4554,20 @@ function bindControls() {
     showLevel(false);
   };
   $("collabLess").addEventListener("click", () => step(-1));
+  // core (an experiment): one person fewer or more in a studio's or franchise's core (from the fewest that connect
+  // every film, if it's off); Minimum: the fewest, or (pressed) back to roles and Collaborations
+  const coreStep = (d: number | "min") => {
+    const c = isoCenter();
+    if (c?.type !== "company") return;
+    const core = coreRanking(c.name), k = isoKey(c), n = coreFor.get(k);
+    if (d === "min") n === undefined ? coreFor.set(k, core.min) : coreFor.delete(k);
+    else coreFor.set(k, n === undefined ? core.min : Math.max(1, Math.min(core.order.length, n + d)));
+    showLevel(false);
+    updateSideHint();
+  };
+  $("coreLess").addEventListener("click", () => coreStep(-1));
+  $("coreMore").addEventListener("click", () => coreStep(1));
+  $("coreMin").addEventListener("click", () => coreStep("min"));
   $("collabMore").addEventListener("click", () => step(1));
 
   // stiffness: how strongly each line is pulled straight between its films

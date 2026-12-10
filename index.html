@@ -83,7 +83,18 @@
               <button id="stiffMore" type="button" aria-label="Stiffer (lines straighter)">+</button>
             </span>
           </div>
-          <button id="fit" type="button" class="role-btn tag" style="--line-c:var(--muted);--tag:var(--text)"><span class="label">Fit</span></button>
+          <div class="role-btn tag ctl-tag" data-hint="core" style="--line-c:var(--muted);--tag:var(--text)">
+            <span class="label">Core</span>
+            <span class="stepper">
+              <button id="coreLess" type="button" aria-label="One person fewer">−</button>
+              <span class="end" id="coreValue"></span>
+              <button id="coreMore" type="button" aria-label="One person more">+</button>
+            </span>
+          </div>
+          <div class="fit-row">
+            <button id="fit" type="button" class="role-btn tag" style="--line-c:var(--muted);--tag:var(--text)"><span class="label">Fit</span></button>
+            <button id="coreMin" type="button" class="role-btn tag" aria-pressed="false" style="--line-c:var(--muted);--tag:var(--text)"><span class="label">Minimum</span></button>
+          </div>
         </section>
       </aside>
     </div>

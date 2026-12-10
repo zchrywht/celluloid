@@ -82,7 +82,14 @@
     "stiffness": "Increase (+) or decrease (−) stiffness of graph wires.",
     "stiffnessLess": "Decrease stiffness of graph wires.",
     "stiffnessMore": "Increase stiffness of graph wires.",
-    "fit": "Fit graph to screen.\nShortcut: F."
+    "fit": "Fit graph to screen.\nShortcut: F.",
+    "core": "{count} people most integral to {subject}, whatever their roles ({min} connect every film to something).\nRemove (−) the last or add (+) the next.",
+    "coreStart": "Build graph from the people most integral to {subject}, whatever their roles, starting from the fewest who connect every film ({min}).",
+    "coreLess": "Remove {role} {person}, the least integral person in graph.",
+    "coreMore": "Add {role} {person}, the next most integral to {subject}.",
+    "coreMin": "Show the fewest people who connect every film of {subject} to something ({min}), whatever their roles.",
+    "coreMinActive": "Back to graph by roles and Collaborations.",
+    "coreOff": "Only for the graph of a studio or franchise."
   },
 
   "_touch": "On a touch screen, in place of the messages with the same names above. Touching and holding something is hovering it: it shows its message and changes nothing. A tap isolates (or removes from the isolation); tapping again what was just tapped loads its graph (againPerson, againFilm: the line under the isolation then).",
