@@ -329,10 +329,11 @@ export type IsoCenter = { type: "film"; id: string } | { type: "line"; key: stri
  * it has whether or not anyone's on them.
  */
 export function subgraph(full: Graph, people: Iterable<Line>, filmsFor: (l: Line) => FilmNode[] = (l) => l.films, extra: FilmNode[] = []): Graph {
-  const nodeMap = new Map<FilmNode, FilmNode>();
+  // (by film id: people from another graph of the same films, see `bridges` in isolateGraph, share its copies)
+  const nodeMap = new Map<string, FilmNode>();
   const copy = (n: FilmNode) => {
-    let c = nodeMap.get(n);
-    if (!c) nodeMap.set(n, (c = { m: n.m, t: n.t, year: n.year, y: 0, lines: [] }));
+    let c = nodeMap.get(n.m.id);
+    if (!c) nodeMap.set(n.m.id, (c = { m: n.m, t: n.t, year: n.year, y: 0, lines: [] }));
     return c;
   };
   const lines: Line[] = [];
@@ -368,7 +369,7 @@ export function landingGraph(full: Graph, count: number): Graph {
 export function isolateGraph(
   full: Graph,
   center: IsoCenter,
-  opts: { minShared?: number; maxPeople?: number; companyFilms?: (name: string) => FilmNode[]; extraFilms?: FilmNode[] } = {},
+  opts: { minShared?: number; maxPeople?: number; companyFilms?: (name: string) => FilmNode[]; extraFilms?: FilmNode[]; bridges?: Line[] } = {},
 ): (Graph & { minShared?: number }) | null {
   if (center.type === "company") {
     // a company: the people who made its films repeatedly (auto: from 2 shared films up, at most maxPeople), with
@@ -384,7 +385,8 @@ export function isolateGraph(
       const max = opts.maxPeople ?? 20;
       while ([...shared.values()].filter((k) => k >= min).length > max && min < 30) min++;
     }
-    const people = [...shared].filter(([, k]) => k >= min).map(([l]) => l);
+    // (bridges: people added only to join its separate pieces, see isoGraph in main.ts)
+    const people = [...[...shared].filter(([, k]) => k >= min).map(([l]) => l), ...(opts.bridges ?? [])];
     if (!people.length && !extra.length) return null;
     return Object.assign(subgraph(full, people, undefined, extra), { minShared: min });
   }

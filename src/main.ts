@@ -1390,6 +1390,10 @@ function draw() {
   // One style per line, shared by the line and the leaders at its ends so they always match.
   const hovered = focusOf(hover);
   const lineStyle = (l: Line): { width: number; alpha: number; strength: number; style: "bg" | "ink" } => {
+    const s = lineStyle0(l);
+    return isBridge(l) ? { ...s, alpha: s.alpha * BRIDGE_ALPHA } : s;
+  };
+  const lineStyle0 = (l: Line): { width: number; alpha: number; strength: number; style: "bg" | "ink" } => {
     // the person whose graph it is: always a highlighted line (heavier still when hovered or emphasized)
     if (isoNow?.type === "line" && isoNow.key === l.key)
       return { width: thick.has(l) || emph.has(l) ? HIGHLIGHT_W : 1.8, alpha: 1, strength: emph.has(l) ? 1.6 : 0.7, style: "ink" };
@@ -1407,7 +1411,12 @@ function draw() {
     ctx.lineWidth = LINE_W;
     ctx.globalAlpha = lerp(0.55, 0.07, hf);
     ctx.beginPath();
-    for (const l of graph.lines) if (l.kind === kind && !isWire(l) && l.films.length > 1 && !focus.has(l) && lineInView(l)) traceLine(l);
+    for (const l of graph.lines) if (l.kind === kind && !isWire(l) && !isBridge(l) && l.films.length > 1 && !focus.has(l) && lineInView(l)) traceLine(l);
+    softStroke(colors[kind], LINE_W);
+    // (people added only to join the graph's pieces: fainter, see bridgesFor)
+    ctx.globalAlpha = lerp(0.55, 0.07, hf) * BRIDGE_ALPHA;
+    ctx.beginPath();
+    for (const l of graph.lines) if (l.kind === kind && isBridge(l) && l.films.length > 1 && !focus.has(l) && lineInView(l)) traceLine(l);
     softStroke(colors[kind], LINE_W);
   }
   // (the wire through the films nobody's on: gray, as the background lines)
@@ -1575,7 +1584,7 @@ function draw() {
     const lAlpha = ls.alpha, lWidth = ls.width;
     const lStyle = ls.style === "bg" ? "bg" : ls.strength;
     // someone in the background while others are highlighted: their tag fades as the films do
-    const tAlpha = anyFocus && !focus.has(l) && !(isoNow?.type === "line" && isoNow.key === l.key) ? lerp(1, 0.14, hf) : 1;
+    const tAlpha = (anyFocus && !focus.has(l) && !(isoNow?.type === "line" && isoNow.key === l.key) ? lerp(1, 0.14, hf) : 1) * (isBridge(l) ? BRIDGE_ALPHA + 0.15 : 1);
     const cost = (pts: [number, number][]) => {
       let hits = 0;
       for (const [x, y] of pts)
@@ -3890,8 +3899,17 @@ function isoGraph(c: IsoCenter): (Graph & { minShared?: number }) | null {
   const g = isolateGraph(fullGraph, c, opts);
   const own = c.type === "film" ? [filmNode(c.id)].filter((n): n is FilmNode => !!n) : c.type === "company" ? companyFilmsAll(c.name) : [];
   const missing = own.filter((n) => !g?.byFilm.has(n.m.id));
-  if (!missing.length) return g;
-  const out = isolateGraph(fullGraph, c, { ...opts, extraFilms: missing });
+  if (!missing.length && c.type !== "company") return g;
+  let out = missing.length ? isolateGraph(fullGraph, c, { ...opts, extraFilms: missing }) : g;
+  // a studio's or franchise's graph in separate pieces: the fewest more people, whatever their roles, that join
+  // them (see bridgesFor), drawn fainter (see isBridge)
+  if (out && c.type === "company") {
+    const bridges = bridgesFor(out, own);
+    if (bridges.length) {
+      out = isolateGraph(fullGraph, c, { ...opts, extraFilms: missing, bridges });
+      if (out) (out as Graph & { bridges?: Set<string> }).bridges = new Set(bridges.map((l) => l.key));
+    }
+  }
   // two or more of them: one piece of their own, joined in release order by a gray wire that's nobody's (one
   // alone just sits there)
   const lone = out?.nodes.filter((n) => !n.lines.length) ?? [];
@@ -3901,6 +3919,62 @@ function isoGraph(c: IsoCenter): (Graph & { minShared?: number }) | null {
     out.links.push(...links);
   }
   return out;
+}
+
+/** Lines added to a studio's or franchise's graph only to join its pieces (see bridgesFor): drawn fainter. */
+const BRIDGE_ALPHA = 0.35;
+const isBridge = (l: Line) => !!(graph as Graph & { bridges?: Set<string> }).bridges?.has(l.key);
+/**
+ * The people to add to a graph in separate pieces (films joined by lines; a film nobody's on is a piece of its
+ * own) so that as many of them as can be are joined: taken greedily, each time whoever joins the most pieces (the
+ * main one first, then who's on more of its own films), from everyone credited on its own films (`own`), in any
+ * role. Stops when nobody joins any more.
+ */
+function bridgesFor(g: Graph, own: FilmNode[]): Line[] {
+  const parent = new Map<string, string>();
+  const find = (id: string): string => {
+    let r = id;
+    while (parent.get(r) !== r) r = parent.get(r)!;
+    parent.set(id, r);
+    return r;
+  };
+  for (const n of g.nodes) parent.set(n.m.id, n.m.id);
+  for (const l of g.lines) if (!isWire(l)) for (let i = 1; i < l.films.length; i++) parent.set(find(l.films[i].m.id), find(l.films[0].m.id));
+  const size = new Map<string, number>();
+  for (const n of g.nodes) size.set(find(n.m.id), (size.get(find(n.m.id)) ?? 0) + 1);
+  if (size.size < 2) return [];
+  const main = () => [...size.keys()].filter((r) => find(r) === r).sort((a, b) => size.get(b)! - size.get(a)!)[0];
+  // (the candidates: on its own films, not in it already; each with the graph's films they're on)
+  const ev = everyone(), ownIds = new Set(own.map((n) => n.m.id));
+  const cands = new Map<string, { l: Line; ids: string[]; own: number }>();
+  for (const n of own)
+    for (const l of ev.byFilm.get(n.m.id)?.lines ?? [])
+      if (!g.byPerson.has(l.key) && !cands.has(l.key)) {
+        const ids = (l.extra ? [...l.films, ...l.extra] : l.films).map((f) => f.m.id).filter((id) => parent.has(id));
+        cands.set(l.key, { l, ids, own: ids.filter((id) => ownIds.has(id)).length });
+      }
+  const out: Line[] = [];
+  for (;;) {
+    const m = main();
+    let best: { l: Line; ids: string[]; own: number } | null = null, bestScore = 0;
+    for (const c of cands.values()) {
+      const roots = new Set(c.ids.map(find));
+      if (roots.size < 2) continue;
+      const score = (roots.size - 1) * 1e6 + (roots.has(m) ? 1e5 : 0) + c.own * 100 + Math.min(99, c.l.total);
+      if (score > bestScore) (best = c), (bestScore = score);
+    }
+    if (!best) return out;
+    out.push(best.l);
+    cands.delete(best.l.key);
+    const [first, ...rest] = best.ids.map(find);
+    for (const r of rest) {
+      const a = find(r), b = find(first);
+      if (a === b) continue;
+      parent.set(a, b);
+      size.set(b, size.get(b)! + size.get(a)!);
+      size.delete(a);
+    }
+  }
 }
 
 /**
