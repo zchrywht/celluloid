@@ -10,6 +10,9 @@ import { isolateCenter, q, toIso } from "./nav";
 import { isWire } from "./model";
 import { MOBILE } from "./device";
 export function resize() {
+  // (where the top bar ends: a phone's Filters open below it, see style.css)
+  const top = document.querySelector(".top")?.getBoundingClientRect().bottom;
+  if (top) document.documentElement.style.setProperty("--top-bottom", `${Math.round(top)}px`);
   const r = canvas.getBoundingClientRect();
   S.dpr = window.devicePixelRatio || 1;
   const big = S.W > 0 && (Math.abs(r.width - S.W) > S.W * 0.2 || Math.abs(r.height - S.H) > S.H * 0.2);

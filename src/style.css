@@ -1131,7 +1131,8 @@ kbd {
   .sidebar { position: absolute; top: max(8px, var(--safe-t)); right: max(8px, var(--safe-r)); bottom: max(8px, var(--safe-b)); width: 280px; gap: 8px; z-index: 5; }
   body.card-collapsed:not(.controls) .sidebar { top: auto; }
   .sidebar > .roles-free { display: none; }
-  body.controls .sidebar { overflow-y: auto; pointer-events: auto; }
+  /* (open, under the top bar, so Filters stays there to close them: --top-bottom, see resize) */
+  body.controls .sidebar { top: calc(var(--top-bottom, 46px) + 8px); overflow-y: auto; pointer-events: auto; }
   body.controls .sidebar > .panel { display: none; }
   body.controls .sidebar > .roles-free { display: flex; }
 }
@@ -1230,23 +1231,28 @@ body.side-hinting .hint:not(.side-hint) { visibility: hidden; }
 /* (a count of unlabeled films, once nobody's left on the graph's own: grayed) */
 
 /* ---------- the phone version (src/device.ts: html.mobile) ---------- */
-/* held upright: a sheet over everything asking to turn it on its side (the graph runs along the time axis) */
+/* held upright: a small note under the top bar suggesting it be turned on its side (the graph runs along the time
+   axis), closable; the site works either way (the card stays clear at the bottom) */
 .rotate { display: none; }
 @media (orientation: portrait) {
-  html.mobile .rotate {
+  html.mobile:not(.rotate-dismissed) .rotate {
     display: flex;
     position: fixed;
-    inset: 0;
+    left: 10px;
+    right: 10px;
+    top: calc(var(--top-bottom, 100px) + 8px);
     z-index: 100;
     align-items: center;
-    justify-content: center;
-    padding: 24px;
+    gap: 10px;
+    padding: 8px 8px 8px 12px;
     background: var(--surface);
     color: var(--text);
-    font: 22px/1.3 var(--display);
-    text-align: center;
+    font: var(--t-mono);
+    box-shadow: 0 2px 10px var(--c-shadow);
   }
-  html.mobile .rotate p::before { content: "\21BB"; display: block; font-size: 48px; margin-bottom: 12px; }
+  html.mobile .rotate p { margin: 0; flex: 1; }
+  html.mobile .rotate p::before { content: "\21BB  "; }
+  html.mobile .rotate button { border: 0; background: none; color: var(--muted); font-size: 22px; line-height: 1; padding: 4px 8px; cursor: pointer; }
 }
 /* each role a switch: its name and how many of it the graph has (off: grayed, as any role tag) */
 .role-switch { cursor: pointer; font: inherit; text-align: left; }

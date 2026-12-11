@@ -44,9 +44,9 @@
           <button id="historyBtn" type="button" class="role-pick" aria-haspopup="true" aria-expanded="false" aria-label="Recent films and people" title="Recent films and people"></button>
           <ul id="historyMenu" class="role-menu company-menu" aria-label="Recent films and people" hidden></ul>
         </div>
-        <!-- (narrow screens only: the roles and layout controls take the details panel's place while open) -->
+        <!-- (narrow screens only, as Filters: the roles and layout controls take the details panel's place while open) -->
         <div class="box rand rand-person controls-toggle">
-          <button id="controlsBtn" type="button" aria-expanded="false" aria-controls="controls">Controls</button>
+          <button id="controlsBtn" type="button" aria-expanded="false" aria-controls="controls">Filters</button>
         </div>
       </div>
       <aside class="sidebar">
@@ -73,7 +73,7 @@
       </aside>
     </div>
     <!-- (phones held upright: the graph runs along the time axis, so it wants the screen sideways) -->
-    <div id="rotate" class="rotate" aria-live="polite"><p>Turn your phone on its side</p></div>
+    <div id="rotate" class="rotate" role="status"><p>Turn your phone sideways for a wider view of the timeline.</p><button type="button" id="rotateClose" aria-label="Dismiss">×</button></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

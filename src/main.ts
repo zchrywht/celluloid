@@ -19,10 +19,30 @@ import { corpusName, DB, getData, loadCardData, loadIndex } from "./library";
 import { isoGraph, isoKey, isWire, nextPick, picks, picksFor, starTarget } from "./model";
 import { MOBILE } from "./device";
 // ---------- boot ----------
+/** The stylesheet, once applied: the colors and fonts are read from it. (Chrome on a computer runs this script
+ *  only after it's in; Safari, and every browser on an iPhone, may run it first, which left every color empty: the
+ *  graph drawn black on black. Its link can even claim to be loaded by then, so this checks for the colors
+ *  themselves, every frame, and gives up waiting once the page has loaded.) */
+function stylesReady(): Promise<void> {
+  const applied = () => !!getComputedStyle(document.documentElement).getPropertyValue("--c-bg").trim();
+  if (applied()) return Promise.resolve();
+  return new Promise((done) => {
+    const tick = () => (applied() ? done() : requestAnimationFrame(tick));
+    window.addEventListener("load", () => done(), { once: true });
+    tick();
+  });
+}
 async function init() {
   performance.mark("load-start");
+  await stylesReady();
   restore();
   readColors();
+  // (the phone's note to turn it sideways: closed for the rest of the visit)
+  if (sessionStorage.getItem("rotateDismissed")) document.documentElement.classList.add("rotate-dismissed");
+  document.getElementById("rotateClose")?.addEventListener("click", () => {
+    document.documentElement.classList.add("rotate-dismissed");
+    sessionStorage.setItem("rotateDismissed", "1");
+  });
   readFonts();
   // (the canvas measures labels in these faces: redraw once they've arrived)
   document.fonts.ready.then(() => {
