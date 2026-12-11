@@ -1,9 +1,8 @@
-// The files the app loads, packed small, into site/<db>/ (which Vite serves and builds from; data/ keeps the full
-// files and every cache, none of which the browser needs).
-//   - films lose what the app never shows (overviews, taglines, genres, countries, tags, characters)
-//   - each film's credits become [person, type] index pairs into a table of people ([id, name]) and of types,
-//     instead of repeating everyone's id, name and role name on every credit (src/main.ts: unpack)
-//   - everything else is copied as is, minified
+// The files the app loads, into site/<db>/ (which Vite serves and builds from; data/ keeps the full files and
+// every cache, none of which the browser needs).
+//   - index.json: the library index the graphs are built from (scripts/index.mjs), worked out from movies,
+//     external, franchises, companies, runtimes and distributors, none of which ship
+//   - what only the card shows (imdb, posters, people, studios) is copied as is, minified
 // Run by `npm run dev` and `npm run build` (predev/prebuild), so site/ is never stale.
 // Usage: node scripts/pack.mjs   (every corpus in data/ with a movies.json)
 //        node scripts/pack.mjs --only blankcheck   (just these, comma-separated; any other corpus is cleared out
@@ -11,25 +10,10 @@
 import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, statSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT, DATA } from "./db.mjs";
+import { buildIndex } from "./index.mjs";
 
 const SITE = join(ROOT, "site");
-const FILES = ["movies", "external", "imdb", "companies", "runtimes", "posters", "people", "franchises", "studios", "distributors"];
-const UNSHOWN = ["overview", "tagline", "genres", "countries", "tags"];
-
-/** Pack a list of films in place; returns the tables their credits now point into. */
-function packFilms(films) {
-  const people = [], types = [];
-  const pi = new Map(), ti = new Map();
-  for (const f of films) {
-    for (const k of UNSHOWN) delete f[k];
-    f.people = (f.people ?? []).map((p) => {
-      if (!pi.has(p.id)) pi.set(p.id, people.push([p.id, p.name]) - 1);
-      if (!ti.has(p.type)) ti.set(p.type, types.push(p.type) - 1);
-      return [pi.get(p.id), ti.get(p.type)];
-    });
-  }
-  return { people, types };
-}
+const FILES = ["imdb", "posters", "people", "studios"];
 
 const flag = process.argv.indexOf("--only");
 const only = flag >= 0 ? new Set(process.argv[flag + 1].split(",")) : null;
@@ -41,25 +25,24 @@ if (!corpora.length) {
 }
 if (only && existsSync(SITE)) for (const db of readdirSync(SITE)) if (!only.has(db)) rmSync(join(SITE, db), { recursive: true, force: true });
 
-let total = 0, before = 0;
+let total = 0;
 for (const db of readdirSync(DATA)) {
   const dir = join(DATA, db);
   if (only && !only.has(db)) continue;
   if (!statSync(dir).isDirectory() || !existsSync(join(dir, "movies.json"))) continue;
   mkdirSync(join(SITE, db), { recursive: true });
+  // (the files the index replaced, left over from before it)
+  for (const old of ["movies", "external", "franchises", "companies", "runtimes", "distributors"]) rmSync(join(SITE, db, `${old}.json`), { force: true });
+  const index = JSON.stringify(buildIndex(dir));
+  writeFileSync(join(SITE, db, "index.json"), index);
+  total += index.length;
   for (const name of FILES) {
     const file = join(dir, `${name}.json`);
     if (!existsSync(file)) continue;
     const raw = readFileSync(file, "utf8");
-    const d = JSON.parse(raw);
-    if (name === "movies") d.credits = packFilms(d.movies);
-    if (name === "external" || name === "franchises") d.credits = packFilms(Object.values(d.films));
-    // (each director's filmography: only what the app reads from it)
-    if (name === "external") for (const dir of Object.values(d.directors ?? {})) for (const f of dir.films) for (const k of UNSHOWN) delete f[k];
-    const out = JSON.stringify(d);
+    const out = JSON.stringify(JSON.parse(raw));
     writeFileSync(join(SITE, db, `${name}.json`), out);
-    before += raw.length;
     total += out.length;
   }
 }
-console.log(`pack: site/ written, ${(before / 1e6).toFixed(1)} MB -> ${(total / 1e6).toFixed(1)} MB`);
+console.log(`pack: site/ written, ${(total / 1e6).toFixed(1)} MB`);

@@ -1,6 +1,6 @@
 import * as d3 from "d3";
 import {
-  buildGraph,
+  libraryGraph,
   chainLine,
   subgraph,
   ROLE_LABEL,
@@ -12,11 +12,11 @@ import {
   type Kind,
   type Line,
   type Link,
-  type RoleParams,
+  type Index,
   type YearSlot,
 } from "./graph";
 import { evalAt, tangents, tracePath as traceCurve } from "./curve";
-import type { Library, Movie } from "./types";
+import type { Movie } from "./types";
 import { companyFamily } from "./companies";
 import tips from "./tooltips.json";
 
@@ -46,21 +46,9 @@ const STYLE: Record<Kind, { order: number }> = {
 };
 const DRAW_ORDER = [...ROLES].sort((a, b) => STYLE[a].order - STYLE[b].order);
 
-/** Each role: shown on a film's graph to start with (`on`: the four main ones; the others, with + in the sidebar),
- *  and how many credits in it put someone in the library's graph at all (`min`). */
-const ROLE_RULES: Record<Kind, RoleParams> = {
-  director: { on: true, min: 3 },
-  writer: { on: true, min: 3 },
-  actor: { on: true, min: 3 },
-  producer: { on: true, min: 5 }, // producers are numerous: only those with 5+ films
-  cinematographer: { on: false, min: 3 },
-  editor: { on: false, min: 3 },
-  composer: { on: false, min: 3 },
-  production: { on: false, min: 3 },
-  costume: { on: false, min: 3 },
-  casting: { on: false, min: 5 }, // casting directors too: 5+ films
-  vfx: { on: false, min: 5 }, // VFX supervisors are numerous too: 5+ films
-};
+/** The roles a film's graph starts with (the others come in with + in the sidebar), and that Random picks from
+ *  when it isn't asked for a role. */
+const MAIN_ROLES = new Set<Kind>(["director", "writer", "actor", "producer"]);
 
 /** Which corpus to show: data/<db>/ (?db=blankcheck); see scripts/db.mjs. The default is set in vite.config.ts
  *  (the built site ships only the one corpus it defaults to). */
@@ -73,22 +61,20 @@ const DB = (() => {
 /** The physics controls' starting points (every new graph starts from them: see showLevel). */
 const SPREAD_DEFAULT = 55, STRAIGHT_DEFAULT = 50; // (both gauges half full)
 const settings = {
-  billing: 12, // fixed: acting credits count within the top 12 billed
-  billingWeight: true, // fixed: top billing pulls hardest
   /** the one physics control: tight (people's films pull together) to loose (unrelated films push apart) */
   tension: 75 - SPREAD_DEFAULT / 2, // how strongly each person's consecutive films pull together
   repulsion: (SPREAD_DEFAULT + 10) * 0.3, // how strongly unrelated films push each other apart
   straightness: STRAIGHT_DEFAULT, // the Stiffness control (0-100): how strongly each film is pulled onto the straight path between its line neighbors
   glow: true, // cel-style glow on lines and drop shadows on films
   studios: true, // production-company blobs behind the graph
-  external: 500, // fixed: directors' films not in the corpus show if they have at least this many TMDB votes
   dim: false,
   randomRole: "director", // the role "Random person" picks from ("" = anyone); every visit starts on director, as its first view is
 };
 
 type Target = { type: "film"; n: FilmNode } | { type: "line"; line: Line };
 
-let lib: Library;
+/** The corpus's name, from the index. */
+let corpusName: string | undefined;
 let graph: Graph;
 let years: YearSlot[] = [];
 let worldW = 1;
@@ -759,9 +745,7 @@ function focusOf(t: Target | null): Set<Line> {
  * What's isolated: a selection locks its lines in place; without one, hovering previews.
  * `emph` is the part of the isolated set under the cursor, drawn heavier.
  */
-/** Whether someone counts in a role: they have enough credits in it for a line (whatever their main role), or it's
- *  their main role (pinned people can have a line without qualifying). */
-// (a graph's people are in the role they were picked in, see picks; the overview's, in any role that's switched on)
+/** Whether someone is in a graph in a role (the role they were picked in, see picks). */
 const hasRole = (l: Line, k: Kind) => !isWire(l) && l.kind === k;
 
 /** A role hovered in the sidebar: every line of that role is highlighted, as if all were hovered at once. */
@@ -1426,7 +1410,7 @@ function draw() {
   const isoCo = isoCenter();
   const coFilms: Set<string> | null = // (by id: views copy nodes)
     isoCo?.type === "company"
-      ? new Set(companyFilmsAll(isoCo.name).map((n) => n.m.id))
+      ? new Set(companyFilms(isoCo.name).map((n) => n.m.id))
       : isoCo?.type === "line"
         ? new Set((graph.byPerson.get(isoCo.key)?.films ?? []).map((n) => n.m.id))
         : isoCo?.type === "film"
@@ -1656,7 +1640,7 @@ function draw() {
     // own films (only at rest: hovering or holding someone shows theirs instead)
     if (iso) {
       const center = iso.type === "film" ? graph.byFilm.get(iso.id) : undefined;
-      const company = iso.type === "company" ? new Set(companyFilmsAll(iso.name).map((n) => n.m.id)) : null;
+      const company = iso.type === "company" ? new Set(companyFilms(iso.name).map((n) => n.m.id)) : null;
       const titled = center
         ? graph.nodes.filter((n) => n !== center && n.lines.filter((l) => center.lines.includes(l)).length >= 2)
         : company
@@ -1758,18 +1742,15 @@ let homeView: d3.ZoomTransform | null = null;
 
 /** How many people may be named at once: grows with zoom (roughly with the area you're looking at). */
 function nameBudget() {
-  // (everyone's named: hiding some freed room nowhere useful. Only the overview, of the most prolific 150 or so,
-  // names a few, more as you zoom in.)
-  if (isoCenter()) return Infinity;
-  const z = Math.max(1, transform.k / fitK);
-  return Math.round(12 * Math.min(z, 6));
+  // (everyone's named: hiding some freed room nowhere useful)
+  return Infinity;
 }
 
 /**
  * People in order of relevance for naming:
  * - person isolation: how many films they share with that person, then how prolific they are
  * - film isolation: their tension weight on that film (role, billing), then how prolific they are
- * - landing: how prolific they are
+ * - otherwise: how prolific they are
  */
 function rankedLines(): Line[] {
   const iso = isoCenter();
@@ -1830,33 +1811,27 @@ function printStyle(size: number, z: number, color = colors.muted, strength = 0.
  * One company per film: its distributor (from Wikidata, see scripts/distributors.mjs), or failing that, of the
  * production companies it lists, the one with the most films in the library.
  */
-type DistFile = { byImdb: Record<string, { name: string }>; byTmdb: Record<string, { name: string }> };
 const studioOf = new Map<string, string>();
 /** Each film's distributor (from Wikidata, when one was reliable enough to use). */
 const distributorOf = new Map<string, string>();
-/** Production companies per TMDB id, for films whose record doesn't list them (scripts/posters.mjs). */
-let companiesByTmdb: Record<string, string[]> = {};
 /** IMDb id per TMDB id, for films whose record doesn't carry one (scripts/posters.mjs). */
 let imdbByTmdb: Record<string, string> = {};
-/** A film's production companies (from its record, or the TMDB list for films not in the corpus). */
-const productionOf = (m: Movie) => (m.studios?.length ? m.studios : m.tmdb ? (companiesByTmdb[m.tmdb] ?? []) : []);
+/** A film's production companies. */
+const productionOf = (m: Movie) => m.studios;
 
 /**
  * A studio's films on the chart: those it produced (names compared without case). Distribution isn't counted: it
- * shows as the zones, the same in every view. Built once per studio, from the full graph.
+ * shows as the zones, the same in every view. Built once, from the library.
  */
 const companyIndex = new Map<string, FilmNode[]>();
-let companyIndexGraph: Graph | null = null;
 function buildCompanyIndex() {
-  companyIndex.clear();
-  companyIndexGraph = fullGraph;
   const add = (name: string, n: FilmNode) => {
     const k = name.toLowerCase();
     const list = companyIndex.get(k);
     if (!list) companyIndex.set(k, [n]);
     else if (list[list.length - 1] !== n) list.push(n);
   };
-  for (const n of fullGraph.nodes) {
+  for (const n of library.nodes) {
     for (const name of new Set(productionOf(n.m).map(companyFamily))) if (name) add(name, n);
   }
 }
@@ -1864,48 +1839,28 @@ function buildCompanyIndex() {
  *  studios' (as companies, by name: see companyFilms), and are found by search and Random, not in the sidebar. */
 const franchises = new Map<string, Set<string>>();
 const isFranchise = (name: string) => franchises.has(name);
-type FranchiseFile = {
-  franchises: { name: string; films: string[] }[];
-  films: Record<string, ExternalFilm & { people: Movie["people"]; runtime?: number | null; poster?: string | null; imdb?: string | null; companies?: string[] }>;
-};
-function loadFranchises(f: FranchiseFile) {
-  for (const fr of f.franchises) franchises.set(fr.name, new Set(fr.films));
-  const have = new Set([...lib.movies, ...externals].map((m) => m.tmdb).filter(Boolean));
-  // (a franchise's or a listed studio's film, e.g. Happy Madison's, that's already here as a director's: always shown)
-  const always = new Set([...f.franchises.flatMap((fr) => fr.films), ...Object.keys(f.films)]);
-  for (const m of externals) if (m.tmdb && always.has(m.tmdb)) m.franchise = true;
-  for (const x of Object.values(f.films)) {
-    if (x.poster) posters[x.tmdb] ??= x.poster;
-    if (x.runtime) runtimes[x.tmdb] ??= x.runtime;
-    if (x.imdb) imdbByTmdb[x.tmdb] ??= x.imdb;
-    if (x.companies?.length) companiesByTmdb[x.tmdb] ??= x.companies;
-    if (have.has(x.tmdb) || !x.date) continue;
-    externals.push({
-      id: `tmdb:${x.tmdb}`, title: x.title, originalTitle: x.originalTitle !== x.title ? x.originalTitle : null,
-      year: +x.date.slice(0, 4), premiere: x.date, runtimeMin: x.runtime ?? null, rating: null, community: x.rating || null,
-      critic: null, genres: [], tags: [], countries: [], studios: [], people: x.people, overview: x.overview, tagline: null,
-      imdb: x.imdb ?? null, tmdb: x.tmdb, external: true, votes: x.votes, franchise: true, hasPoster: !!x.poster,
-      user: { played: false, playCount: 0, lastPlayed: null, favorite: false, progress: null },
-    });
-  }
-}
 /** Franchises with how many of their films are on the chart. */
 const franchiseList = () =>
-  [...franchises].map(([name, ids]) => ({ name, count: fullGraph.nodes.filter((n) => n.m.tmdb && ids.has(n.m.tmdb)).length })).filter((f) => f.count > 1);
+  [...franchises].map(([name]) => ({ name, count: companyFilms(name).length })).filter((f) => f.count > 1);
 
+/** A franchise's or studio's films (in release order). */
 function companyFilms(name: string): FilmNode[] {
   const fr = franchises.get(name);
-  if (fr) return fullGraph.nodes.filter((n) => !!n.m.tmdb && fr.has(n.m.tmdb));
-  if (companyIndexGraph !== fullGraph) buildCompanyIndex();
+  if (fr) {
+    let films = franchiseFilms.get(name);
+    if (!films) franchiseFilms.set(name, (films = library.nodes.filter((n) => !!n.m.tmdb && fr.has(n.m.tmdb))));
+    return films;
+  }
+  if (!companyIndex.size) buildCompanyIndex();
   return companyIndex.get(companyFamily(name).toLowerCase()) ?? [];
 }
+const franchiseFilms = new Map<string, FilmNode[]>();
 /** Whether a company is one you can go to (search, random, the Roles menu, links): see companyNames. */
-let listedCache: { graph: Graph; set: Set<string>; owners: Map<string, string> } | null = null;
+let listedCache: { set: Set<string>; owners: Map<string, string> } | null = null;
 function isListed(name: string) {
-  if (listedCache?.graph !== fullGraph) {
+  if (!listedCache) {
     const all = companyNames();
     listedCache = {
-      graph: fullGraph,
       set: new Set(all.filter((c) => c.listed || c.owner).map((c) => c.name.toLowerCase())),
       owners: new Map(all.filter((c) => c.owner).map((c) => [c.name.toLowerCase(), c.owner!])),
     };
@@ -1919,9 +1874,9 @@ function companyOwner(name: string): string | undefined {
 }
 /** Every company on the chart, by its most common spelling, with how many films. */
 function companyNames(): { name: string; count: number; directors: number; listed: boolean; owner?: string }[] {
-  if (companyIndexGraph !== fullGraph) buildCompanyIndex();
+  if (!companyIndex.size) buildCompanyIndex();
   const spell = new Map<string, Map<string, number>>();
-  for (const n of fullGraph.nodes)
+  for (const n of library.nodes)
     for (const name of new Set(productionOf(n.m).map(companyFamily)))
       if (name) {
         const k = name.toLowerCase();
@@ -1944,43 +1899,6 @@ function companyNames(): { name: string; count: number; directors: number; liste
     return { name: [...m].sort((a, b) => b[1] - a[1])[0][0], count: films.length, directors: per.size, listed, owner };
   });
 }
-function assignStudios(movies: Movie[], dist: DistFile | null) {
-  const count = new Map<string, number>();
-  // (counted and chosen by family: "Warner Bros. Pictures" and "Warner Bros. Entertainment" are one company here)
-  for (const m of movies) for (const s of new Set((m.studios ?? []).map(companyFamily))) count.set(s, (count.get(s) ?? 0) + 1);
-  const distOf = (m: Movie) => (m.imdb && dist?.byImdb[m.imdb]) || (m.tmdb && dist?.byTmdb[m.tmdb]) || null;
-  // a fallback production company takes the name of a distributor it matches, so films land together
-  // ("Warner Bros. Pictures" -> "Warner Bros. Entertainment", "TOHO" -> "Toho", "20th Century Fox" -> "20th Century Studios")
-  const STOP = new Set(["pictures", "picture", "films", "film", "entertainment", "studios", "studio", "distribution", "corporation", "company", "productions", "the", "international", "motion", "releasing", "inc", "ltd"]);
-  const words = (n: string) => n.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 1 && !STOP.has(w));
-  const distCount = new Map<string, number>();
-  for (const m of movies) {
-    const d = distOf(m);
-    if (d) distCount.set(d.name, (distCount.get(d.name) ?? 0) + 1);
-  }
-  const dists = [...distCount].sort((a, b) => b[1] - a[1]).map(([n]) => ({ n, w: words(n) })).filter((d) => d.w.length);
-  const alias = new Map<string, string>();
-  const canonical = (studio: string) => {
-    let a = alias.get(studio);
-    if (a === undefined) {
-      const w = new Set(words(studio));
-      a = dists.find((d) => d.w.every((x) => w.has(x)))?.n ?? studio;
-      alias.set(studio, a);
-    }
-    return a;
-  };
-  for (const m of movies) {
-    const d = distOf(m);
-    if (d) distributorOf.set(m.id, d.name);
-    let best: string | undefined = d ? companyFamily(d.name) : undefined;
-    if (!best) {
-      for (const s of (m.studios ?? []).map(companyFamily)) if (!best || count.get(s)! > count.get(best)!) best = s;
-      if (best) best = companyFamily(canonical(best));
-    }
-    if (best) studioOf.set(m.id, best);
-  }
-}
-
 /**
  * Production companies, only where they matter to a career: wherever someone made consecutive films with the
  * same company, those films get a soft round blob, joined by a band along that person's line, and blobs of the
@@ -2767,14 +2685,14 @@ function select(ts: Target[], details = true, picked?: Target) {
   if (!details) {
     // (shown by the caller)
   } else if (c) showDetails(c);
-  else panel.classList.remove("open"); // (an overview: nobody's page to go back to)
+  else panel.classList.remove("open"); // (nothing showing: nobody's page to go back to)
   requestDraw();
 }
 
 
 function personLink(_kind: Kind, id: string, name: string) {
   // (people whose roles are hidden are links too: following one switches their role on)
-  const l = fullGraph.byPerson.get(id) ?? everyone().byPerson.get(id);
+  const l = library.byPerson.get(id);
   return l ? `<a href="#" data-line="${l.key}" class="person">${esc(name)}</a>` : esc(name);
 }
 
@@ -2812,7 +2730,7 @@ function filmHtml(n: FilmNode) {
   // database (so every name listed can be followed)
   const RANK: Kind[] = ["director", "writer", "actor", "cinematographer", "editor", "composer", "production", "costume", "vfx", "casting", "producer"];
   const placed = new Set<string>();
-  const known = (id: string) => fullGraph.byPerson.has(id) || everyone().byPerson.has(id);
+  const known = (id: string) => library.byPerson.has(id);
   const byRole = new Map<Kind, { id: string; name: string }[]>();
   // a person with several roles on it goes under their main role if it's one of them (Andrew Lloyd Webber:
   // composer, though also writer and producer here), otherwise their highest-ranked one
@@ -2820,7 +2738,7 @@ function filmHtml(n: FilmNode) {
   for (const p of m.people) for (const k of RANK) if (p.type === ROLE_TYPE[k]) (rolesOn.get(p.id) ?? rolesOn.set(p.id, new Set()).get(p.id)!).add(k);
   const roleFor = (id: string) => {
     const mine = rolesOn.get(id)!;
-    const main = (fullGraph.byPerson.get(id) ?? everyone().byPerson.get(id))?.kind;
+    const main = library.byPerson.get(id)?.kind;
     if (mine.has("director") && !known(id)) return "director"; // (someone not in the database: shown as director)
     return main && mine.has(main) && main !== "producer" ? main : RANK.find((k) => mine.has(k))!;
   };
@@ -2891,7 +2809,7 @@ function strip(kind: "seen" | "unseen" | "missing") {
 
 /** A franchise's panel: its name, years and watched tally, and its films in order (oldest first, as a series). */
 function franchiseHtml(name: string) {
-  const films = [...companyFilmsAll(name)].sort((a, b) => a.t - b.t);
+  const films = [...companyFilms(name)].sort((a, b) => a.t - b.t);
   const watched = films.filter((n) => n.m.user.played && !n.m.external).length;
   const y0 = films[0]?.year, y1 = films[films.length - 1]?.year;
   return `
@@ -2928,7 +2846,7 @@ const logoUrl = (logo: string) =>
  *  watched tally; below, Wikipedia's summary and the films it made, newest first. */
 function companyHtml(name: string) {
   if (isFranchise(name)) return franchiseHtml(name);
-  const films = [...companyFilmsAll(name)].sort((a, b) => b.t - a.t);
+  const films = [...companyFilms(name)].sort((a, b) => b.t - a.t);
   const watched = films.filter((n) => n.m.user.played && !n.m.external).length;
   const info = studioInfo[companyFamily(name).toLowerCase()];
   const years = info?.founded ? `${info.founded} – ${info.dissolved ?? ""}` : "";
@@ -3008,7 +2926,7 @@ function lineHtml(l: Line) {
       ${films
         .map((n) => {
           const roles = (l.roles.get(n.m.id) ?? [l.kind]).map((k) => ROLE_LABEL[k]).join(", ");
-          return `<dt>${n.year}</dt><dd>${strip(n.m.user.played && !n.m.external ? "seen" : "unseen")}${fullGraph.byFilm.has(n.m.id) ? `<a href="#" class="person" data-film="${n.m.id}">${esc(n.m.title)}</a>` : esc(n.m.title)}${multi ? ` <span class="role">${esc(roles)}</span>` : ""}</dd>`;
+          return `<dt>${n.year}</dt><dd>${strip(n.m.user.played && !n.m.external ? "seen" : "unseen")}${library.byFilm.has(n.m.id) ? `<a href="#" class="person" data-film="${n.m.id}">${esc(n.m.title)}</a>` : esc(n.m.title)}${multi ? ` <span class="role">${esc(roles)}</span>` : ""}</dd>`;
         })
         .join("")}
     </dl>
@@ -3359,7 +3277,8 @@ canvas.addEventListener("dblclick", (e) => {
 // Re-simulate a subgraph around one film or person (see isolateGraph in graph.ts). The full graph keeps its own
 // positions while you're isolated. Isolations nest as a breadcrumb trail, and the trail lives in the URL so
 // browser Back/Forward step through it.
-let fullGraph: Graph; // everyone who qualifies; isolations are built from this
+/** The library as one graph (see libraryGraph): every graph shown is cut from it. */
+let library: Graph;
 /** What shows when there's no graph to show (nothing in the library at all). */
 const emptyGraph = (): Graph => ({ nodes: [], lines: [], links: [], byFilm: new Map(), byPerson: new Map() });
 /** How many recent views are kept (shown at the top, and remembered in the link). */
@@ -3370,21 +3289,11 @@ const isoKey = (c: IsoCenter) =>
   c.type === "film" ? `film=${c.id}` : c.type === "company" ? `company=${encodeURIComponent(c.name)}` : `person=${encodeURIComponent(c.key)}`;
 const isoCenter = () => trail[trail.length - 1] ?? null;
 const toIso = (t: Target): IsoCenter => (t.type === "film" ? { type: "film", id: t.n.m.id } : { type: "line", key: t.line.key });
-const personLine = (key: string) => fullGraph.byPerson.get(key) ?? everyone().byPerson.get(key);
+const personLine = (key: string) => library.byPerson.get(key);
 const isoExists = (c: IsoCenter) =>
   c.type === "film" ? !!isoGraph(c) : c.type === "company" ? companyFilms(c.name).length > 0 || !!isoGraph(c) : !!personLine(c.key);
 const isoName = (c: IsoCenter) =>
   c.type === "film" ? filmNode(c.id)!.m.title : c.type === "company" ? studioLabel(c.name) : personLine(c.key)!.name;
-
-/** The full graph for the current settings. */
-function buildFull() {
-  fullGraph = buildGraph(allMovies(), {
-    roles: ROLE_RULES,
-    billing: settings.billing,
-    billingWeight: settings.billingWeight,
-    pinned: pinnedPeople,
-  });
-}
 
 /** Display the graph for the end of the trail and simulate it. */
 function showLevel(push: boolean) {
@@ -3558,11 +3467,11 @@ function renderResults() {
     return;
   }
   // (everyone, including people whose roles are hidden: choosing one switches their role on)
-  const lines = everyone().lines
+  const lines = library.lines
     .filter((l) => l.name.toLowerCase().includes(s))
     .sort((a, b) => +b.name.toLowerCase().startsWith(s) - +a.name.toLowerCase().startsWith(s) || b.films.length - a.films.length)
     .slice(0, 8);
-  const films = fullGraph.nodes
+  const films = library.nodes
     .filter((n) => n.m.title.toLowerCase().includes(s) || n.m.originalTitle?.toLowerCase().includes(s))
     .slice(0, 6);
   // companies with 5+ films on the chart (studios, distributors, production companies)
@@ -3585,7 +3494,7 @@ function renderResults() {
     ? matches
         .map((m, i) =>
           m.type === "company"
-            ? `<li data-i="${i}" class="${i === active ? "active" : ""}"><i class="dot co"></i>${esc(m.name)} <small>${m.owner ? `→ ${esc(everyone().byPerson.get(m.owner)?.name ?? "director")}` : `${m.franchise ? "Franchise" : "Studio"} · ${m.count} films`}</small></li>`
+            ? `<li data-i="${i}" class="${i === active ? "active" : ""}"><i class="dot co"></i>${esc(m.name)} <small>${m.owner ? `→ ${esc(library.byPerson.get(m.owner)?.name ?? "director")}` : `${m.franchise ? "Franchise" : "Studio"} · ${m.count} films`}</small></li>`
             : m.type === "line"
             ? `<li data-i="${i}" class="${i === active ? "active" : ""}">${swatch(m.line.kind)}${esc(m.line.name)} <small>${ROLE_LABEL[m.line.kind]} · ${m.line.films.length} films</small></li>`
             : `<li data-i="${i}" class="${i === active ? "active" : ""}"><i class="dot"></i>${esc(m.n.m.title)} <small>${m.n.year}</small></li>`,
@@ -3643,61 +3552,10 @@ function restore() {
   }
 }
 
-/**
- * Everyone who'd have a line with every role switched on: search and the panels' links find people through this,
- * so a person whose roles are hidden can still be found (choosing them switches their role on: see goPerson).
- */
-let everyoneGraph: Graph | null = null;
-let everyoneKey = "";
-function everyone(): Graph {
-  const key = `${settings.billing}|${allMovies().length}`;
-  if (!everyoneGraph || everyoneKey !== key) {
-    const roles = Object.fromEntries(ROLES.map((k) => [k, { ...ROLE_RULES[k], on: true }])) as typeof ROLE_RULES;
-    everyoneGraph = buildGraph(allMovies(), { roles, billing: settings.billing, billingWeight: settings.billingWeight, pinned: pinnedPeople });
-    everyoneKey = key;
-  }
-  return everyoneGraph;
-}
-
 /** Go to a person's graph. */
 function goPerson(key: string) {
   if (personLine(key)) isolateIso({ type: "line", key });
 }
-
-/**
- * Build the graphs afresh for the current settings and show the current view again. `url`: a settings change
- * adds a history entry ("push", so Back undoes it), others just update the current one; "none" when it's Back
- * or Forward itself that changed them.
- */
-function rebuild(url: "push" | "replace" | "none" = "replace", simulate = true) {
-  const prevY = new Map(graph?.nodes.map((n) => [n.m.id, n.y]));
-  const heldKeys = held.map((t) => (t.type === "film" ? t.n.m.id : t.line.key));
-  buildFull();
-  // views that no longer exist (e.g. a film whose only people's roles were just switched off) drop out of the history;
-  // if none is left, somewhere new at random (never the bare overview, with no history and no warm-up)
-  const had = trail.length;
-  trail = trail.filter(isoExists);
-  if (had && !trail.length && fullGraph.lines.length) {
-    const t = randomStart();
-    if (t) trail = [toIso(t)];
-  }
-  const c = isoCenter();
-  graph = (c && isoGraph(c)) || emptyGraph();
-  cancelHover();
-  select(
-    heldKeys.flatMap((k): Target[] => {
-      const again = graph.byFilm.get(k) ?? graph.byPerson.get(k);
-      return !again ? [] : "m" in again ? [{ type: "film", n: again }] : [{ type: "line", line: again }];
-    }),
-    false, // (the view's page is shown below)
-  );
-  if (simulate) startSimulation(prevY);
-  updateRoleCounts();
-  renderTrail();
-  showDetails(isoCenter());
-  if (url !== "none") writeHash(url === "push");
-}
-
 
 const hasData = new Map<Kind, boolean>();
 /** A role as a lowercase noun, plural unless n is 1. */
@@ -3706,27 +3564,8 @@ function roleNoun(k: Kind, n: number): string {
   return n === 1 ? w : w + "s";
 }
 
-/** Whether k is the one role switched on. */
-/** A franchise's or studio's films, everyone on them whatever roles are on (companyFilms: only those someone's on
- *  with the roles that are). */
-function companyFilmsAll(name: string): FilmNode[] {
-  // (cached per everyone-on graph: drawing asks every frame)
-  const ev = everyone();
-  if (allFilmsCache.ev !== ev) allFilmsCache = { ev, by: new Map() };
-  let out = allFilmsCache.by.get(name);
-  if (!out) {
-    const fr = franchises.get(name);
-    const fam = companyFamily(name).toLowerCase();
-    out = fr
-      ? ev.nodes.filter((n) => !!n.m.tmdb && fr.has(n.m.tmdb))
-      : ev.nodes.filter((n) => productionOf(n.m).some((p) => companyFamily(p).toLowerCase() === fam));
-    allFilmsCache.by.set(name, out);
-  }
-  return out;
-}
-let allFilmsCache: { ev: Graph | null; by: Map<string, FilmNode[]> } = { ev: null, by: new Map() };
-/** A film by id: in the graph of the roles switched on, else (nobody on it in those) the everyone-on one. */
-const filmNode = (id: string) => fullGraph.byFilm.get(id) ?? everyone().byFilm.get(id);
+/** A film by id. */
+const filmNode = (id: string) => library.byFilm.get(id);
 
 // ---------- who's shown: picked per role, by how connected they are (the role-counts experiment) ----------
 // Connected means through the graph's own films (a studio's or franchise's, a person's, or the film itself): in
@@ -3745,7 +3584,7 @@ const MAX_PEOPLE = 50;
  *  on its own films; their main role, if on none), and how many of its own films they're on. */
 type Cand = { l: Line; role: Kind; own: number };
 type Ranking = { cands: Map<string, Cand>; byRole: Map<Kind, Cand[]>; own: Set<string>; initial: string[]; subject?: Line };
-let rankCache: { ev: Graph | null; by: Map<string, Ranking> } = { ev: null, by: new Map() };
+const rankCache = new Map<string, Ranking>();
 const careerOf = (l: Line) => (l.extra ? [...l.films, ...l.extra] : l.films);
 /** How connected someone is to a graph, as one number to sort by: on the most of its own films, then by role (see
  *  ROLE_PRECEDENCE), then on the most of its unlabeled ones, then (a tie, even at none: say, the only way to a film
@@ -3764,17 +3603,16 @@ function roleOn(l: Line, ids: Iterable<string>): Kind {
 }
 /** Everyone on a graph's own films (see Cand), and whom it starts with. */
 function ranking(c: IsoCenter): Ranking {
-  const ev = everyone();
-  if (rankCache.ev !== ev) rankCache = { ev, by: new Map() };
+  const ev = library;
   const key = isoKey(c);
-  const hit = rankCache.by.get(key);
+  const hit = rankCache.get(key);
   if (hit) return hit;
   let subject: Line | undefined;
   let ownIds: string[] = [];
   if (c.type === "line") {
     subject = ev.byPerson.get(c.key);
     if (subject) ownIds = careerOf(subject).map((n) => n.m.id);
-  } else if (c.type === "company") ownIds = companyFilmsAll(c.name).map((n) => n.m.id);
+  } else if (c.type === "company") ownIds = companyFilms(c.name).map((n) => n.m.id);
   else if (ev.byFilm.has(c.id)) ownIds = [c.id];
   const own = new Set(ownIds);
   const on = new Map<Line, string[]>();
@@ -3782,7 +3620,7 @@ function ranking(c: IsoCenter): Ranking {
   const cands = new Map<string, Cand>();
   for (const [l, ids] of on) cands.set(l.key, { l, role: roleOn(l, ids), own: ids.length });
   let initial: string[] = [];
-  if (c.type === "film") initial = [...cands.values()].filter((x) => ROLE_RULES[x.role].on).map((x) => x.l.key).slice(0, MAX_PEOPLE);
+  if (c.type === "film") initial = [...cands.values()].filter((x) => MAIN_ROLES.has(x.role)).map((x) => x.l.key).slice(0, MAX_PEOPLE);
   else {
     // then one at a time: on the most own films, then by role (see ROLE_PRECEDENCE), then the most unlabeled films
     // of those picked so far, then the most prolific
@@ -3825,7 +3663,7 @@ function ranking(c: IsoCenter): Ranking {
   for (const x of cands.values()) byRole.get(x.role)!.push(x);
   for (const list of byRole.values()) list.sort((a, b) => b.own - a.own);
   const out = { cands, byRole, own, initial, subject };
-  rankCache.by.set(key, out);
+  rankCache.set(key, out);
   return out;
 }
 
@@ -3854,7 +3692,7 @@ const sharedCache = new WeakMap<Graph, Shared>();
 function sharedFilms(g: Graph, own: Set<string>): Shared {
   const hit = sharedCache.get(g);
   if (hit) return hit;
-  const ev = everyone();
+  const ev = library;
   const out = new Map<string, number>(), held = new Map<string, number>();
   for (const n of g.nodes) {
     if (own.has(n.m.id)) continue;
@@ -3870,7 +3708,7 @@ function sharedFilms(g: Graph, own: Set<string>): Shared {
  *  none of its own films: by their main role). */
 type PoolCand = Cand & { score: number; links: number };
 function pool(c: IsoCenter, k: Kind, g: Graph = graph): PoolCand[] {
-  const p = picks(c), r = ranking(c), ev = everyone();
+  const p = picks(c), r = ranking(c), ev = library;
   const taken = new Set([...p.by.values()].flat());
   if (r.subject) taken.add(r.subject.key);
   const sh = sharedFilms(g, r.own);
@@ -3902,7 +3740,7 @@ function linkCount(c: IsoCenter, key: string, cand?: PoolCand): { n: number; ext
 /** A role's picks, least connected last (by own films, then unlabeled ones shared with someone else in the graph,
  *  then the least prolific). */
 const sortPicks = (c: IsoCenter, keys: string[]) => {
-  const r = ranking(c), sh = sharedFilms(graph, r.own), ev = everyone();
+  const r = ranking(c), sh = sharedFilms(graph, r.own), ev = library;
   const score = (key: string) => {
     const l = ev.byPerson.get(key);
     return l ? connScore(r.cands.get(key)?.own ?? 0, r.cands.get(key)?.role ?? l.kind, sh.held.get(key) ?? 0, l) : 0;
@@ -3965,7 +3803,7 @@ function nextPick(c: IsoCenter, k: Kind, g: Graph = graph): { cand: PoolCand } |
  * people picked in each role (see picks), each in that role.
  */
 function isoGraph(c: IsoCenter): Graph | null {
-  const ev = everyone();
+  const ev = library;
   const r = ranking(c), p = picks(c);
   const lines: Line[] = [];
   if (c.type === "line") {
@@ -3977,7 +3815,7 @@ function isoGraph(c: IsoCenter): Graph | null {
       const l = ev.byPerson.get(key);
       if (l) lines.push(l.kind === k ? l : { ...l, kind: k });
     }
-  const extra = c.type === "company" ? companyFilmsAll(c.name) : c.type === "film" ? [ev.byFilm.get(c.id)].filter((n): n is FilmNode => !!n) : [];
+  const extra = c.type === "company" ? companyFilms(c.name) : c.type === "film" ? [ev.byFilm.get(c.id)].filter((n): n is FilmNode => !!n) : [];
   if (!lines.length && !extra.length) return null;
   const subj = r.subject;
   const g = subgraph(ev, lines, (l) => (l.key === subj?.key && l.extra ? [...l.films, ...l.extra].sort((a, b) => a.t - b.t) : l.films), extra);
@@ -3998,7 +3836,7 @@ function addWire(g: Graph) {
 function updateRoleCounts() {
   // the studio box: the studio whose view this is (with its film count), else how many are in its menu
   const co = document.getElementById("companyCount"), coLabel = document.getElementById("companyLabel");
-  if (co && coLabel && fullGraph) {
+  if (co && coLabel && library) {
     const c = isoCenter();
     const cur = c?.type === "company" && !isFranchise(c.name) ? companyNames().find((x) => x.name === c.name) : undefined;
     // (the one showing: "Studio:" underlined before its name)
@@ -4007,7 +3845,7 @@ function updateRoleCounts() {
   }
   // the franchise box likewise
   const fr = document.getElementById("franchiseCount"), frLabel = document.getElementById("franchiseLabel");
-  if (fr && frLabel && fullGraph) {
+  if (fr && frLabel && library) {
     const c = isoCenter();
     const all = franchiseList();
     const cur = c?.type === "company" ? all.find((x) => x.name === c.name) : undefined;
@@ -4017,7 +3855,7 @@ function updateRoleCounts() {
   // each role's count is about the current view: for a role that's on, how many of its people have a line here;
   // for one that's off, how many people switching it on would add, as "+N" (see wouldAdd)
   for (const k of ROLES) {
-    if (!hasData.has(k)) hasData.set(k, lib.movies.some((m) => m.people.some((p) => p.type === ROLE_TYPE[k])));
+    if (!hasData.has(k)) hasData.set(k, library.nodes.some((n) => !n.m.external && n.m.people.some((p) => p.type === ROLE_TYPE[k])));
     const el = document.querySelector<HTMLElement>(`[data-count="${k}"]`)!;
     el.classList.toggle("nodata", !hasData.get(k));
     if (!hasData.get(k)) {
@@ -4086,7 +3924,7 @@ function repick() {
 function lastPick(c: IsoCenter, k: Kind): Line | null {
   const keys = sortPicks(c, [...picks(c).by.get(k)!]);
   const key = keys[keys.length - 1];
-  return key ? (everyone().byPerson.get(key) ?? null) : null;
+  return key ? (library.byPerson.get(key) ?? null) : null;
 }
 
 function buildRoleRows() {
@@ -4323,7 +4161,7 @@ function updateHint() {
     };
     let tpl = H.film;
     if (c?.type === "company") {
-      const own = companyFilmsAll(c.name).some((n) => n.m.id === m.id);
+      const own = companyFilms(c.name).some((n) => n.m.id === m.id);
       tpl = isFranchise(c.name) ? (own ? H.filmOwnFranchise : H.filmFranchise) : own ? H.filmOwnStudio : H.filmStudio;
     } else if (c?.type === "film") tpl = H.filmFilm;
     else if (c?.type === "line") {
@@ -4495,14 +4333,14 @@ function bindControls() {
   // there are to pick from (as the studio menu has its films), counted when it opens
   const pool = (k: string) =>
     k === "film"
-      ? fullGraph.nodes.filter((n) => !n.m.external && n.lines.length >= 4).length
+      ? library.nodes.filter(pickableFilm).length
       : k === "company"
         ? companyNames().filter((c) => c.listed).length
         : k === "franchise"
           ? franchiseList().length
         : k
-          ? everyone().lines.filter((l) => l.credits[k as Kind] >= 3).length // (a role that's off is switched on to pick)
-          : fullGraph.lines.filter((l) => l.total >= 3).length;
+          ? library.lines.filter((l) => l.credits[k as Kind] >= 3).length
+          : library.lines.filter((l) => MAIN_ROLES.has(l.kind) && l.total >= 3).length;
   const fillRoleMenu = () =>
     ["film", "", ...ROLES, "company", "franchise"]
       .map((k) => `<li><button type="button" data-pick="${k}">${roleName(k)}<span class="n">${pool(k)}</span></button></li>`)
@@ -4584,10 +4422,12 @@ function randomViable(all: Target[]): Target | null {
   }
   return pool[Math.floor(Math.random() * pool.length)];
 }
+/** A film Random can pick: one in the corpus with four or more people on it in the main roles. */
+const pickableFilm = (n: FilmNode) => !n.m.external && n.lines.filter((l) => MAIN_ROLES.has(l.kind)).length >= 4;
 /** A film with a few people on it, or someone with a career here, at random. */
 function randomFilm(): Target | null {
   const cur = isoCenter();
-  const films = fullGraph.nodes.filter((n) => !n.m.external && n.lines.length >= 4 && !(cur?.type === "film" && cur.id === n.m.id));
+  const films = library.nodes.filter((n) => pickableFilm(n) && !(cur?.type === "film" && cur.id === n.m.id));
   return randomViable(films.map((n) => ({ type: "film", n })));
 }
 /** Someone with a career here; with a role, someone with 3+ credits in it. */
@@ -4596,7 +4436,7 @@ function randomPerson(role?: Kind): Target | null {
   // (never the person already showing: picking them again would look like nothing happened)
   // (only people with 3+ covered films: lines can come from uncovered films alone, but random picks don't)
   // (with a role: anyone with 3+ films in it; without, anyone in the roles shown by default with 3+ films)
-  const people = everyone().lines.filter((l) => (role ? l.credits[role] >= 3 : ROLE_RULES[l.kind].on && l.total >= 3) && !(cur?.type === "line" && cur.key === l.key));
+  const people = library.lines.filter((l) => (role ? l.credits[role] >= 3 : MAIN_ROLES.has(l.kind) && l.total >= 3) && !(cur?.type === "line" && cur.key === l.key));
   // (never someone whose graph would be just them)
   return randomViable(people.map((line) => ({ type: "line", line })));
 }
@@ -4604,11 +4444,11 @@ function randomPerson(role?: Kind): Target | null {
 /** Where a visit starts when the link names nowhere: someone who's mainly a director, with 3+ films here
  *  (anyone, if there are none). */
 function randomStart(): Target | null {
-  const ds = fullGraph.lines.filter((l) => l.kind === "director" && l.credits.director >= 3);
+  const ds = library.lines.filter((l) => l.kind === "director" && l.credits.director >= 3);
   return ds.length ? randomViable(ds.map((line) => ({ type: "line", line }))) : randomPerson();
 }
 
-const initialHash = location.hash; // captured before the first rebuild clears the selection
+const initialHash = location.hash; // (captured before showing a graph rewrites it)
 function restoreSelection() {
   const h = parseHash(initialHash);
   trail = h.trail.filter(isoExists).slice(-RECENT);
@@ -4617,109 +4457,20 @@ function restoreSelection() {
     const t = randomStart();
     if (t) trail = [toIso(t)];
   }
-  if (trail.length) showLevel(false);
-  else {
-    startSimulation(new Map());
-    fitAll();
-  }
-}
-
-// ---------- films not in the library ----------
-// Directors' complete filmographies from TMDB (scripts/tmdb-directors.mjs -> data/external.json).
-type ExternalFilm = { tmdb: string; title: string; originalTitle: string; date: string | null; overview: string | null; votes: number; rating: number };
-type ExternalFile = {
-  directors: Record<string, { name: string; films: ExternalFilm[]; pinned?: boolean }>;
-  /** full credits per missing film (people use Jellyfin ids where the name matched, else "tmdb-<id>") */
-  films?: Record<string, ExternalFilm & { people: { id: string; name: string; type: string }[] }>;
-  /** pinned directors' regular collaborators, shown like the directors themselves */
-  pinnedPeople?: string[];
-};
-let externals: Movie[] = [];
-/** people shown even though the corpus has few or none of their films: pinned directors (external.json marks them
- *  `pinned`) and their regular collaborators (`pinnedPeople`) */
-const pinnedPeople = new Set<string>();
-
-/** Directors' films not in the corpus that are major for them, whatever their vote count: at least a fifth of the
- *  votes of the director's own best known film (and 50 at least). A flat count (settings.external) left out the
- *  smaller, often non-American directors' key films, e.g. Mike Leigh's Topsy-Turvy. */
-const notableExternal = new Set<string>();
-function loadExternals(ext: ExternalFile) {
-  const have = new Set(lib.movies.map((m) => m.tmdb).filter(Boolean));
-  const today = new Date().toISOString().slice(0, 10);
-  // (forthcoming films count, with a release date up to six months ahead: notable, though few have voted yet)
-  const horizon = new Date(Date.now() + 182 * 864e5).toISOString().slice(0, 10);
-  const byId = new Map<string, Movie>();
-  for (const id of ext.pinnedPeople ?? []) pinnedPeople.add(id);
-  for (const [personId, d] of Object.entries(ext.directors)) {
-    if (d.pinned) pinnedPeople.add(personId);
-    const top = Math.max(0, ...d.films.map((f) => f.votes ?? 0));
-    for (const f of d.films)
-      if ((f.votes ?? 0) >= Math.max(50, Math.min(settings.external, top * 0.2)) || (f.date && f.date > today && f.date <= horizon))
-        notableExternal.add(f.tmdb);
-    for (const f of d.films) {
-      if (have.has(f.tmdb) || !f.date || f.date > horizon) continue;
-      let m = byId.get(f.tmdb);
-      if (!m)
-        byId.set(
-          f.tmdb,
-          (m = {
-            id: `tmdb:${f.tmdb}`,
-            title: f.title,
-            originalTitle: f.originalTitle !== f.title ? f.originalTitle : null,
-            year: +f.date.slice(0, 4),
-            premiere: f.date,
-            runtimeMin: null,
-            rating: null,
-            community: f.rating || null,
-            critic: null,
-            genres: [],
-            tags: [],
-            countries: [],
-            studios: [],
-            people: [],
-            overview: f.overview,
-            tagline: null,
-            imdb: null,
-            tmdb: f.tmdb,
-            external: true,
-            votes: f.votes,
-            hasPoster: false,
-            user: { played: false, playCount: 0, lastPlayed: null, favorite: false, progress: null },
-          }),
-        );
-      const full = ext.films?.[f.tmdb];
-      if (full) m.people = full.people; // full credits: connects to everyone's lines
-      else if (!m.people.some((p) => p.id === personId)) m.people.push({ id: personId, name: d.name, type: "Director" });
-    }
-  }
-  externals = [...byId.values()];
-}
-
-/** Shorts (40 minutes or less, the Academy's line) stay out of the graph. */
-let runtimes: Record<string, number> = {};
-const SHORT_MAX = 40;
-const isShort = (m: Movie) => {
-  const min = m.runtimeMin ?? (m.tmdb ? runtimes[m.tmdb] : undefined);
-  return !!min && min <= SHORT_MAX;
-};
-
-/** The corpus plus directors' other films with at least the chosen number of TMDB votes, without shorts. */
-function allMovies(): Movie[] {
-  // (franchise films are always on: a franchise's view is all of it)
-  const ext = externals.filter((m) => m.franchise || (settings.external >= 0 && ((m.votes ?? 0) >= settings.external || notableExternal.has(m.tmdb!))));
-  return [...lib.movies, ...ext].filter((m) => !isShort(m));
+  showLevel(false); // (with nothing to show, if there's nobody to start on at all)
 }
 
 // ---------- boot ----------
-/** Films' credits as site/ ships them (scripts/pack.mjs: [person, type] index pairs into tables of people and
- *  types) turned back into { id, name, type }. Files without the tables (data/ served as is) pass through. */
-type Packed = { credits?: { people: [string, string][]; types: string[] } };
-function unpack(d: Packed | null, films: (d: any) => { people: unknown }[]) {
-  if (!d?.credits) return d;
-  const { people, types } = d.credits;
-  for (const f of films(d)) f.people = (f.people as [number, number][]).map(([p, t]) => ({ id: people[p][0], name: people[p][1], type: types[t] }));
-  delete d.credits;
-  return d;
+/** The library graph, and what the panels and zones read per film, from the index. */
+function loadIndex(ix: Index) {
+  corpusName = ix.name;
+  library = libraryGraph(ix);
+  for (const fr of ix.franchises) franchises.set(fr.name, new Set(fr.films));
+  for (const f of ix.films) {
+    if (f.studio) studioOf.set(f.id, f.studio);
+    if (f.dist) distributorOf.set(f.id, f.dist);
+    if (f.poster && f.tmdb) posters[f.tmdb] ??= f.poster;
+  }
 }
 
 /** One of the corpus's files (null if it's missing or broken). */
@@ -4741,32 +4492,20 @@ async function init() {
   });
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", readColors);
   try {
-    // every file the graph needs at once (only movies.json is required); then each loaded in the order they depend
-    // on. What only the card shows (imdb, posters, people, studios) follows once the graph is up: on a phone that's
-    // a fifth of the download not standing between the page and its graph.
-    const [movies, ext, co, rt, frs, dist] = await Promise.all(["movies", "external", "companies", "runtimes", "franchises", "distributors"].map(getData));
-    if (!movies) throw new Error(`no ${DB}/movies.json`);
-    unpack(movies, (d) => d.movies);
-    unpack(ext, (d) => Object.values(d.films));
-    unpack(frs, (d) => Object.values(d.films));
-    lib = movies;
-    if (ext) loadExternals(ext);
-    if (co) companiesByTmdb = co;
-    if (rt) runtimes = rt;
-    if (frs) loadFranchises(frs);
-    assignStudios([...lib.movies, ...externals], dist);
+    // the library index (scripts/index.mjs): everything the graphs need, in one file. What only the card shows
+    // (imdb, posters, people, studios) follows once the graph is up.
+    const ix: Index | null = await getData("index");
+    if (!ix) throw new Error(`no ${DB}/index.json`);
+    loadIndex(ix);
     performance.mark("data-ready");
   } catch (e) {
     console.error(e); // (don't swallow it: a failure here leaves the page without a graph or working controls)
-    $<HTMLInputElement>("q").placeholder = `Couldn’t load data/${DB}/movies.json`;
+    $<HTMLInputElement>("q").placeholder = `Couldn’t load ${DB}/index.json`;
     return;
   }
-  if (lib.name) document.title = `Antimony · ${lib.name}`;
+  if (corpusName) document.title = `Antimony · ${corpusName}`;
   bindControls();
   resize();
-  // (not simulated yet: the view restoreSelection opens is simulated instead; the whole corpus's overview, the
-  // slowest of all to solve, only if that's what it opens)
-  rebuild("replace", false);
   d3.select(canvas).call(zoom).on("dblclick.zoom", null);
   restoreSelection();
   performance.mark("graph-ready");

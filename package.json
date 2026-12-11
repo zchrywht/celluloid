@@ -3,17 +3,17 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "pack": "node scripts/pack.mjs",
-    "predev": "node scripts/pack.mjs",
+    "pack": "node --experimental-strip-types --no-warnings scripts/pack.mjs",
+    "predev": "node --experimental-strip-types --no-warnings scripts/pack.mjs",
     "dev": "vite",
-    "prebuild": "node scripts/pack.mjs --only blankcheck",
+    "prebuild": "node --experimental-strip-types --no-warnings scripts/pack.mjs --only blankcheck",
     "build": "tsc --noEmit && vite build",
     "deploy": "npm run build && node scripts/deploy.mjs",
-    "sync": "node scripts/sync.mjs && node scripts/tmdb.mjs && node scripts/pack.mjs",
-    "sync:meta": "node scripts/sync.mjs --no-images && node scripts/tmdb.mjs && node scripts/pack.mjs",
-    "sync:tmdb": "node scripts/tmdb.mjs && node scripts/pack.mjs",
-    "sync:dist": "node scripts/distributors.mjs && node scripts/pack.mjs",
-    "sync:blankcheck": "node scripts/blankcheck.mjs && node scripts/tmdb-directors.mjs --db blankcheck && node scripts/distributors.mjs --db blankcheck && node scripts/pack.mjs"
+    "sync": "node scripts/sync.mjs && node scripts/tmdb.mjs && node --experimental-strip-types --no-warnings scripts/pack.mjs",
+    "sync:meta": "node scripts/sync.mjs --no-images && node scripts/tmdb.mjs && node --experimental-strip-types --no-warnings scripts/pack.mjs",
+    "sync:tmdb": "node scripts/tmdb.mjs && node --experimental-strip-types --no-warnings scripts/pack.mjs",
+    "sync:dist": "node scripts/distributors.mjs && node --experimental-strip-types --no-warnings scripts/pack.mjs",
+    "sync:blankcheck": "node scripts/blankcheck.mjs && node scripts/tmdb-directors.mjs --db blankcheck && node scripts/distributors.mjs --db blankcheck && node --experimental-strip-types --no-warnings scripts/pack.mjs"
   },
   "devDependencies": {
     "@types/d3": "^7.4.3",

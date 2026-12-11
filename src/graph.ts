@@ -1,5 +1,5 @@
 import type { SimulationNodeDatum } from "d3";
-import type { Movie } from "./types";
+import type { Movie, Person } from "./types";
 
 /** Roles in four families (each drawn in shades of one hue): authorship, cast, picture, craft. */
 export const ROLES = ["director", "writer", "producer", "actor", "cinematographer", "editor", "vfx", "composer", "production", "costume", "casting"] as const;
@@ -90,23 +90,6 @@ export interface Graph {
   byPerson: Map<string, Line>;
 }
 
-export interface RoleParams {
-  on: boolean;
-  min: number; // credits in this role that qualify a person
-}
-
-export interface GraphParams {
-  roles: Record<Kind, RoleParams>;
-  billing: number; // an acting credit counts only within the first N billed (0 = everyone)
-  billingWeight: boolean; // weight actor tension by billing position
-  /** people included whatever their credits in the corpus (e.g. directors the corpus hasn't covered yet), as long
-   *  as they have at least 3 films in the graph counting films not in the corpus */
-  pinned?: Set<string>;
-  /** people with a line whatever roles are switched off, in every role they have (whose graph is being viewed: a
-   *  role switched off hides the others in it, not them) */
-  keep?: Set<string>;
-}
-
 /**
  * Tension weight for an actor billed at `pos` (0 = top). Falls linearly from 1 for top billing to 1/cutoff for
  * the last billed position that still counts. With no cutoff, it eases off over the first ~20 billed.
@@ -125,175 +108,127 @@ export function releaseTime(m: Movie): number {
 }
 
 /** Actors who count on every film they're in, however low they're billed (a cameo, a small part): those billed in
- *  the top STAR_BILLING on at least STAR_FILMS films in the library. */
+ *  the top STAR_BILLING on at least STAR_FILMS films in the library. (Applied when the index is built: see
+ *  scripts/index.mjs.) */
 export const STAR_BILLING = 5;
 export const STAR_FILMS = 3;
 
-const ZERO = Object.fromEntries(ROLES.map((k) => [k, 0])) as Record<Kind, number>;
-const KIND_OF_TYPE = new Map(ROLES.map((k) => [ROLE_TYPE[k], k]));
-type Credit = Movie["people"][number];
-/** A film's credits per role, each person once, in billing order: worked out once per film, as the graph is built
- *  again on every settings change (and on a phone, sorting through every credit eleven times was most of it). */
-const byRoleCache = new WeakMap<Movie, Partial<Record<Kind, Credit[]>>>();
-function creditsByRole(m: Movie): Partial<Record<Kind, Credit[]>> {
-  let r = byRoleCache.get(m);
-  if (r) return r;
-  r = {};
-  const seen = new Set<string>();
-  for (const x of m.people) {
-    const k = KIND_OF_TYPE.get(x.type);
-    if (!k || seen.has(`${k}|${x.id}`)) continue;
-    seen.add(`${k}|${x.id}`);
-    (r[k] ??= []).push(x);
-  }
-  byRoleCache.set(m, r);
-  return r;
+/** The library index (scripts/index.mjs, which describes it): every film on the chart and everyone in the
+ *  database, with the credits that count already worked out. */
+export interface Index {
+  name?: string;
+  words?: { watched?: string; missing?: string };
+  billing: number;
+  known: number;
+  people: [string, string][];
+  types: string[];
+  companies: string[];
+  films: IndexFilm[];
+  franchises: { name: string; films: string[] }[];
+}
+export interface IndexFilm {
+  id: string;
+  title: string;
+  originalTitle?: string;
+  year: number;
+  premiere?: string;
+  runtimeMin?: number;
+  rating?: string;
+  community?: number;
+  critic?: number;
+  imdb?: string;
+  tmdb?: string;
+  poster?: string;
+  external?: 1;
+  played?: 1;
+  favorite?: 1;
+  co?: number[];
+  studio?: string;
+  dist?: string;
+  p: number[];
+  low?: number[];
+  dir?: number[];
 }
 
+const zero = () => Object.fromEntries(ROLES.map((k) => [k, 0])) as Record<Kind, number>;
+const KIND_OF_TYPE = new Map(ROLES.map((k) => [ROLE_TYPE[k], k]));
+
 /**
- * One line per person. A person qualifies if they meet the minimum in any enabled role; their line then runs
- * through every film they're credited on in any enabled role. Credits are counted across the whole library.
+ * The library as one graph, straight from the index: a node per film, a line per person through every film they
+ * count on (in release order: the index lists films that way), and their low-billed films aside (`extra`). Every
+ * graph shown is cut from it (see subgraph). No links: only graphs that are shown are simulated.
  */
-export function buildGraph(movies: Movie[], p: GraphParams): Graph {
-  const dated = movies.filter((m) => m.year);
-  type Person = { id: string; name: string; credits: Record<Kind, number>; all: Record<Kind, number>; films: Map<string, { m: Movie; roles: Kind[]; billing?: number }> };
-  const people = new Map<string, Person>();
-  // acting credits below the billing cutoff, per person: kept aside for when that person is isolated
-  const deep = new Map<string, Map<string, { m: Movie; pos: number }>>();
-  const zero = () => ({ ...ZERO });
-
-  // the stars (see STAR_BILLING): their acting credits count past the billing cutoff
-  const top = new Map<string, number>();
-  for (const m of dated) if (!m.external) for (const x of creditsByRole(m).actor?.slice(0, STAR_BILLING) ?? []) top.set(x.id, (top.get(x.id) ?? 0) + 1);
-  const star = (id: string) => (top.get(id) ?? 0) >= STAR_FILMS;
-  /** A film's acting credits that count (within the cutoff, or a star's), with their billing; and the rest. */
-  const billed = (credited: Credit[]) => {
-    if (p.billing <= 0) return { counted: credited.map((x, pos) => ({ x, pos })), rest: [] as { x: Credit; pos: number }[] };
-    const counted: { x: Credit; pos: number }[] = [], rest: { x: Credit; pos: number }[] = [];
-    credited.forEach((x, pos) => (pos < p.billing || star(x.id) ? counted : rest).push({ x, pos }));
-    return { counted, rest };
-  };
-
-  // library credits per person per role, for every role (so a switched-off role can still show its head count)
-  const allCredits = new Map<string, Record<Kind, number>>();
-  for (const m of dated) {
-    const byRole = creditsByRole(m);
-    for (const kind of ROLES) {
-      let credited = byRole[kind];
-      if (!credited) continue;
-      if (kind === "actor") credited = billed(credited).counted.map((c) => c.x);
-      for (const x of credited) {
-        let r = allCredits.get(x.id);
-        if (!r) allCredits.set(x.id, (r = zero()));
-        r[kind]++;
-      }
-    }
-  }
-
-  // who can have a line at all (the same counts as `all` below, for the roles switched on): only they are tallied
-  const onRoles = ROLES.filter((k) => p.roles[k].on);
-  const candidate = new Set<string>([...(p.pinned ?? []), ...(p.keep ?? [])]);
-  for (const [id, r] of allCredits) if (onRoles.some((k) => r[k] >= p.roles[k].min)) candidate.add(id);
-  // (a role that's off is tallied for the kept only)
-  const keep = p.keep?.size ? p.keep : null;
-  const tallied = keep ? ROLES : onRoles;
-
-  for (const m of dated)
-    for (const kind of tallied) {
-      const all = creditsByRole(m)[kind];
-      if (!all) continue;
-      const counts = p.roles[kind].on ? (id: string) => candidate.has(id) : (id: string) => keep!.has(id);
-      let credited = all.map((x, pos) => ({ x, pos }));
-      if (kind === "actor") {
-        const b = billed(all);
-        for (const { x: person, pos } of b.rest) {
-          if (!counts(person.id)) continue;
-          let d = deep.get(person.id);
-          if (!d) deep.set(person.id, (d = new Map()));
-          if (!d.has(m.id)) d.set(m.id, { m, pos });
-        }
-        credited = b.counted;
-      }
-      credited.forEach(({ x: person, pos }) => {
-        if (!counts(person.id)) return;
-        let c = people.get(person.id);
-        if (!c) people.set(person.id, (c = { id: person.id, name: person.name, credits: zero(), all: zero(), films: new Map() }));
-        if (!m.external) c.credits[kind]++; // films in the corpus (shown in panels; random picks use these)
-        c.all[kind]++; // every film on the chart (qualifying for a line)
-        const f = c.films.get(m.id) ?? { m, roles: [] };
-        f.roles.push(kind);
-        if (kind === "actor") f.billing = pos;
-        c.films.set(m.id, f);
-      });
-    }
-
-  const included: Person[] = [];
-  for (const c of people.values()) {
-    // anyone with enough credits in a role across every film on the chart, covered or not
-    const meets = ROLES.filter((k) => p.roles[k].on && c.all[k] >= p.roles[k].min);
-    if (meets.length || p.keep?.has(c.id) || (p.pinned?.has(c.id) && c.films.size >= 3)) included.push(c);
-  }
-
-  const byFilm = new Map<string, FilmNode>();
-  for (const c of included)
-    for (const { m } of c.films.values())
-      if (!byFilm.has(m.id)) {
-        const t = releaseTime(m);
-        byFilm.set(m.id, { m, t, year: new Date(t).getUTCFullYear(), y: 0, lines: [] });
-      }
-
+export function libraryGraph(ix: Index): Graph {
+  const kindOf = ix.types.map((t) => KIND_OF_TYPE.get(t));
   const lines: Line[] = [];
-  const byPerson = new Map<string, Line>();
-  for (const c of included) {
-    // main role for styling: a film they directed counts only as directing, whatever else they did on it
-    // (every film on the chart, in the corpus or not)
-    const styleCount = Object.fromEntries(ROLES.map((k) => [k, 0])) as Record<Kind, number>;
-    for (const f of c.films.values()) {
-      if (f.roles.includes("director")) styleCount.director++;
-      else for (const r of f.roles) styleCount[r]++;
+  const byIndex: (Line | undefined)[] = new Array(ix.known);
+  const style: Record<Kind, number>[] = [];
+  const lineFor = (j: number) => {
+    let l = byIndex[j];
+    if (!l) {
+      const [id, name] = ix.people[j];
+      l = byIndex[j] = { key: id, id, name, kind: "director", credits: zero(), all: zero(), total: 0, films: [], roles: new Map(), weights: new Map() };
+      style[j] = zero();
+      lines.push(l);
     }
-    const kind = ROLE_PRIORITY.reduce((best, k) => (styleCount[k] > styleCount[best] ? k : best), ROLE_PRIORITY[0]);
-    const films = [...c.films.values()].map((f) => byFilm.get(f.m.id)!).sort((a, b) => a.t - b.t);
-    const roles = new Map([...c.films].map(([id, f]) => [id, f.roles]));
-    const weights = new Map(
-      [...c.films].map(([id, f]) => [
-        id,
-        Math.max(
-          ...f.roles.map((r) =>
-            r === "actor" && p.billingWeight ? billingWeight(Math.min(f.billing ?? 0, p.billing > 0 ? p.billing - 1 : Infinity), p.billing) : ROLE_WEIGHT[r],
-          ),
-        ),
-      ]),
-    );
-    const total = films.filter((n) => !n.m.external).length;
-    const line: Line = { key: c.id, id: c.id, name: c.name, kind, credits: c.credits, all: c.all, total, films, roles, weights };
-    lines.push(line);
-    byPerson.set(line.key, line);
-    for (const n of films) n.lines.push(line);
-  }
-
-  // each person's low-billed films (shared nodes where the film is already in the graph, so isolating them
-  // still meets everyone else on it)
-  const loose = new Map<string, FilmNode>();
-  for (const line of lines) {
-    const d = deep.get(line.key);
-    if (!d) continue;
-    const extra: FilmNode[] = [];
-    for (const [id, { m }] of d) {
-      if (line.roles.has(id)) continue;
-      let n = byFilm.get(id) ?? loose.get(id);
-      if (!n) {
-        const t = releaseTime(m);
-        loose.set(id, (n = { m, t, year: new Date(t).getUTCFullYear(), y: 0, lines: [] }));
+    return l;
+  };
+  const nodes: FilmNode[] = [];
+  for (const f of ix.films) {
+    const people: Person[] = [];
+    const m: Movie = {
+      id: f.id, title: f.title, originalTitle: f.originalTitle ?? null, year: f.year, premiere: f.premiere ?? null,
+      runtimeMin: f.runtimeMin ?? null, rating: f.rating ?? null, community: f.community ?? null, critic: f.critic ?? null,
+      genres: [], tags: [], countries: [], studios: (f.co ?? []).map((i) => ix.companies[i]), people, overview: null, tagline: null,
+      imdb: f.imdb ?? null, tmdb: f.tmdb ?? null, external: !!f.external, hasPoster: !!f.poster,
+      user: { played: !!f.played, playCount: f.played ? 1 : 0, lastPlayed: null, favorite: !!f.favorite, progress: null },
+    };
+    const t = releaseTime(m);
+    const n: FilmNode = { m, t, year: new Date(t).getUTCFullYear(), y: 0, lines: [] };
+    nodes.push(n);
+    // each person's roles on it, and their billing if they act in it
+    const on = new Map<number, { roles: Kind[]; billing: number }>();
+    for (let i = 0; i < f.p.length; i += 3) {
+      const j = f.p[i], k = kindOf[f.p[i + 1]];
+      people.push({ id: ix.people[j][0], name: ix.people[j][1], type: ix.types[f.p[i + 1]] });
+      if (!k) continue;
+      const o = on.get(j) ?? on.set(j, { roles: [], billing: 0 }).get(j)!;
+      o.roles.push(k);
+      if (k === "actor") o.billing = f.p[i + 2];
+    }
+    for (const [j, o] of on) {
+      const l = lineFor(j);
+      l.films.push(n);
+      l.roles.set(m.id, o.roles);
+      l.weights.set(m.id, Math.max(...o.roles.map((r) => (r === "actor" ? billingWeight(Math.min(o.billing, ix.billing - 1), ix.billing) : ROLE_WEIGHT[r]))));
+      for (const k of o.roles) {
+        if (!m.external) l.credits[k]++; // films in the corpus (shown in panels; random picks use these)
+        l.all![k]++;
       }
-      extra.push(n);
-      line.roles.set(id, ["actor"]);
-      line.weights.set(id, 0.1);
+      // (main role, for styling: a film they directed counts only as directing, whatever else they did on it)
+      if (o.roles.includes("director")) style[j].director++;
+      else for (const k of o.roles) style[j][k]++;
+      n.lines.push(l);
     }
-    if (extra.length) line.extra = extra.sort((a, b) => a.t - b.t);
+    // the database's people billed past the cutoff: their films aside, met on their own graph
+    for (let i = 0; i < (f.low?.length ?? 0); i += 2) {
+      const j = f.low![i];
+      people.push({ id: ix.people[j][0], name: ix.people[j][1], type: "Actor" });
+      const l = lineFor(j);
+      if (l.roles.has(m.id)) continue;
+      (l.extra ??= []).push(n);
+      l.roles.set(m.id, ["actor"]);
+      l.weights.set(m.id, 0.1);
+    }
+    for (const j of f.dir ?? []) people.push({ id: ix.people[j][0], name: ix.people[j][1], type: "Director" });
   }
-
-  return { nodes: [...byFilm.values()], lines, links: lines.flatMap(linksFor), byFilm, byPerson };
+  ix.people.forEach((_, j) => {
+    const l = byIndex[j];
+    if (!l) return;
+    l.kind = ROLE_PRIORITY.reduce((best, k) => (style[j][k] > style[j][best] ? k : best), ROLE_PRIORITY[0]);
+    l.total = l.films.filter((n) => !n.m.external).length;
+  });
+  return { nodes, lines, links: [], byFilm: new Map(nodes.map((n) => [n.m.id, n])), byPerson: new Map(lines.map((l) => [l.key, l])) };
 }
 
 /** Roles a person held on a film, as text ("Director, Writer"). */
@@ -325,9 +260,8 @@ function linksFor(line: Line): Link[] {
  * nobody in it is on into one piece of their own (see isoGraph in main.ts). Its films get its hole, as a person's.
  */
 export function chainLine(films: FilmNode[], key: string): { line: Line; links: Link[] } {
-  const zero = Object.fromEntries(ROLES.map((k) => [k, 0])) as Record<Kind, number>;
   const line: Line = {
-    key, id: key, name: "", kind: ROLES[0], credits: zero, all: zero, total: 0,
+    key, id: key, name: "", kind: ROLES[0], credits: zero(), all: zero(), total: 0,
     films: [...films].sort((a, b) => a.t - b.t),
     roles: new Map(films.map((n) => [n.m.id, []])),
     weights: new Map(),
@@ -344,7 +278,7 @@ export type IsoCenter = { type: "film"; id: string } | { type: "line"; key: stri
  * it has whether or not anyone's on them.
  */
 export function subgraph(full: Graph, people: Iterable<Line>, filmsFor: (l: Line) => FilmNode[] = (l) => l.films, extra: FilmNode[] = []): Graph {
-  // (by film id: people from another graph of the same films, see `bridges` in isolateGraph, share its copies)
+  // (by film id: people from another graph of the same films, see `extra`, share its copies)
   const nodeMap = new Map<string, FilmNode>();
   const copy = (n: FilmNode) => {
     let c = nodeMap.get(n.m.id);
