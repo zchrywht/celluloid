@@ -183,39 +183,22 @@ function sharedFilms(g: Graph, own: Set<string>): Shared {
   sharedCache.set(g, s);
   return s;
 }
-/** Whom + could bring in, in role k, most connected first: on the most own films, then unlabeled ones (people on
- *  none of its own films: by their main role). */
-type PoolCand = Cand & { score: number; links: number };
+/** Whom + could bring in, in role k, most connected first: people on the graph's own films only (on as many,
+ *  whoever's on the most of its unlabeled ones first, see connScore). */
+type PoolCand = Cand & { score: number };
 export function pool(c: IsoCenter, k: Kind, g: Graph): PoolCand[] {
-  const p = picks(c), r = ranking(c), ev = library;
+  const p = picks(c), r = ranking(c);
   const taken = new Set([...p.by.values()].flat());
   if (r.subject) taken.add(r.subject.key);
   const sh = sharedFilms(g, r.own);
-  // (links: how many of the graph's films they'd join it on, own and unlabeled)
-  const list: PoolCand[] = r.byRole.get(k)!.filter((x) => !taken.has(x.l.key)).map((x) => {
-    const n = sh.out.get(x.l.key) ?? 0;
-    return { ...x, score: connScore(x.own, x.role, n, x.l), links: x.own + n };
-  });
-  for (const [key, n] of sh.out) {
-    if (taken.has(key) || r.cands.has(key)) continue;
-    const l = ev.byPerson.get(key);
-    if (l && l.kind === k) list.push({ l, role: k, own: 0, score: connScore(0, k, n, l), links: n });
-  }
-  return list.sort((a, b) => b.score - a.score);
+  return r.byRole
+    .get(k)!
+    .filter((x) => !taken.has(x.l.key))
+    .map((x) => ({ ...x, score: connScore(x.own, x.role, sh.out.get(x.l.key) ?? 0, x.l) }))
+    .sort((a, b) => b.score - a.score);
 }
-/** How many of the graph's films a person in it joins it on: their own films in it, and unlabeled ones they share
- *  with someone else in it (what − would take away). */
-function heldLinks(c: IsoCenter, key: string, g: Graph): number {
-  const r = ranking(c);
-  return (r.cands.get(key)?.own ?? 0) + (sharedFilms(g, r.own).held.get(key) ?? 0);
-}
-/** The connections a button shows for someone: how many of the graph's own films they're on, or, on none of
- *  those, how many unlabeled ones (ext): in the graph (picked), or that they'd join it on (a candidate, see pool). */
-export function linkCount(c: IsoCenter, key: string, g: Graph, cand?: PoolCand): { n: number; ext: boolean } {
-  const own = ranking(c).cands.get(key)?.own ?? 0;
-  if (own) return { n: own, ext: false };
-  return { n: cand ? cand.links : heldLinks(c, key, g), ext: true };
-}
+/** Someone's connections, as the buttons show them: how many of the graph's own films they're on. */
+export const linkCount = (c: IsoCenter, key: string) => ranking(c).cands.get(key)?.own ?? 0;
 /** A role's picks, least connected last (by own films, then unlabeled ones shared with someone else in the graph,
  *  then the least prolific). */
 export const sortPicks = (c: IsoCenter, keys: string[], g: Graph) => {
@@ -274,6 +257,24 @@ export const roomFor = (c: IsoCenter) => MAX_PEOPLE - [...picks(c).by.values()].
 export function nextPick(c: IsoCenter, k: Kind, g: Graph): { cand: PoolCand } | null {
   const left = pool(c, k, g);
   return left.length ? { cand: left[0] } : null;
+}
+/** Whom + brings in, in role k, as the graph's start does (see ranking): everyone not yet in on as many of its own
+ *  films as the most connected of them (`fits`: whether there's room for them all, see MAX_PEOPLE: all or none).
+ *  Null if nobody's left. */
+export function nextTier(c: IsoCenter, k: Kind, g: Graph): { cands: PoolCand[]; n: number; fits: boolean } | null {
+  const left = pool(c, k, g);
+  if (!left.length) return null;
+  const n = left[0].own;
+  const cands = left.filter((x) => x.own === n);
+  return { cands, n, fits: cands.length <= roomFor(c) };
+}
+/** Whom − takes out, in role k: everyone in it on as few of the graph's own films as its least connected (see
+ *  sortPicks). Null if nobody's in it. */
+export function lastTier(c: IsoCenter, k: Kind, g: Graph): { keys: string[]; n: number } | null {
+  const keys = sortPicks(c, [...picks(c).by.get(k)!], g);
+  if (!keys.length) return null;
+  const n = linkCount(c, keys[keys.length - 1]);
+  return { keys: keys.filter((key) => linkCount(c, key) === n), n };
 }
 
 /**

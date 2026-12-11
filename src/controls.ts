@@ -9,7 +9,7 @@ import { fitAll, resetFitMargins } from "./view";
 import { select, showDetails, strip } from "./panel";
 import { bindHistory, dropdown, emptyGraph, goCompany, isoCenter, isoExists, isolateCenter, isolateIso, parseHash, RECENT, showLevel, toIso } from "./nav";
 import { companyFilms, companyNames, filmNode, franchiseList, isFranchise, library, personLine, studioLabel } from "./library";
-import { isoGraph, isoKey, isShown, isWire, linkCount, MAIN_ROLES, MAX_PEOPLE, nextPick, picks, picksChanged, picksFor, pool, ranking, roomFor, setShownRoles, sortPicks, starTarget } from "./model";
+import { isoGraph, isoKey, isShown, isWire, lastTier, MAIN_ROLES, MAX_PEOPLE, nextTier, picks, picksChanged, picksFor, pool, ranking, roomFor, setShownRoles, starTarget } from "./model";
 // ---------- controls ----------
 /** Debug: ?set=repulsion:100,straightness:20 overrides numeric settings for this page load. */
 export function restore() {
@@ -83,26 +83,22 @@ export function updateRoleCounts() {
       for (const act of ["less", "more", "star"]) btn(act).disabled = true;
       btn("less").textContent = "−";
       btn("more").textContent = "+";
-      btn("less").classList.remove("ext");
-      btn("more").classList.remove("ext");
       btn("star").setAttribute("aria-pressed", "false");
       btn("star").classList.remove("can");
       continue;
     }
     const p = picks(c);
-    // (each button with how many connections, films in the graph, it would take away or bring: see heldLinks, pool)
-    const last = lastPick(c, k), next = nextPick(c, k, S.graph);
-    btn("less").disabled = !last;
-    // (films of the graph's own while there are any, else unlabeled ones, grayed: see linkCount)
-    const lc = last ? linkCount(c, last.key, S.graph) : null, nc = next ? linkCount(c, next.cand.l.key, S.graph, next.cand) : null;
+    // (each button with how many connections, the graph's own films, the people it takes away or brings are on: see
+    // lastTier, nextTier)
+    const low = lastTier(c, k, S.graph), tier = nextTier(c, k, S.graph);
+    btn("less").disabled = !low;
     // (grayed: nobody in it in the graph, and the next would add no connection to the graph's own films either)
     row.setAttribute("aria-pressed", String(n > 0 || (pool(c, k, S.graph)[0]?.own ?? 0) > 0));
-    btn("less").textContent = lc ? `−${lc.n}` : "−";
-    btn("less").classList.toggle("ext", !!lc?.ext);
+    btn("less").textContent = low ? `−${low.n}` : "−";
     const room = roomFor(c);
-    btn("more").disabled = !next || room <= 0;
-    btn("more").textContent = nc ? `+${nc.n}` : "+";
-    btn("more").classList.toggle("ext", !!nc?.ext);
+    // (all of the next ones or none: grayed if they don't all fit)
+    btn("more").disabled = !tier?.fits;
+    btn("more").textContent = tier ? `+${tier.n}` : "+";
     const st = starTarget(c, k, S.graph);
     btn("star").disabled = !st || st.add > room;
     btn("star").classList.toggle("can", !!st && st.add <= room);
@@ -128,13 +124,6 @@ function repick() {
   startSimulation(prevY);
   updateRoleCounts();
   showDetails(c);
-}
-
-/** A role's least connected pick (whom − would take out), if any. */
-function lastPick(c: IsoCenter, k: Kind): Line | null {
-  const keys = sortPicks(c, [...picks(c).by.get(k)!], S.graph);
-  const key = keys[keys.length - 1];
-  return key ? (library.byPerson.get(key) ?? null) : null;
 }
 
 /** The roles the sidebar has a row for: on a phone, only those in its index. */
@@ -168,9 +157,9 @@ function buildRoleRows() {
     (k) => `<div class="role-btn tag ctl-tag role-row" data-role="${k}" aria-pressed="true" style="--line-c:${colors[k]};--tag:${tagColor(colors[k])}">
       <span class="label" data-act="toggle">${ROLE_LABEL[k].replace(/ (designer|supervisor)$/i, "")}</span>
       <span class="stepper">
-        <button type="button" data-act="less" aria-label="One ${ROLE_LABEL[k].toLowerCase()} fewer">−</button>
+        <button type="button" data-act="less" aria-label="Remove the least connected ${ROLE_LABEL[k].toLowerCase()}s">−</button>
         <span class="end num" data-count="${k}"></span>
-        <button type="button" data-act="more" aria-label="One ${ROLE_LABEL[k].toLowerCase()} more">+</button>
+        <button type="button" data-act="more" aria-label="Add the next most connected ${ROLE_LABEL[k].toLowerCase()}s">+</button>
         <button type="button" data-act="star" class="star" aria-label="Add ${ROLE_LABEL[k].toLowerCase()}s until they join the separate pieces of the graph they can">★</button>
       </span>
     </div>`,
@@ -198,15 +187,19 @@ function buildRoleRows() {
     if (!c) return;
     const p = picks(c);
     const mine = p.by.get(k)!;
+    // (− and +: everyone with as many connections at once, as the graph's start does, see lastTier, nextTier)
     if (act === "less") {
-      const l = lastPick(c, k);
-      if (!l) return;
-      mine.splice(mine.indexOf(l.key), 1);
+      const low = lastTier(c, k, S.graph);
+      if (!low) return;
+      const out = new Set(low.keys);
+      const keep = mine.filter((key) => !out.has(key));
+      mine.length = 0;
+      mine.push(...keep);
       p.prev.delete(k);
     } else if (act === "more") {
-      const next = nextPick(c, k, S.graph);
-      if (!next || roomFor(c) <= 0) return;
-      mine.push(next.cand.l.key);
+      const next = nextTier(c, k, S.graph);
+      if (!next?.fits) return;
+      mine.push(...next.cands.map((x) => x.l.key));
       p.prev.delete(k);
     } else if (act === "star") {
       // (as many +'s as it takes to join the fragments it can, see starTarget)
@@ -224,9 +217,10 @@ function buildRoleRows() {
         mine.push(...p.prev.get(k)!.slice(0, roomFor(c)));
         p.prev.delete(k);
       } else {
-        const next = nextPick(c, k, S.graph);
-        if (!next || roomFor(c) <= 0) return;
-        mine.push(next.cand.l.key);
+        // (as + would: the most connected, all of them or none)
+        const next = nextTier(c, k, S.graph);
+        if (!next?.fits) return;
+        mine.push(...next.cands.map((x) => x.l.key));
       }
     } else return;
     S.roleHover = mine.length ? k : null;
@@ -460,26 +454,20 @@ function updateSideHint() {
     const counted = (m: number) => ({ ...vars, count: String(m), roles: hintRole(ROLE_LABEL[k] + (m === 1 ? "" : "s")) });
     // (someone as they'd be in the graph: in the role they're picked in)
     const as = (l: Line) => hintPerson(l.kind === k ? l : { ...l, kind: k });
-    const conns = ({ n: m, ext }: { n: number; ext: boolean }) => `${m} ${ext ? "unlabeled " : ""}connection${m === 1 ? "" : "s"}`;
+    const conns = (m: number, each = false) => `${m} connection${m === 1 ? "" : "s"}${each ? " each" : ""}`;
+    // (several people: "A, B and C", and the role plural)
+    const tierVars = (ls: Line[], { n: links }: { n: number }) => ({ ...counted(ls.length), people: hintNames(ls.map((l) => (l.kind === k ? l : { ...l, kind: k }))), links: conns(links, ls.length > 1) });
     if (c) {
       const p = picks(c);
-      const next = nextPick(c, k, S.graph);
+      const next = nextTier(c, k, S.graph);
       if (act === "less") {
-        const l = lastPick(c, k);
-        html = fillHint(l ? s.roleLess : s.roleLessNone, { ...vars, person: l ? as(l) : "", links: l ? conns(linkCount(c, l.key, S.graph)) : "" });
+        const low = lastTier(c, k, S.graph);
+        const ls = low ? low.keys.map((key) => library.byPerson.get(key)).filter((l): l is Line => !!l) : [];
+        html = fillHint(low ? s.roleLess : s.roleLessNone, low ? tierVars(ls, low) : vars);
       } else if (act === "more") {
-        const tpl = !next
-          ? s.roleMoreNone
-          : roomFor(c) <= 0
-            ? s.roleMoreFull
-          : c.type === "film"
-              ? next.cand.own
-                ? s.roleMoreOwn
-                : s.roleMoreFilm
-              : next.cand.own
-                ? s.roleMore
-                : s.roleMoreGraph;
-        html = fillHint(tpl, { ...vars, person: next ? as(next.cand.l) : "", links: next ? conns(linkCount(c, next.cand.l.key, S.graph, next.cand)) : "", max: String(MAX_PEOPLE) });
+        const tier = next;
+        const tpl = !tier ? s.roleMoreNone : !tier.fits ? s.roleMoreFull : c.type === "film" ? s.roleMoreOwn : s.roleMore;
+        html = fillHint(tpl, tier ? { ...tierVars(tier.cands.map((x) => x.l), tier), room: String(roomFor(c)), max: String(MAX_PEOPLE) } : vars);
       } else if (act === "star") {
         const st = starTarget(c, k, S.graph);
         const v = st ? { ...counted(n + st.add), add: String(st.add), from: String(st.from), to: String(st.to), max: String(MAX_PEOPLE) } : vars;
@@ -490,7 +478,7 @@ function updateSideHint() {
         html = back
           ? fillHint(s.roleRowBack, counted(back))
           : next
-            ? fillHint(s.roleRowNone, { ...vars, person: as(next.cand.l) })
+            ? fillHint(s.roleRowNone, tierVars(next.cands.map((x) => x.l), next))
             : fillHint(s.roleRowEmpty, vars);
       } else if (subject && subject.kind === k) {
         // (a person's graph, in their own role: they stay when it's emptied, see the role stack's click)

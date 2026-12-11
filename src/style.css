@@ -1228,7 +1228,6 @@ body.side-hinting .hint:not(.side-hint) { visibility: hidden; }
 .role-row .stepper .star:disabled { opacity: 0.3; }
 .role-row .stepper .star.star:hover:not(:disabled) { background: var(--text); color: var(--surface); }
 /* (a count of unlabeled films, once nobody's left on the graph's own: grayed) */
-.role-row .stepper button.ext:not(:disabled):not(:hover) { color: var(--muted); }
 
 /* ---------- the phone version (src/device.ts: html.mobile) ---------- */
 /* held upright: a sheet over everything asking to turn it on its side (the graph runs along the time axis) */
