@@ -88,8 +88,6 @@ export interface Graph {
   links: Link[];
   byFilm: Map<string, FilmNode>;
   byPerson: Map<string, Line>;
-  /** people per role who meet that role's minimum (whether or not the role is switched on) */
-  qualifying: Record<Kind, number>;
 }
 
 export interface RoleParams {
@@ -229,8 +227,6 @@ export function buildGraph(movies: Movie[], p: GraphParams): Graph {
       });
     }
 
-  const qualifying = zero();
-  for (const r of allCredits.values()) for (const k of ROLES) if (r[k] >= p.roles[k].min) qualifying[k]++;
   const included: Person[] = [];
   for (const c of people.values()) {
     // anyone with enough credits in a role across every film on the chart, covered or not
@@ -297,7 +293,7 @@ export function buildGraph(movies: Movie[], p: GraphParams): Graph {
     if (extra.length) line.extra = extra.sort((a, b) => a.t - b.t);
   }
 
-  return { nodes: [...byFilm.values()], lines, links: lines.flatMap(linksFor), byFilm, byPerson, qualifying };
+  return { nodes: [...byFilm.values()], lines, links: lines.flatMap(linksFor), byFilm, byPerson };
 }
 
 /** Roles a person held on a film, as text ("Director, Writer"). */
@@ -369,64 +365,5 @@ export function subgraph(full: Graph, people: Iterable<Line>, filmsFor: (l: Line
     links: lines.flatMap(linksFor),
     byFilm: new Map(nodes.map((n) => [n.m.id, n])),
     byPerson: new Map(lines.map((l) => [l.key, l])),
-    qualifying: full.qualifying,
   };
-}
-
-/** The landing view: the `count` people with the most films, and their careers. */
-export function landingGraph(full: Graph, count: number): Graph {
-  const top = [...full.lines].sort((a, b) => b.total - a.total || a.name.localeCompare(b.name)).slice(0, count);
-  return subgraph(full, top);
-}
-
-/**
- * The graph around a center, each person with their whole career:
- * - film: everyone credited on it (where they were coming from, where they went next, where else they met)
- * - person: them, plus everyone who worked with them on at least `minShared` films (auto: raised from 2 until
- *   there are at most `maxPeople` people)
- */
-export function isolateGraph(
-  full: Graph,
-  center: IsoCenter,
-  opts: { minShared?: number; maxPeople?: number; companyFilms?: (name: string) => FilmNode[]; extraFilms?: FilmNode[]; bridges?: Line[] } = {},
-): (Graph & { minShared?: number }) | null {
-  if (center.type === "company") {
-    // a company: the people who made its films repeatedly (auto: from 2 shared films up, at most maxPeople), with
-    // their whole careers, so its films sit among everything else they made
-    // (extraFilms: its films that nobody in it is on, kept anyway)
-    const extra = opts.extraFilms ?? [];
-    const films = opts.companyFilms?.(center.name) ?? [];
-    if (!films.length && !extra.length) return null;
-    const shared = new Map<Line, number>();
-    for (const f of films) for (const l of f.lines) shared.set(l, (shared.get(l) ?? 0) + 1);
-    let min = opts.minShared ?? 2;
-    if (!opts.minShared) {
-      const max = opts.maxPeople ?? 20;
-      while ([...shared.values()].filter((k) => k >= min).length > max && min < 30) min++;
-    }
-    // (bridges: people added only to join its separate pieces, see isoGraph in main.ts)
-    const people = [...[...shared].filter(([, k]) => k >= min).map(([l]) => l), ...(opts.bridges ?? [])];
-    if (!people.length && !extra.length) return null;
-    return Object.assign(subgraph(full, people, undefined, extra), { minShared: min });
-  }
-  if (center.type === "film") {
-    // (a film nobody's on, with the roles switched on: in extraFilms, if it's to be shown anyway)
-    const n = full.byFilm.get(center.id);
-    return n ? subgraph(full, n.lines) : opts.extraFilms?.length ? subgraph(full, [], undefined, opts.extraFilms) : null;
-  }
-  const person = full.byPerson.get(center.key);
-  if (!person) return null;
-  // an isolated person gets every film they're credited on, however low the billing
-  const films = person.extra ? [...person.films, ...person.extra].sort((a, b) => a.t - b.t) : person.films;
-  const shared = new Map<Line, number>();
-  for (const f of films) for (const l of f.lines) if (l !== person) shared.set(l, (shared.get(l) ?? 0) + 1);
-  // threshold: fixed, or (auto) the smallest number of shared films, from 2 up, that keeps the isolation to
-  // at most maxPeople people
-  let min = opts.minShared ?? 2;
-  if (!opts.minShared) {
-    const max = opts.maxPeople ?? 20;
-    while ([...shared.values()].filter((k) => k >= min).length > max && min < 20) min++;
-  }
-  const g = subgraph(full, [person, ...[...shared].filter(([, k]) => k >= min).map(([l]) => l)], (l) => (l === person ? films : l.films));
-  return Object.assign(g, { minShared: min });
 }

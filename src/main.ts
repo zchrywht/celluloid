@@ -2,8 +2,6 @@ import * as d3 from "d3";
 import {
   buildGraph,
   chainLine,
-  isolateGraph,
-  landingGraph,
   subgraph,
   ROLE_LABEL,
   ROLE_TYPE,
@@ -30,7 +28,6 @@ const fmtDate = (t: number) =>
   new Date(t).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" });
 
 const AXIS_H = 0; // no top axis any more: years are marked behind the graph (drawYearGrid)
-const STORE_KEY = "celluloid.network.v2";
 
 /** Line styling per role. Hues alone can't separate five roles for every viewer, so each also gets a dash pattern. */
 /** Draw order per role (later = on top). Lines are told apart by color alone; dashes slid around as lines moved. */
@@ -49,8 +46,9 @@ const STYLE: Record<Kind, { order: number }> = {
 };
 const DRAW_ORDER = [...ROLES].sort((a, b) => STYLE[a].order - STYLE[b].order);
 
-const defaultRoles = (): Record<Kind, RoleParams> => ({
-  // every visit (and the wordmark) starts with these four switched on
+/** Each role: shown on a film's graph to start with (`on`: the four main ones; the others, with + in the sidebar),
+ *  and how many credits in it put someone in the library's graph at all (`min`). */
+const ROLE_RULES: Record<Kind, RoleParams> = {
   director: { on: true, min: 3 },
   writer: { on: true, min: 3 },
   actor: { on: true, min: 3 },
@@ -62,7 +60,7 @@ const defaultRoles = (): Record<Kind, RoleParams> => ({
   costume: { on: false, min: 3 },
   casting: { on: false, min: 5 }, // casting directors too: 5+ films
   vfx: { on: false, min: 5 }, // VFX supervisors are numerous too: 5+ films
-});
+};
 
 /** Which corpus to show: data/<db>/ (?db=blankcheck); see scripts/db.mjs. The default is set in vite.config.ts
  *  (the built site ships only the one corpus it defaults to). */
@@ -71,23 +69,16 @@ const DB = (() => {
   const d = new URLSearchParams(location.search).get("db") || __DEFAULT_DB__;
   return /^[a-z0-9_-]+$/i.test(d) ? d : __DEFAULT_DB__;
 })();
-/** Films not in the corpus (external) are ones missing from your library only in a personal library (Jellyfin's):
- *  there they're faded, and said to be (see drawFilms, updateHint). Elsewhere they're like any other. */
-const LIBRARY = DB === "jellyfin";
-const outsideLibrary = (m: Movie) => LIBRARY && !!m.external;
 
 /** The physics controls' starting points (every new graph starts from them: see showLevel). */
 const SPREAD_DEFAULT = 55, STRAIGHT_DEFAULT = 50; // (both gauges half full)
 const settings = {
-  roles: defaultRoles(),
   billing: 12, // fixed: acting credits count within the top 12 billed
   billingWeight: true, // fixed: top billing pulls hardest
   /** the one physics control: tight (people's films pull together) to loose (unrelated films push apart) */
-  spread: SPREAD_DEFAULT,
-  tension: 40, // derived from spread (see applySpread): how strongly each person's consecutive films pull together
-  repulsion: 12, // derived from spread: how strongly unrelated films push each other apart
+  tension: 75 - SPREAD_DEFAULT / 2, // how strongly each person's consecutive films pull together
+  repulsion: (SPREAD_DEFAULT + 10) * 0.3, // how strongly unrelated films push each other apart
   straightness: STRAIGHT_DEFAULT, // the Stiffness control (0-100): how strongly each film is pulled onto the straight path between its line neighbors
-  landing: 150, // people on the landing view
   glow: true, // cel-style glow on lines and drop shadows on films
   studios: true, // production-company blobs behind the graph
   external: 500, // fixed: directors' films not in the corpus show if they have at least this many TMDB votes
@@ -771,7 +762,7 @@ function focusOf(t: Target | null): Set<Line> {
 /** Whether someone counts in a role: they have enough credits in it for a line (whatever their main role), or it's
  *  their main role (pinned people can have a line without qualifying). */
 // (a graph's people are in the role they were picked in, see picks; the overview's, in any role that's switched on)
-const hasRole = (l: Line, k: Kind) => !isWire(l) && (l.kind === k || (!isoCenter() && (l.all?.[k] ?? 0) >= settings.roles[k].min));
+const hasRole = (l: Line, k: Kind) => !isWire(l) && l.kind === k;
 
 /** A role hovered in the sidebar: every line of that role is highlighted, as if all were hovered at once. */
 let roleHover: Kind | null = null;
@@ -1228,17 +1219,6 @@ function halfSprocket(p: CanvasRenderingContext2D | Path2D, x: number, y: number
  * No outlines: plates stand off the background by their shadow.
  */
 function drawFilms(nodes: FilmNode[], r: number) {
-  // (films not in the library, unless hovered, fainter: see EXTERNAL_ALPHA)
-  const faint = (n: FilmNode) => outsideLibrary(n.m) && !(hover?.type === "film" && hover.n.m.id === n.m.id);
-  const alpha = ctx.globalAlpha;
-  drawPlates(nodes.filter((n) => !faint(n)), r);
-  ctx.globalAlpha = alpha * EXTERNAL_ALPHA;
-  drawPlates(nodes.filter(faint), r);
-  ctx.globalAlpha = alpha;
-}
-/** How opaque a film not in the library is (its plate, or its dot), unless hovered. */
-const EXTERNAL_ALPHA = 0.4;
-function drawPlates(nodes: FilmNode[], r: number) {
   if (!nodes.length) return;
   const seen = new Path2D(), unseen = new Path2D();
   for (const n of nodes) {
@@ -1467,7 +1447,7 @@ function draw() {
         const c = screenCurve(l);
         if (c.xs.length < 2) continue;
         const st = lineStyle(l);
-        ctx.globalAlpha = (dimmed(n) ? lerp(1, 0.14, hf) : 1) * Math.max(st.alpha, 0.55) * (outsideLibrary(n.m) ? EXTERNAL_ALPHA : 1);
+        ctx.globalAlpha = (dimmed(n) ? lerp(1, 0.14, hf) : 1) * Math.max(st.alpha, 0.55);
         ctx.beginPath();
         ctx.arc(x0, evalAt(c.xs, c.ys, c.ms, x0), seen ? dr : dr - 0.6, 0, 2 * Math.PI);
         ctx.fillStyle = seen ? colors[l.kind] : colors.bg;
@@ -2865,12 +2845,11 @@ function filmHtml(n: FilmNode) {
   // too few films here to have a view)
   for (const c of [...productionOf(m), ...(dist ? [dist] : []), ...(zone ? [zone] : [])])
     if (isListed(c) && !companyOwner(c) && !companies.some((x) => companyFamily(x).toLowerCase() === companyFamily(c).toLowerCase())) companies.push(c);
-  // the same links for every film, under the companies: TMDB, IMDb when known, and Jellyfin for a film in your library
+  // the same links for every film, under the companies: TMDB, and IMDb when known
   const imdbId = m.imdb ?? (m.tmdb ? imdbByTmdb[m.tmdb] : undefined);
   const links = [
     m.tmdb && `<a href="https://www.themoviedb.org/movie/${m.tmdb}" target="_blank" rel="noopener">TMDB</a>`,
     imdbId && `<a href="https://www.imdb.com/title/${imdbId}/" target="_blank" rel="noopener">IMDb</a>`,
-    !m.external && lib.server && `<a href="${lib.server}/web/#/details?id=${m.id}" target="_blank" rel="noopener">Jellyfin</a>`,
   ].filter(Boolean).join("");
   // the franchises it's part of (each a link to its view)
   const partOf = m.tmdb ? [...franchises].filter(([, ids]) => ids.has(m.tmdb!)).map(([name]) => name) : [];
@@ -3381,78 +3360,45 @@ canvas.addEventListener("dblclick", (e) => {
 // positions while you're isolated. Isolations nest as a breadcrumb trail, and the trail lives in the URL so
 // browser Back/Forward step through it.
 let fullGraph: Graph; // everyone who qualifies; isolations are built from this
-let landing: Graph; // level 0: the most prolific people only
+/** What shows when there's no graph to show (nothing in the library at all). */
+const emptyGraph = (): Graph => ({ nodes: [], lines: [], links: [], byFilm: new Map(), byPerson: new Map() });
 /** How many recent views are kept (shown at the top, and remembered in the link). */
 const RECENT = 20;
 let trail: IsoCenter[] = []; // recent views, oldest first
-let fullView: { t: d3.ZoomTransform; aspect: number } | null = null;
 
 const isoKey = (c: IsoCenter) =>
   c.type === "film" ? `film=${c.id}` : c.type === "company" ? `company=${encodeURIComponent(c.name)}` : `person=${encodeURIComponent(c.key)}`;
 const isoCenter = () => trail[trail.length - 1] ?? null;
 const toIso = (t: Target): IsoCenter => (t.type === "film" ? { type: "film", id: t.n.m.id } : { type: "line", key: t.line.key });
-// (a person's graph exists whatever roles are switched off: they're kept on it, see buildFull)
 const personLine = (key: string) => fullGraph.byPerson.get(key) ?? everyone().byPerson.get(key);
 const isoExists = (c: IsoCenter) =>
   c.type === "film" ? !!isoGraph(c) : c.type === "company" ? companyFilms(c.name).length > 0 || !!isoGraph(c) : !!personLine(c.key);
 const isoName = (c: IsoCenter) =>
   c.type === "film" ? filmNode(c.id)!.m.title : c.type === "company" ? studioLabel(c.name) : personLine(c.key)!.name;
 
-/** Whose graph is showing, if a person's: they keep their line, in all their roles, whatever roles are switched
- *  off (so switching off their own role hides only the others in it: who an actor worked with, other actors aside) */
-const viewedPerson = () => {
-  const c = isoCenter();
-  return c?.type === "line" ? c.key : null;
-};
-let builtFor: string | null = null;
-/** The full graph (and the landing's) for the current settings, keeping whoever's graph is showing. */
+/** The full graph for the current settings. */
 function buildFull() {
-  builtFor = viewedPerson();
   fullGraph = buildGraph(allMovies(), {
-    roles: settings.roles,
+    roles: ROLE_RULES,
     billing: settings.billing,
     billingWeight: settings.billingWeight,
     pinned: pinnedPeople,
-    keep: builtFor ? new Set([builtFor]) : undefined,
   });
-  landing = landingGraph(fullGraph, settings.landing);
 }
 
-/** Display the graph for the end of the trail (or the full graph) and simulate it. */
-function showLevel(push: boolean, keepPhysics = false) {
+/** Display the graph for the end of the trail and simulate it. */
+function showLevel(push: boolean) {
   studioPinned = null; // a clicked company zone is let go when the view changes
-  if (!keepPhysics) resetPhysics(); // (every graph starts from the default tension and stiffness; not a reloaded one)
-  const fromLanding = graph === landing;
-  // another person's graph, with a role switched off: the one kept on the graph changes (see viewedPerson)
-  if (viewedPerson() !== builtFor && ROLES.some((k) => !settings.roles[k].on)) buildFull();
   const c = isoCenter();
-  const sub = c ? isoGraph(c) : null;
-  if (fromLanding && sub) fullView = { t: transform, aspect };
-  graph = sub ?? landing;
+  graph = (c && isoGraph(c)) || emptyGraph();
   resetFitMargins(); // a new view's labels get measured afresh
   cancelHover();
   select([], false);
-  if (sub) {
-    userMoved = false; // follow the new layout while it settles
-    // solve from scratch: starting from full-graph heights let the hidden films' arrangement linger
-    startSimulation(new Map(), 1);
-    fitAll();
-  } else {
-    const simulated = landing.nodes.some((n) => n.y !== 0);
-    startSimulation(simulated ? new Map(landing.nodes.map((n) => [n.m.id, n.y])) : new Map(), simulated ? 0.1 : 1);
-    if (simulated && fullView) {
-      aspect = fullView.aspect;
-      rebuildQuadtree();
-      setView(fullView.t);
-      userMoved = true;
-    } else {
-      userMoved = false;
-      fitAll();
-    }
-  }
+  userMoved = false; // follow the new layout while it settles
+  startSimulation(new Map(), 1);
+  fitAll();
   renderTrail();
   writeHash(push);
-  syncCollab();
   updateRoleCounts();
   showDetails(isoCenter());
 }
@@ -3527,7 +3473,7 @@ function bindHistory() {
     const c = trail[i];
     if (!c) return;
     if (c.type === "company") return goCompany(c.name);
-    if (c.type === "line") return isolateIso(c); // (whatever roles are off: see viewedPerson)
+    if (c.type === "line") return isolateIso(c);
     if (filmNode(c.id)) isolateCenter({ type: "film", n: filmNode(c.id)! });
   };
   $("historyLabel").addEventListener("click", () => goTo(trail.length - 2));
@@ -3584,43 +3530,19 @@ function parseHash(hash: string): { trail: IsoCenter[]; sel: IsoCenter | null } 
   return out;
 }
 
-/** What a history entry keeps besides the views in its URL: the settings and hand-set collaborator thresholds, so
- *  Back and Forward put back exactly what was on screen (roles, spread, stiffness and all). */
-type HistState = { settings: string; collab: [string, number][] };
-const histState = (): HistState => ({ settings: JSON.stringify(settings), collab: [...collabFor] });
-
+/** The link: the recent views (a new history entry only when they changed, so Back steps through them). */
 function writeHash(push = false) {
-  const parts: string[] = [];
-  if (trail.length) parts.push(`iso=${trail.map(isoKey).join("|")}`);
-  const hash = parts.length ? `#${parts.join(";")}` : "";
-  const st = histState();
-  const prev = history.state as HistState | null;
-  if (hash === location.hash && prev?.settings === st.settings && JSON.stringify(prev.collab) === JSON.stringify(st.collab)) return;
+  const hash = trail.length ? `#iso=${trail.map(isoKey).join("|")}` : "";
+  if (hash === location.hash) return;
   const url = location.pathname + location.search + hash;
-  // (a new entry only when something actually changed since the current one)
-  push && (hash !== location.hash || prev) ? history.pushState(st, "", url) : history.replaceState(st, "", url);
+  push ? history.pushState(null, "", url) : history.replaceState(null, "", url);
 }
 
 addEventListener("popstate", () => {
-  const h = parseHash(location.hash);
-  const st = history.state as HistState | null;
-  if (st) {
-    collabFor.clear();
-    for (const [k, v] of st.collab) collabFor.set(k, v);
-  }
-  if (st && st.settings !== JSON.stringify(settings)) {
-    Object.assign(settings, JSON.parse(st.settings));
-    save();
-    syncControls();
-    trail = h.trail.slice(-RECENT);
-    rebuild("none");
-    return;
-  }
-  const next = h.trail.filter(isoExists).slice(-RECENT);
-  if (next.map(isoKey).join("|") !== trail.map(isoKey).join("|") || st) {
-    trail = next;
-    showLevel(false);
-  }
+  const next = parseHash(location.hash).trail.filter(isoExists).slice(-RECENT);
+  if (next.map(isoKey).join("|") === trail.map(isoKey).join("|")) return;
+  trail = next;
+  showLevel(false);
 });
 
 // ---------- search ----------
@@ -3712,73 +3634,13 @@ addEventListener("keydown", (e) => {
 });
 
 // ---------- controls ----------
-function save() {
-  try {
-    localStorage.setItem(STORE_KEY, JSON.stringify(settings));
-  } catch {}
-}
-/** Whether this page load put back the settings from before a reload (see restore). */
-let restored = false;
+/** Debug: ?set=repulsion:100,straightness:20 overrides numeric settings for this page load. */
 function restore() {
-  // a reload puts back what was on screen: the browser keeps each history entry's state (see writeHash) across a
-  // refresh. A fresh visit has none, so it starts with the default four roles and a random director.
-  const st = history.state as HistState | null;
-  restored = !!st?.settings;
-  if (st?.settings) {
-    try {
-      Object.assign(settings, JSON.parse(st.settings));
-      for (const [k, v] of st.collab ?? []) collabFor.set(k, v);
-    } catch {}
-  } else for (const k of ROLES) settings.roles[k].min = defaultRoles()[k].min; // everyone with 3+ credits in a role; actors within the top 5 billed
-  applySpread();
-  // debug: ?set=repulsion:100,minDist:20 overrides numeric settings for this page load
   for (const pair of (new URLSearchParams(location.search).get("set") ?? "").split(",")) {
     const [k, v] = pair.split(":");
     if (k in settings && typeof (settings as Record<string, unknown>)[k] === "number" && !Number.isNaN(+v))
       (settings as Record<string, unknown>)[k] = +v;
   }
-}
-
-/** Tension and repulsion from the one Spread control (10, tightest: tension 70; 100, loosest: tension 25; the
- *  default, 30: tension 60, repulsion 12). */
-function applySpread() {
-  settings.tension = 75 - settings.spread / 2;
-  settings.repulsion = (settings.spread + 10) * 0.3;
-}
-/** Back to the physics controls' starting points (for a new graph). */
-function resetPhysics() {
-  settings.spread = SPREAD_DEFAULT;
-  settings.straightness = STRAIGHT_DEFAULT;
-  applySpread();
-  syncTension();
-}
-
-/** The Tension gauge: where the spread sits between its ends (10, tightest, and 100, loosest), and the buttons
- *  off at either end. */
-function syncTension() {
-  $("tensionFill").style.width = `${((100 - settings.spread) / 90) * 100}%`;
-  $<HTMLButtonElement>("tighter").disabled = settings.spread <= 10;
-  $<HTMLButtonElement>("looser").disabled = settings.spread >= 100;
-  $("stiffFill").style.width = `${settings.straightness}%`;
-  $<HTMLButtonElement>("stiffLess").disabled = settings.straightness <= 0;
-  $<HTMLButtonElement>("stiffMore").disabled = settings.straightness >= 100;
-}
-
-/** The sidebar's controls showing the current settings (after Back or Forward has put earlier ones back). */
-function syncControls() {
-  for (const k of ROLES) document.querySelector(`#roleRows [data-role="${k}"]`)?.setAttribute("aria-pressed", String(settings.roles[k].on));
-  syncTension();
-}
-
-/** Collaborator threshold chosen by hand for a person's view, by view (otherwise automatic: see isolateGraph). */
-const collabFor = new Map<string, number>();
-const collabOf = (c: IsoCenter | null) => (c ? collabFor.get(isoKey(c)) : undefined);
-/** The Collaborations control shows the current person view's threshold (automatic or chosen); off elsewhere. */
-function syncCollab() {
-  const min = (graph as Graph & { minShared?: number })?.minShared;
-  $<HTMLButtonElement>("collabLess").disabled = min === undefined || min <= 2;
-  $<HTMLButtonElement>("collabMore").disabled = min === undefined || min >= 12;
-  $("collabValue").textContent = min === undefined ? "–" : `${min}+${collabOf(isoCenter()) === undefined ? " · auto" : ""}`;
 }
 
 /**
@@ -3790,30 +3652,16 @@ let everyoneKey = "";
 function everyone(): Graph {
   const key = `${settings.billing}|${allMovies().length}`;
   if (!everyoneGraph || everyoneKey !== key) {
-    const roles = Object.fromEntries(ROLES.map((k) => [k, { ...settings.roles[k], on: true }])) as typeof settings.roles;
+    const roles = Object.fromEntries(ROLES.map((k) => [k, { ...ROLE_RULES[k], on: true }])) as typeof ROLE_RULES;
     everyoneGraph = buildGraph(allMovies(), { roles, billing: settings.billing, billingWeight: settings.billingWeight, pinned: pinnedPeople });
     everyoneKey = key;
   }
   return everyoneGraph;
 }
 
-/** Go to a person, switching on their role first if it's hidden (so their line exists). */
+/** Go to a person's graph. */
 function goPerson(key: string) {
-  if (!fullGraph.byPerson.has(key)) {
-    const l = everyone().byPerson.get(key);
-    if (!l) return;
-    // switch on the roles they qualify in (their main role first)
-    const qualifies = ROLES.filter((k) => l.credits[k] >= settings.roles[k].min || k === l.kind);
-    for (const k of qualifies) {
-      if (settings.roles[k].on) continue;
-      settings.roles[k].on = true;
-      document.querySelector(`#roleRows [data-role="${k}"]`)?.setAttribute("aria-pressed", "true");
-    }
-    save();
-    rebuild("push");
-  }
-  const line = fullGraph.byPerson.get(key);
-  if (line) isolateCenter({ type: "line", line });
+  if (personLine(key)) isolateIso({ type: "line", key });
 }
 
 /**
@@ -3834,7 +3682,7 @@ function rebuild(url: "push" | "replace" | "none" = "replace", simulate = true) 
     if (t) trail = [toIso(t)];
   }
   const c = isoCenter();
-  graph = (c && isoGraph(c)) || landing;
+  graph = (c && isoGraph(c)) || emptyGraph();
   cancelHover();
   select(
     heldKeys.flatMap((k): Target[] => {
@@ -3846,7 +3694,6 @@ function rebuild(url: "push" | "replace" | "none" = "replace", simulate = true) 
   if (simulate) startSimulation(prevY);
   updateRoleCounts();
   renderTrail();
-  syncCollab();
   showDetails(isoCenter());
   if (url !== "none") writeHash(url === "push");
 }
@@ -3860,7 +3707,6 @@ function roleNoun(k: Kind, n: number): string {
 }
 
 /** Whether k is the one role switched on. */
-const onlyRoleOn = (k: Kind) => ROLES.every((r) => r === k || !settings.roles[r].on);
 /** A franchise's or studio's films, everyone on them whatever roles are on (companyFilms: only those someone's on
  *  with the roles that are). */
 function companyFilmsAll(name: string): FilmNode[] {
@@ -3936,7 +3782,7 @@ function ranking(c: IsoCenter): Ranking {
   const cands = new Map<string, Cand>();
   for (const [l, ids] of on) cands.set(l.key, { l, role: roleOn(l, ids), own: ids.length });
   let initial: string[] = [];
-  if (c.type === "film") initial = [...cands.values()].filter((x) => settings.roles[x.role].on).map((x) => x.l.key).slice(0, MAX_PEOPLE);
+  if (c.type === "film") initial = [...cands.values()].filter((x) => ROLE_RULES[x.role].on).map((x) => x.l.key).slice(0, MAX_PEOPLE);
   else {
     // then one at a time: on the most own films, then by role (see ROLE_PRECEDENCE), then the most unlabeled films
     // of those picked so far, then the most prolific
@@ -4184,8 +4030,8 @@ function updateRoleCounts() {
     el.textContent = String(n);
     const c = isoCenter();
     if (!c) {
-      // (the overview: built from the roles switched on, no picks)
-      row.setAttribute("aria-pressed", String(settings.roles[k].on));
+      // (no graph: nothing to add or take away)
+      row.setAttribute("aria-pressed", "false");
       for (const act of ["less", "more", "star"]) btn(act).disabled = true;
       btn("less").textContent = "−";
       btn("more").textContent = "+";
@@ -4222,7 +4068,7 @@ function repick() {
   if (!c) return;
   const prevY = new Map(graph.nodes.map((n) => [n.m.id, n.y]));
   const heldKeys = held.map((t) => (t.type === "film" ? t.n.m.id : t.line.key));
-  graph = isoGraph(c) || landing;
+  graph = isoGraph(c) || emptyGraph();
   cancelHover();
   select(
     heldKeys.flatMap((k): Target[] => {
@@ -4259,11 +4105,6 @@ function buildRoleRows() {
     </div>`,
   ).join("");
 
-  let t: number | undefined;
-  const later = (fn: () => void) => {
-    clearTimeout(t);
-    t = window.setTimeout(fn, 250);
-  };
   // hovering a role highlights all its lines
   stack.addEventListener("pointerover", (e) => {
     const b = (e.target as HTMLElement).closest<HTMLElement>("[data-role]");
@@ -4283,17 +4124,7 @@ function buildRoleRows() {
     const k = b.dataset.role as Kind;
     const act = (e.target as HTMLElement).closest<HTMLElement>("[data-act]")?.dataset.act;
     const c = isoCenter();
-    if (!c) {
-      // the overview: the role's name switches it on or off (the last one stays on, see updateSideHint)
-      if (act !== "toggle") return;
-      if (settings.roles[k].on && onlyRoleOn(k)) return;
-      settings.roles[k].on = !settings.roles[k].on;
-      b.setAttribute("aria-pressed", String(settings.roles[k].on));
-      roleHover = settings.roles[k].on ? k : null;
-      later(() => rebuild("push"));
-      save();
-      return;
-    }
+    if (!c) return;
     const p = picks(c);
     const mine = p.by.get(k)!;
     if (act === "less") {
@@ -4429,7 +4260,7 @@ function updateHint() {
     return {
       film: hintFilm(m.title),
       icon: `<span class="status-icon">${strip(m.external ? "missing" : m.user.played ? "seen" : "unseen")}</span>`,
-      status: esc(outsideLibrary(m) ? tips.status.missing : m.user.played && !m.external ? tips.status.watched : tips.status.unwatched),
+      status: esc(m.user.played && !m.external ? tips.status.watched : tips.status.unwatched),
     };
   };
   const named = (t: Target) => (t.type === "line" ? who(t.line) : what(t.n));
@@ -4506,10 +4337,8 @@ function updateHint() {
     // (the watched and unwatched icons, explained)
     const v = { ...hintIcons, ...subj };
     html = !c
-      ? fill(tips.view.overview, v)
+      ? fill(tips.view.none, v) // (no graph: nothing in the library at all)
       : fill(c.type === "line" ? tips.view.person : c.type === "film" ? tips.view.film : isFranchise(c.name) ? tips.view.franchise : tips.view.studio, v);
-    // (and the faded icon, when there are films not in the library)
-    if (graph.nodes.some((n) => outsideLibrary(n.m))) html += " " + fill(tips.view.missing, { missing: `<span class="status-icon" style="opacity:${EXTERNAL_ALPHA}">${strip("missing")}</span>` });
     // then, with anyone isolated, that instead (see isolationHint), and how to let go
     if (iso.length) html = isolationHint(iso) + "<br>" + fill(touchInput ? tips.touch.isolatedActions : tips.isolatedActions, {});
   }
@@ -4561,11 +4390,7 @@ function updateSideHint() {
     // (someone as they'd be in the graph: in the role they're picked in)
     const as = (l: Line) => hintPerson(l.kind === k ? l : { ...l, kind: k });
     const conns = ({ n: m, ext }: { n: number; ext: boolean }) => `${m} ${ext ? "unlabeled " : ""}connection${m === 1 ? "" : "s"}`;
-    if (!c) {
-      // the overview: roles switched on or off (the one on can't be switched off: see the role stack's click)
-      const on = settings.roles[k].on;
-      html = fillHint(on && onlyRoleOn(k) ? s.roleLast : !on ? s.roleOffLanding : n ? s.roleOnLanding : s.roleNoneLanding, vars);
-    } else {
+    if (c) {
       const p = picks(c);
       const next = nextPick(c, k);
       if (act === "less") {
@@ -4612,22 +4437,6 @@ function updateSideHint() {
       html = co && isFranchise(co)
         ? fillHint(s.franchiseActive, { franchise: hintStudio(co), role: hintRole("Franchise") })
         : fillHint(s.franchise, { role: hintRole("Franchise"), count: String(franchiseList().length) });
-    else if (id === "collab" || id === "collabLess" || id === "collabMore") {
-      // (a film's graph has everyone who made it; the buttons: the threshold it would go to)
-      const min = (graph as Graph & { minShared?: number })?.minShared;
-      const tpl = id === "collab" ? s.collaborations : id === "collabLess" ? s.collaborationsLess : s.collaborationsMore;
-      html =
-        c?.type === "film"
-          ? fillHint(s.collaborationsFilm, { subject: subjectName })
-          : min === undefined || !subjectName
-            ? fillHint(s.collaborationsOff, {})
-            : fillHint(tpl, { subject: subjectName, count: String(id === "collab" ? min : min + (id === "collabLess" ? -1 : 1)) });
-    } else if (id === "looser") html = fillHint(s.tensionLess, {});
-    else if (id === "tighter") html = fillHint(s.tensionMore, {});
-    else if (id === "stiffLess") html = fillHint(s.stiffnessLess, {});
-    else if (id === "stiffMore") html = fillHint(s.stiffnessMore, {});
-    else if (id === "tension") html = fillHint(s.tension, {});
-    else if (id === "stiffness") html = fillHint(s.stiffness, {});
     else if (id === "fit") html = fillHint(s.fit, {});
   }
   placeHints();
@@ -4656,40 +4465,6 @@ function bindControls() {
     $(id).addEventListener("pointerleave", () => ((randomHover = false), updateHint()));
   }
 
-  // spread: tighter pulls each person's films together harder, looser pushes unrelated films further apart
-  const nudge = (d: number) => {
-    settings.spread = Math.min(100, Math.max(10, settings.spread + d));
-    applySpread();
-    syncTension();
-    reheat(0.3);
-    save();
-    writeHash();
-  };
-  $("tighter").addEventListener("click", () => nudge(-10));
-  $("looser").addEventListener("click", () => nudge(10));
-
-  // collaborators: step this view's threshold by hand (−: fewer shared films needed, so more people)
-  const step = (d: number) => {
-    const c = isoCenter();
-    const min = (graph as Graph & { minShared?: number }).minShared;
-    if (!c || c.type === "film" || min === undefined) return; // people's and companies' views
-    collabFor.set(isoKey(c), Math.min(12, Math.max(2, min + d)));
-    showLevel(false);
-  };
-  $("collabLess").addEventListener("click", () => step(-1));
-  $("collabMore").addEventListener("click", () => step(1));
-
-  // stiffness: how strongly each line is pulled straight between its films
-  const stiffen = (d: number) => {
-    settings.straightness = Math.min(100, Math.max(0, settings.straightness + d));
-    syncTension();
-    reheat(0.3);
-    save();
-    writeHash();
-  };
-  $("stiffLess").addEventListener("click", () => stiffen(-10));
-  $("stiffMore").addEventListener("click", () => stiffen(10));
-  syncTension();
   $("fit").addEventListener("click", () => fitAll(500));
   // (phones: fold the card down to its name, or back; the graph refits to the room it leaves, unless moved by hand)
   $("cardToggle").addEventListener("click", () => {
@@ -4751,13 +4526,6 @@ function bindControls() {
       return;
     }
     const role = (settings.randomRole || undefined) as Kind | undefined;
-    // a role that's switched off has no one on the chart: switch it on first (as if pressed in the Roles panel)
-    if (role && !settings.roles[role].on) {
-      settings.roles[role].on = true;
-      document.querySelector(`#roleRows [data-role="${role}"]`)?.setAttribute("aria-pressed", "true");
-      save();
-      rebuild("push");
-    }
     const t = randomPerson(role);
     if (t) isolateCenter(t);
   };
@@ -4768,7 +4536,6 @@ function bindControls() {
     fill: fillRoleMenu,
     pick: (v) => {
       settings.randomRole = v;
-      save();
       showRole();
       pick();
     },
@@ -4776,17 +4543,8 @@ function bindControls() {
   $("randomPerson").addEventListener("click", pick);
   // the wordmark starts over: the default roles, and a director at random with no history behind them
   $("home").addEventListener("click", () => {
-    collabFor.clear();
     settings.randomRole = "director"; // (Random goes on as it started: another director)
     showRole();
-    const roles = defaultRoles();
-    if (ROLES.some((k) => settings.roles[k].on !== roles[k].on)) {
-      settings.roles = roles;
-      save();
-      syncControls();
-      trail = [];
-      rebuild("none"); // (the people with the default roles, to choose from)
-    }
     const t = randomStart();
     if (!t) return;
     trail = [toIso(t)];
@@ -4837,7 +4595,8 @@ function randomPerson(role?: Kind): Target | null {
   const cur = isoCenter();
   // (never the person already showing: picking them again would look like nothing happened)
   // (only people with 3+ covered films: lines can come from uncovered films alone, but random picks don't)
-  const people = fullGraph.lines.filter((l) => (role ? l.credits[role] >= 3 : l.total >= 3) && !(cur?.type === "line" && cur.key === l.key));
+  // (with a role: anyone with 3+ films in it; without, anyone in the roles shown by default with 3+ films)
+  const people = everyone().lines.filter((l) => (role ? l.credits[role] >= 3 : ROLE_RULES[l.kind].on && l.total >= 3) && !(cur?.type === "line" && cur.key === l.key));
   // (never someone whose graph would be just them)
   return randomViable(people.map((line) => ({ type: "line", line })));
 }
@@ -4858,7 +4617,7 @@ function restoreSelection() {
     const t = randomStart();
     if (t) trail = [toIso(t)];
   }
-  if (trail.length) showLevel(false, restored);
+  if (trail.length) showLevel(false);
   else {
     startSimulation(new Map());
     fitAll();
@@ -4970,6 +4729,7 @@ const getData = (name: string) =>
     .catch(() => null);
 
 async function init() {
+  performance.mark("load-start");
   restore();
   readColors();
   readFonts();
@@ -4995,6 +4755,7 @@ async function init() {
     if (rt) runtimes = rt;
     if (frs) loadFranchises(frs);
     assignStudios([...lib.movies, ...externals], dist);
+    performance.mark("data-ready");
   } catch (e) {
     console.error(e); // (don't swallow it: a failure here leaves the page without a graph or working controls)
     $<HTMLInputElement>("q").placeholder = `Couldn’t load data/${DB}/movies.json`;
@@ -5002,13 +4763,13 @@ async function init() {
   }
   if (lib.name) document.title = `Antimony · ${lib.name}`;
   bindControls();
-  syncControls(); // (the roles and gauges as restored)
   resize();
   // (not simulated yet: the view restoreSelection opens is simulated instead; the whole corpus's overview, the
   // slowest of all to solve, only if that's what it opens)
   rebuild("replace", false);
   d3.select(canvas).call(zoom).on("dblclick.zoom", null);
   restoreSelection();
+  performance.mark("graph-ready");
   new ResizeObserver(resize).observe(canvas);
   loadCardData();
 }
@@ -5027,3 +4788,40 @@ async function loadCardData() {
   panelBody.scrollTop = top;
 }
 init();
+
+// ---------- dev: the refactor's safety net (scripts/snapshot.mjs) ----------
+// For each subject, as its graph starts: who's picked in each role (in order), its films and people, and in each
+// role whom + would bring in next and how many ★ would add. Compared before and after a change, so a refactor
+// that should leave the graphs alone can be shown to. Not in the built site.
+if (import.meta.env.DEV) {
+  const w = window as unknown as Record<string, unknown>;
+  w.__timings = () => {
+    const at = (name: string) => performance.getEntriesByName(name)[0]?.startTime ?? NaN;
+    return { data: at("data-ready") - at("load-start"), graph: at("graph-ready") - at("data-ready"), total: at("graph-ready") - at("load-start") };
+  };
+  w.__snapshot = (subjects: IsoCenter[]) => {
+    const keep = graph;
+    const out: Record<string, unknown> = {};
+    for (const c of subjects) {
+      const key = isoKey(c);
+      picksFor.delete(key);
+      const g = isoGraph(c);
+      if (!g) {
+        out[key] = null;
+        continue;
+      }
+      graph = g; // (+, − and ★ read the graph showing)
+      const p = picks(c);
+      out[key] = {
+        picks: Object.fromEntries(ROLES.map((k) => [k, [...p.by.get(k)!]])),
+        films: g.nodes.map((n) => n.m.id).sort(),
+        people: g.lines.filter((l) => !isWire(l)).map((l) => `${l.key}:${l.kind}`).sort(),
+        next: Object.fromEntries(ROLES.map((k) => [k, nextPick(c, k, g)?.cand.l.key ?? null])),
+        star: Object.fromEntries(ROLES.map((k) => [k, starTarget(c, k)?.add ?? null])),
+      };
+      picksFor.delete(key);
+    }
+    graph = keep;
+    return JSON.stringify(out);
+  };
+}

@@ -904,8 +904,6 @@ a.photo-frame { cursor: pointer; }
   font: var(--t-mono);
   color: var(--text);
 }
-.ctl-tag .stepper .track { justify-content: flex-start; }
-.ctl-tag .stepper .track .fill { display: block; height: 6px; background: var(--text); opacity: 0.75; }
 .roles-free.layout #fit { justify-content: center; cursor: pointer; }
 .roles-free.layout #fit .label { flex: none; }
 /* (the same height as the role tags: the stepper takes the place of their padding) */
@@ -1139,8 +1137,6 @@ input, textarea { user-select: text; -webkit-user-select: text; }
 /* the studio and franchise pickers: inverted (paper lettering on ink, like their menus), so they read as
    something other than people's roles (their colors come from index.html: --line-c ink, --tag paper) */
 .roles-free .company-pick .role-btn.tag { background: var(--line-c) !important; }
-/* a role that would connect parts of a studio's or franchise's view that aren't connected: a star by its count */
-.role-btn.tag .num.bridge::before { content: "\2605\00a0("; }
 
 /* the hint at the bottom left of the graph (src/tooltips.json): in the name tags' mono, straight on the graph's
    background (a halo of it keeps the lettering clear of lines); whatever it names as it looks elsewhere (see

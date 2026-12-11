@@ -67,31 +67,6 @@
           <div id="roleRows" class="role-stack"></div>
         </section>
         <section class="roles-free layout" aria-label="Layout">
-          <!-- (role-counts: who's shown is chosen per role, so no threshold; kept, hidden, for now) -->
-          <div hidden class="role-btn tag ctl-tag" data-hint="collab" style="--line-c:var(--muted);--tag:var(--text)">
-            <span class="label">Collaborations</span>
-            <span class="stepper">
-              <button id="collabLess" type="button" aria-label="Fewer shared films (more people)">−</button>
-              <span class="end" id="collabValue"></span>
-              <button id="collabMore" type="button" aria-label="More shared films (fewer people)">+</button>
-            </span>
-          </div>
-          <div class="role-btn tag ctl-tag" data-hint="tension" style="--line-c:var(--muted);--tag:var(--text)">
-            <span class="label">Tension</span>
-            <span class="stepper">
-              <button id="looser" type="button" aria-label="Less tension (unrelated films further apart)">−</button>
-              <span class="end track" aria-hidden="true"><span class="fill" id="tensionFill"></span></span>
-              <button id="tighter" type="button" aria-label="More tension (each person's films closer together)">+</button>
-            </span>
-          </div>
-          <div class="role-btn tag ctl-tag" data-hint="stiffness" style="--line-c:var(--muted);--tag:var(--text)">
-            <span class="label">Stiffness</span>
-            <span class="stepper">
-              <button id="stiffLess" type="button" aria-label="Less stiff (lines bend more)">−</button>
-              <span class="end track" aria-hidden="true"><span class="fill" id="stiffFill"></span></span>
-              <button id="stiffMore" type="button" aria-label="Stiffer (lines straighter)">+</button>
-            </span>
-          </div>
           <button id="fit" type="button" class="role-btn tag" style="--line-c:var(--muted);--tag:var(--text)"><span class="label">Fit</span></button>
         </section>
       </aside>

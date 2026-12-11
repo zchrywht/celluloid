@@ -1,12 +1,11 @@
 {
-  "_about": "The messages in the hints: bottom left of the graph (view, isolated, random, hover), and bottom right beside the sidebar (sidebar). These notes aren't shown anywhere. Placeholders, filled in where a message has them. The graph's subject (whose graph it is): {subjectPerson} with {subjectRole} (Director, Actor...), {subjectFilm}, {studio}, {franchise}. What's hovered: {person} with {role}, or {film} with {icon} (its watched/unwatched icon) and {status} (the words under \"status\"), and {people}: who made it, each role named once (\"Director A and Actors B and C\"), with {s}: \"s\" if more than one. {isolated}: everyone isolated, the same way. {watched}, {unwatched}, {missing}: the icons. \"the {studio}\" or \"the {franchise}\" drops its \"the\" when the name starts with \"The\". \\n starts a new line. The words Studio and Franchise are underlined, like roles. Leave a message empty to show nothing. Edit and reload.",
+  "_about": "The messages in the hints: bottom left of the graph (view, isolated, random, hover), and bottom right beside the sidebar (sidebar). These notes aren't shown anywhere. Placeholders, filled in where a message has them. The graph's subject (whose graph it is): {subjectPerson} with {subjectRole} (Director, Actor...), {subjectFilm}, {studio}, {franchise}. What's hovered: {person} with {role}, or {film} with {icon} (its watched/unwatched icon) and {status} (the words under \"status\"), and {people}: who made it, each role named once (\"Director A and Actors B and C\"), with {s}: \"s\" if more than one. {isolated}: everyone isolated, the same way. {watched}, {unwatched}: the icons. \"the {studio}\" or \"the {franchise}\" drops its \"the\" when the name starts with \"The\". \\n starts a new line. The words Studio and Franchise are underlined, like roles. Leave a message empty to show nothing. Edit and reload.",
   "view": {
     "person": "Watched {watched} and unwatched {unwatched} films with {subjectRole} {subjectPerson}.",
     "studio": "Watched {watched} and unwatched {unwatched} films by Studio {studio}.",
     "franchise": "Watched {watched} and unwatched {unwatched} films in the {franchise} Franchise.",
     "film": "Watched {watched} and unwatched {unwatched} films with the people who made {subjectFilm}.",
-    "overview": "",
-    "missing": "Faded {missing} films aren't in your library."
+    "none": "Nothing to show: search for a person, film, studio or franchise."
   },
   "_isolated": "Who's isolated, in place of the view message (and the line under the hover message that would change who's isolated). isolated: on a person's graph (them first in {isolated}) or none; isolatedFilm, isolatedFranchise, isolatedStudio: on a film's, franchise's or studio's graph. isolatedActions: the line under it when nothing's hovered.",
   "isolated": "Watched {watched} and unwatched {unwatched} films with {isolated}.",
@@ -47,8 +46,7 @@
   },
   "status": {
     "watched": "Watched",
-    "unwatched": "Unwatched",
-    "missing": "Unwatched (not in library)"
+    "unwatched": "Unwatched"
   },
   "_sidebar": "The hint at the bottom right, beside the sidebar, for the control under the mouse. {subject}: whose graph it is, with what it is (\"Director A\", \"the Riddick Franchise\", \"Studio Searchlight\", a film's title). {role}: the role (or Studio, Franchise), and {role}s its plural (singular when the number is 1); {count}: the number by it (for the Collaborations buttons: what it would go to); {min}: the Collaborations setting (1 on a film's graph). A role uses roleLast when it's the only one shown (it can't be switched off), roleNone when its number is 0, roleOnSubject for the graph's person's own role, and the Landing messages when there's no graph subject. {star}: for a starred role that's off, how many separate fragments of the graph it would join (roleOffLinks, in place of roleOff's final period). collaborationsFilm: the Collaborations row and its buttons on a film's graph; collaborationsOff: with no graph subject.",
   "sidebar": {
@@ -75,21 +73,6 @@
     "roleStar": "Add {add} more (to {count} {roles}), joining two of the graph's {from} separate fragments.",
     "roleStarNone": "No more {role}s would join separate fragments of the graph's own films.",
     "roleStarFull": "Joining two of the graph's fragments takes {add} more {roles} (to {count}), past its limit of {max} people.",
-    "roleLast": "{role}s can't be hidden: at least one role must be shown.",
-    "roleOnLanding": "Hide ({count}) {role}s from graph.",
-    "roleOffLanding": "Show {role}s in graph.",
-    "roleNoneLanding": "No {role}s in graph.",
-    "collaborations": "Increase (+) or decrease (−) minimum collaborations with {subject}.",
-    "collaborationsLess": "Decrease minimum collaborations with {subject}.",
-    "collaborationsMore": "Increase minimum collaborations with {subject}.",
-    "collaborationsFilm": "The minimum collaborations filter has no effect when viewing graph of a film.",
-    "collaborationsOff": "Minimum collaborations with a graph's person, studio or franchise, to appear in it.",
-    "tension": "Increase (+) or decrease (−) tension between graph nodes.",
-    "tensionLess": "Decrease tension between graph nodes.",
-    "tensionMore": "Increase tension between graph nodes.",
-    "stiffness": "Increase (+) or decrease (−) stiffness of graph wires.",
-    "stiffnessLess": "Decrease stiffness of graph wires.",
-    "stiffnessMore": "Increase stiffness of graph wires.",
     "fit": "Fit graph to screen.\nShortcut: F."
   },
   "_touch": "On a touch screen, in place of the messages with the same names above. Touching and holding something is hovering it: it shows its message and changes nothing. A tap isolates (or removes from the isolation); tapping again what was just tapped loads its graph (againPerson, againFilm: the line under the isolation then).",
