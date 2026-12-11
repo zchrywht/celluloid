@@ -1,7 +1,8 @@
 // The files the app loads, into site/<db>/ (which Vite serves and builds from; data/ keeps the full files and
 // every cache, none of which the browser needs).
 //   - index.json: the library index the graphs are built from (scripts/index.mjs), worked out from movies,
-//     external, franchises, companies, runtimes and distributors, none of which ship
+//     external, franchises, companies, runtimes and distributors, none of which ship; index-lite.json, the
+//     phone version's
 //   - what only the card shows (imdb, posters, people, studios) is copied as is, minified
 // Run by `npm run dev` and `npm run build` (predev/prebuild), so site/ is never stale.
 // Usage: node scripts/pack.mjs   (every corpus in data/ with a movies.json)
@@ -10,7 +11,7 @@
 import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, statSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT, DATA } from "./db.mjs";
-import { buildIndex } from "./index.mjs";
+import { buildIndex, LITE_ROLES } from "./index.mjs";
 
 const SITE = join(ROOT, "site");
 const FILES = ["imdb", "posters", "people", "studios"];
@@ -35,7 +36,9 @@ for (const db of readdirSync(DATA)) {
   for (const old of ["movies", "external", "franchises", "companies", "runtimes", "distributors"]) rmSync(join(SITE, db, `${old}.json`), { force: true });
   const index = JSON.stringify(buildIndex(dir));
   writeFileSync(join(SITE, db, "index.json"), index);
-  total += index.length;
+  const lite = JSON.stringify(buildIndex(dir, { kinds: LITE_ROLES, zones: false }));
+  writeFileSync(join(SITE, db, "index-lite.json"), lite);
+  total += index.length + lite.length;
   for (const name of FILES) {
     const file = join(dir, `${name}.json`);
     if (!existsSync(file)) continue;

@@ -6,7 +6,9 @@
 // past the billing cutoff are dropped, the stars' aside (see STAR_BILLING in src/graph.ts); and anyone billed in the
 // top ONE_FILM_BILLING on a film, even if it's their only one (they only show on that film's graph).
 //
-// Written as site/<db>/index.json by scripts/pack.mjs; read by src/main.ts (loadIndex).
+// Written as site/<db>/index.json by scripts/pack.mjs, and for phones as index-lite.json: only the roles the phone
+// version has (LITE_ROLES, who's in counted over those alone), and no studio zones or distributors.
+// Read by src/library.ts (loadIndex).
 //
 // Layout (tables by index, so ids and names aren't repeated on every credit):
 //   people: [id, name][]          everyone in the database, then directors who aren't (named on their films only)
@@ -20,6 +22,7 @@
 import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { ROLES, ROLE_TYPE, STAR_BILLING, STAR_FILMS, releaseTime } from "../src/graph.ts";
+export { LITE_ROLES } from "../src/graph.ts";
 import { companyFamily } from "../src/companies.ts";
 
 /** An acting credit counts only within the first BILLING billed (the stars' aside). */
@@ -148,12 +151,11 @@ function assignStudios(movies, dist) {
   return { studio, distributor };
 }
 
-/** A film's credits per role, each person once per role, in credit order. */
-const KIND_OF_TYPE = new Map(ROLES.map((k) => [ROLE_TYPE[k], k]));
-function creditsByRole(m) {
+/** A film's credits per role (of `kinds`), each person once per role, in credit order. */
+function creditsByRole(m, kindOf) {
   const r = {}, seen = new Set();
   for (const x of m.people) {
-    const k = KIND_OF_TYPE.get(x.type);
+    const k = kindOf.get(x.type);
     if (!k || seen.has(`${k}|${x.id}`)) continue;
     seen.add(`${k}|${x.id}`);
     (r[k] ??= []).push(x);
@@ -162,10 +164,11 @@ function creditsByRole(m) {
 }
 
 /** The index for one corpus (see the top of this file), as an object ready to write. */
-export function buildIndex(dir) {
+export function buildIndex(dir, { kinds = ROLES, zones = true } = {}) {
+  const KIND_OF_TYPE = new Map(kinds.map((k) => [ROLE_TYPE[k], k]));
   const { lib, films, franchises, dist } = chartFilms(dir);
-  const { studio, distributor } = assignStudios(films, dist);
-  const roles = new Map(films.map((m) => [m.id, creditsByRole(m)]));
+  const { studio, distributor } = zones ? assignStudios(films, dist) : { studio: new Map(), distributor: new Map() };
+  const roles = new Map(films.map((m) => [m.id, creditsByRole(m, KIND_OF_TYPE)]));
 
   // the stars: billed in the top STAR_BILLING on STAR_FILMS films in the corpus
   const top = new Map();

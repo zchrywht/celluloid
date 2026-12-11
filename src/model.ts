@@ -2,6 +2,7 @@
 // built from those picks (cut from the library).
 import { chainLine, type FilmNode, type Graph, type IsoCenter, type Kind, type Line, ROLES, subgraph } from "./graph";
 import { companyFilms, library } from "./library";
+import { MOBILE } from "./device";
 
 /** The roles a film's graph starts with (the others come in with + in the sidebar), and that Random picks from
  *  when it isn't asked for a role. */
@@ -27,7 +28,18 @@ export const isoKey = (c: IsoCenter) =>
  *  in a role are on as many as its least connected one in, up to MAX_PEOPLE). */
 const START_PEOPLE = 10;
 /** The most people a graph shows at once (its subject aside): past it, − one role to + another. */
-export const MAX_PEOPLE = 50;
+export const MAX_PEOPLE = MOBILE ? 25 : 50;
+
+/** The phone version's roles that are on (null: the desktop version, where each role is stepped instead). A graph
+ *  is filled from these alone: anyone else on its films isn't a candidate at all. */
+let shownRoles: Set<Kind> | null = null;
+export const isShown = (k: Kind) => !shownRoles || shownRoles.has(k);
+/** Switch the phone version's roles; every graph's picks are worked out afresh for them. */
+export function setShownRoles(roles: Set<Kind>) {
+  shownRoles = new Set(roles);
+  rankCache.clear();
+  picksFor.clear();
+}
 /** A candidate for a graph: their line (everyone-on), the role they'd have in it (the one they're most credited in
  *  on its own films; their main role, if on none), and how many of its own films they're on. */
 type Cand = { l: Line; role: Kind; own: number };
@@ -44,7 +56,8 @@ const ROLE_PRECEDENCE: Kind[] = ["director", "actor", "writer", "producer", "com
 /** The role a person has most on these films (their main role, if none of them). */
 function roleOn(l: Line, ids: Iterable<string>): Kind {
   const n = new Map<Kind, number>();
-  for (const id of ids) for (const k of l.roles.get(id) ?? []) n.set(k, (n.get(k) ?? 0) + 1);
+  // (on a phone, only roles that are on: a director who also produced is in as a producer while directors are off)
+  for (const id of ids) for (const k of l.roles.get(id) ?? []) if (isShown(k)) n.set(k, (n.get(k) ?? 0) + 1);
   let best: Kind = l.kind, most = 0;
   for (const [k, v] of n) if (v > most || (v === most && k === l.kind)) (best = k), (most = v);
   return best;
@@ -66,9 +79,12 @@ export function ranking(c: IsoCenter): Ranking {
   const on = new Map<Line, string[]>();
   for (const id of own) for (const l of ev.byFilm.get(id)?.lines ?? []) if (l !== subject) (on.get(l) ?? on.set(l, []).get(l)!).push(id);
   const cands = new Map<string, Cand>();
-  for (const [l, ids] of on) cands.set(l.key, { l, role: roleOn(l, ids), own: ids.length });
+  for (const [l, ids] of on) {
+    const role = roleOn(l, ids);
+    if (isShown(role)) cands.set(l.key, { l, role, own: ids.length });
+  }
   let initial: string[] = [];
-  if (c.type === "film") initial = [...cands.values()].filter((x) => MAIN_ROLES.has(x.role)).map((x) => x.l.key).slice(0, MAX_PEOPLE);
+  if (c.type === "film") initial = [...cands.values()].filter((x) => (shownRoles ? shownRoles.has(x.role) : MAIN_ROLES.has(x.role))).map((x) => x.l.key).slice(0, MAX_PEOPLE);
   else {
     // then one at a time: on the most own films, then by role (see ROLE_PRECEDENCE), then the most unlabeled films
     // of those picked so far, then the most prolific

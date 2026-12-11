@@ -1,6 +1,7 @@
 // The sidebar and hints: role rows (− + ★), the studio and franchise menus, Random, and the hint line.
 import tips from "./tooltips.json";
-import { type FilmNode, type IsoCenter, type Kind, type Line, ROLE_LABEL, ROLE_TYPE, ROLES } from "./graph";
+import { type FilmNode, type IsoCenter, type Kind, LITE_ROLES, type Line, ROLE_LABEL, ROLE_TYPE, ROLES } from "./graph";
+import { MOBILE } from "./device";
 import { $, allPinned, colors, esc, heldPeople, peopleOn, S, sameTarget, settings, type Target, togglePin } from "./base";
 import { startSimulation } from "./layout";
 import { cancelHover, hasRole, requestDraw, tagColor } from "./draw";
@@ -8,7 +9,7 @@ import { fitAll, resetFitMargins } from "./view";
 import { select, showDetails, strip } from "./panel";
 import { bindHistory, dropdown, emptyGraph, goCompany, isoCenter, isoExists, isolateCenter, isolateIso, parseHash, RECENT, showLevel, toIso } from "./nav";
 import { companyFilms, companyNames, filmNode, franchiseList, isFranchise, library, personLine, studioLabel } from "./library";
-import { isoGraph, isoKey, isWire, linkCount, MAIN_ROLES, MAX_PEOPLE, nextPick, picks, pool, ranking, roomFor, sortPicks, starTarget } from "./model";
+import { isoGraph, isoKey, isShown, isWire, linkCount, MAIN_ROLES, MAX_PEOPLE, nextPick, picks, pool, ranking, roomFor, setShownRoles, sortPicks, starTarget } from "./model";
 // ---------- controls ----------
 /** Debug: ?set=repulsion:100,straightness:20 overrides numeric settings for this page load. */
 export function restore() {
@@ -53,7 +54,14 @@ export function updateRoleCounts() {
   }
   // each role's count is about the current view: for a role that's on, how many of its people have a line here;
   // for one that's off, how many people switching it on would add, as "+N" (see wouldAdd)
-  for (const k of ROLES) {
+  for (const k of ROWS) {
+    if (MOBILE) {
+      // (a phone's switch: on or off, and how many of its people the graph has)
+      const el = document.querySelector<HTMLElement>(`[data-count="${k}"]`)!;
+      el.textContent = String(S.graph.lines.filter((l) => hasRole(l, k)).length);
+      el.closest(".role-row")!.setAttribute("aria-pressed", String(isShown(k)));
+      continue;
+    }
     if (!hasData.has(k)) hasData.set(k, library.nodes.some((n) => !n.m.external && n.m.people.some((p) => p.type === ROLE_TYPE[k])));
     const el = document.querySelector<HTMLElement>(`[data-count="${k}"]`)!;
     el.classList.toggle("nodata", !hasData.get(k));
@@ -126,9 +134,32 @@ function lastPick(c: IsoCenter, k: Kind): Line | null {
   return key ? (library.byPerson.get(key) ?? null) : null;
 }
 
+/** The roles the sidebar has a row for: on a phone, only those in its index. */
+const ROWS = MOBILE ? LITE_ROLES : ROLES;
 function buildRoleRows() {
-  // a stack of name tags, one per role, each with − its count + and ★ (see picks)
+  // a stack of name tags, one per role, each with − its count + and ★ (see picks); on a phone, each just switches
+  // its role on or off (all on to start), with how many of them the graph has
   const stack = $("roleRows");
+  if (MOBILE) {
+    setShownRoles(new Set(LITE_ROLES));
+    stack.innerHTML = ROWS.map(
+      (k) => `<button type="button" class="role-btn tag ctl-tag role-row role-switch" data-role="${k}" aria-pressed="true" style="--line-c:${colors[k]};--tag:${tagColor(colors[k])}">
+        <span class="label">${ROLE_LABEL[k].replace(/ (designer|supervisor)$/i, "")}</span><span class="num" data-count="${k}"></span>
+      </button>`,
+    ).join("");
+    stack.addEventListener("click", (e) => {
+      const k = (e.target as HTMLElement).closest<HTMLElement>("[data-role]")?.dataset.role as Kind | undefined;
+      if (!k) return;
+      const on = new Set(ROWS.filter(isShown));
+      if (on.has(k)) {
+        if (on.size === 1) return; // (one role at least)
+        on.delete(k);
+      } else on.add(k);
+      setShownRoles(on);
+      repick();
+    });
+    return;
+  }
   stack.innerHTML = ROLES.map(
     // each a name tag like the graph's: outlined in the role's line color, lettered in its readable shade
     (k) => `<div class="role-btn tag ctl-tag role-row" data-role="${k}" aria-pressed="true" style="--line-c:${colors[k]};--tag:${tagColor(colors[k])}">
@@ -503,6 +534,12 @@ export function bindControls() {
   }
 
   $("fit").addEventListener("click", () => fitAll(500));
+  // (a phone starts with the card folded down to its name: the graph is what there's room for)
+  if (MOBILE) {
+    document.body.classList.add("card-collapsed");
+    $("cardToggle").setAttribute("aria-expanded", "false");
+    $("cardToggle").setAttribute("aria-label", "Unfold the card");
+  }
   // (phones: fold the card down to its name, or back; the graph refits to the room it leaves, unless moved by hand)
   $("cardToggle").addEventListener("click", () => {
     const folded = document.body.classList.toggle("card-collapsed");
@@ -541,7 +578,7 @@ export function bindControls() {
           ? library.lines.filter((l) => l.credits[k as Kind] >= 3).length
           : library.lines.filter((l) => MAIN_ROLES.has(l.kind) && l.total >= 3).length;
   const fillRoleMenu = () =>
-    ["film", "", ...ROLES, "company", "franchise"]
+    ["film", "", ...ROWS, "company", "franchise"]
       .map((k) => `<li><button type="button" data-pick="${k}">${roleName(k)}<span class="n">${pool(k)}</span></button></li>`)
       .join("");
   const pick = () => {

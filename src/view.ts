@@ -1,13 +1,14 @@
 // The view: what's under the pointer, zooming and fitting, and clicks, taps and drags on the graph.
 import * as d3 from "d3";
 import { type FilmNode, type Kind, ROLES } from "./graph";
-import { allPinned, AXIS_H, canvas, colors, ctx, S, sameTarget, STYLE, sx, sy, type Target, togglePin } from "./base";
+import { allPinned, AXIS_H, canvas, colors, ctx, peopleOn, S, sameTarget, STYLE, sx, sy, type Target, togglePin } from "./base";
 import { py, rebuildQuadtree, syncPathOff } from "./layout";
 import { barHalf, draw, focusOf, inRect, type Labeler, labelHits, MAX_ASPECT, requestDraw, requestHover, slotGap, toDiag, traceLine } from "./draw";
 import { studioAt } from "./zones";
-import { previewCard, select } from "./panel";
-import { isolateCenter, q } from "./nav";
+import { previewCard, select, showDetails } from "./panel";
+import { isolateCenter, q, toIso } from "./nav";
 import { isWire } from "./model";
+import { MOBILE } from "./device";
 export function resize() {
   const r = canvas.getBoundingClientRect();
   S.dpr = window.devicePixelRatio || 1;
@@ -287,10 +288,37 @@ canvas.addEventListener("pointerleave", () => {
   previewCard(null);
   requestDraw();
 });
+/** Whether a tap lands on (or within a finger's reach of, as hitAt looks) this film or person: on a phone, tapping
+ *  what's highlighted lets go even where other lines run close beside it. */
+function tapNear(x: number, y: number, want: Target) {
+  const at = (dx: number, dy: number) => {
+    const u = hitTest(x + dx, y + dy);
+    return !!u && sameTarget(u, want);
+  };
+  if (at(0, 0)) return true;
+  for (const r of [8, 16]) for (let a = 0; a < 8; a++) if (at(r * Math.cos((a * Math.PI) / 4), r * Math.sin((a * Math.PI) / 4))) return true;
+  return false;
+}
+/** On a phone, the film or person last tapped (see the click handler). */
+let tapped: Target | null = null;
 canvas.addEventListener("click", (e) => {
   const r = canvas.getBoundingClientRect();
   let t = hitAt(e.clientX - r.left, e.clientY - r.top);
   if (t?.type === "line" && isWire(t.line)) t = null; // (the wire's nobody's: like empty space)
+  // (a phone: tapping a film or person highlights just them and shows their card, with a link to their graph;
+  // tapping them again, or the background, lets go and goes back to the graph's own card)
+  if (MOBILE) {
+    const again = !!tapped && S.held.length > 0 && tapNear(e.clientX - r.left, e.clientY - r.top, tapped);
+    if (t && !again) {
+      tapped = t;
+      select(t.type === "line" ? [t] : peopleOn(t.n).map((line): Target => ({ type: "line", line })), false, t);
+      showDetails(toIso(t), true);
+    } else {
+      tapped = null;
+      select([]);
+    }
+    return;
+  }
   if (t && S.touchInput && S.lastPicked && sameTarget(S.lastPicked, t) && allPinned(t)) {
     isolateCenter(t); // (a second tap: see hitAt)
     return;

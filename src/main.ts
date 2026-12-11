@@ -17,6 +17,7 @@ import { isoCenter } from "./nav";
 import { bindControls, restore, restoreSelection } from "./controls";
 import { corpusName, DB, getData, loadCardData, loadIndex } from "./library";
 import { isoGraph, isoKey, isWire, nextPick, picks, picksFor, starTarget } from "./model";
+import { MOBILE } from "./device";
 // ---------- boot ----------
 async function init() {
   performance.mark("load-start");
@@ -33,13 +34,15 @@ async function init() {
   try {
     // the library index (scripts/index.mjs): everything the graphs need, in one file. What only the card shows
     // (imdb, posters, people, studios) follows once the graph is up.
-    const ix: Index | null = await getData("index");
-    if (!ix) throw new Error(`no ${DB}/index.json`);
+    // (a phone's: fewer roles, no zones; see scripts/index.mjs)
+    const file = MOBILE ? "index-lite" : "index";
+    const ix: Index | null = await getData(file);
+    if (!ix) throw new Error(`no ${DB}/${file}.json`);
     loadIndex(ix);
     performance.mark("data-ready");
   } catch (e) {
     console.error(e); // (don't swallow it: a failure here leaves the page without a graph or working controls)
-    $<HTMLInputElement>("q").placeholder = `Couldn’t load ${DB}/index.json`;
+    $<HTMLInputElement>("q").placeholder = `Couldn’t load the library`;
     return;
   }
   if (corpusName) document.title = `Antimony · ${corpusName}`;

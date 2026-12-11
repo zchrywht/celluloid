@@ -5,7 +5,7 @@ import { companyFamily } from "./companies";
 import { $, allPinned, esc, fmtDate, S, sameTarget, type Target, togglePin } from "./base";
 import { requestDraw, requestHover } from "./draw";
 import { swatch } from "./view";
-import { go, goCompany, isoCenter, toIso } from "./nav";
+import { go, goCompany, isoCenter, isolateIso, toIso } from "./nav";
 import { goPerson } from "./controls";
 import { companyFilms, companyOwner, distributorOf, filmNode, franchises, imdbByTmdb, isFranchise, isListed, library, logoUrl, peopleInfo, personLine, posters, productionOf, studioInfo, studioOf } from "./library";
 import { isoKey } from "./model";
@@ -257,6 +257,12 @@ function lineHtml(l: Line) {
 }
 
 panelBody.addEventListener("click", (e) => {
+  const to = (e.target as HTMLElement).closest<HTMLAnchorElement>("a[data-go-film], a[data-go-line]");
+  if (to) {
+    e.preventDefault();
+    isolateIso(to.dataset.goFilm ? { type: "film", id: to.dataset.goFilm } : { type: "line", key: to.dataset.goLine! });
+    return;
+  }
   const co = (e.target as HTMLElement).closest<HTMLAnchorElement>("a[data-company]");
   if (co) {
     e.preventDefault();
@@ -302,7 +308,9 @@ panelBody.addEventListener("mouseover", (e) => {
 panelBody.addEventListener("mouseleave", () => requestHover(null));
 
 /** Panel for the isolation's center, always drawn from the full graph so it lists complete credits. */
-export function showDetails(c: IsoCenter | null) {
+/** Show a graph's card (the one showing, or with `goLink`, a film's or person's tapped in it on a phone: then with a
+ *  link to their own graph, under their name, where it shows even with the card folded). */
+export function showDetails(c: IsoCenter | null, goLink = false) {
   previewing = null;
   panel.classList.remove("temp");
   if (c?.type === "company") {
@@ -315,6 +323,12 @@ export function showDetails(c: IsoCenter | null) {
   const l = c?.type === "line" ? personLine(c.key) : undefined;
   if (!n && !l) return; // nothing to show: keep showing the last one
   panelBody.innerHTML = n ? filmHtml(n) : lineHtml(l!);
+  const cur = isoCenter();
+  if (goLink && c && (!cur || isoKey(cur) !== isoKey(c)))
+    panelBody.querySelector(".head")?.insertAdjacentHTML(
+      "afterend",
+      `<p class="go-graph">Go to <a href="#" data-go-${n ? "film" : "line"}="${esc(n ? n.m.id : l!.key)}">${esc(n ? n.m.title : l!.name)}’s graph</a></p>`,
+    );
   panel.classList.add("open");
   panelBody.scrollTop = 0;
   markOverflow();

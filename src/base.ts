@@ -4,6 +4,7 @@ import * as d3 from "d3";
 import { type FilmNode, type Graph, type IsoCenter, type Kind, type Line, ROLES, type YearSlot } from "./graph";
 import type { Control } from "./layout";
 import { isWire } from "./model";
+import { MOBILE } from "./device";
 
 
 // ---------- helpers ----------
@@ -40,7 +41,7 @@ export const settings = {
   repulsion: (SPREAD_DEFAULT + 10) * 0.3, // how strongly unrelated films push each other apart
   straightness: STRAIGHT_DEFAULT, // the Stiffness control (0-100): how strongly each film is pulled onto the straight path between its line neighbors
   glow: true, // cel-style glow on lines and drop shadows on films
-  studios: true, // production-company blobs behind the graph
+  studios: !MOBILE, // production-company blobs behind the graph (not on a phone: no room, and no distributors)
   dim: false,
   randomRole: "director", // the role "Random person" picks from ("" = anyone); every visit starts on director, as its first view is
 };

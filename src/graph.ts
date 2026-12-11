@@ -46,6 +46,8 @@ export const ROLE_WEIGHT: Record<Kind, number> = {
   vfx: 0.3,
   actor: 1,
 };
+/** The roles the phone version has (src/device.ts; scripts/index.mjs builds its index with only these). */
+export const LITE_ROLES: Kind[] = ["director", "actor", "writer", "producer", "cinematographer", "composer"];
 /** Which role a person's line is styled as when they have several: the most credits, ties in this order. */
 const ROLE_PRIORITY: Kind[] = ["director", "writer", "cinematographer", "editor", "composer", "production", "costume", "vfx", "casting", "producer", "actor"];
 
