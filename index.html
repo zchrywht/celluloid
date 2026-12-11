@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <!-- (added to an iPhone's home screen, it opens without Safari's bars: the graph under the status bar too) -->
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Antimony" />
+    <!-- (Safari's bars tinted the graph's background) -->
+    <meta name="theme-color" content="#f2f2f2" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#1c1c1c" media="(prefers-color-scheme: dark)" />
+    <title>Antimony</title>
+    <!-- Adobe Fonts: Bodega Serif (display, print), Futura PT (text and titles); Google Fonts: Courier Prime (tags,
+         dates and counts, as in screenplays) -->
+    <link rel="stylesheet" href="https://use.typekit.net/zcy3rbt.css" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Courier+Prime:ital,wght@0,400;0,700;1,400&display=swap" />
+    <script type="module" crossorigin src="./assets/index-BFrcqV3N.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-VStvVzW4.css">
+  </head>
+  <body>
+    <main class="stage">
+      <canvas id="canvas"></canvas>
+      <p id="hint" class="hint"></p>
+      <p id="sideHint" class="hint side-hint"></p>
+    </main>
+    <!-- floating panels over the full-window canvas -->
+    <div class="hud">
+      <div class="top">
+        <h1 class="wordmark"><button id="home" type="button" title="Start over">Antimony</button></h1>
+        <div class="box search">
+          <input id="q" type="search" placeholder="Search" autocomplete="off" spellcheck="false" />
+          <ul id="results" class="results" hidden></ul>
+        </div>
+        <div class="box rand rand-person">
+          <button id="randomPerson" type="button">Random:</button>
+          <button id="randomRole" type="button" class="role-pick" aria-haspopup="true" aria-expanded="false" aria-label="Role of the random person"></button>
+          <ul id="roleMenu" class="role-menu company-menu" hidden></ul>
+        </div>
+        <div id="trail" class="box rand rand-person history" hidden>
+          <button id="historyLabel" type="button" title="Back to the previous view">Previous</button>
+          <button id="historyBtn" type="button" class="role-pick" aria-haspopup="true" aria-expanded="false" aria-label="Recent films and people" title="Recent films and people"></button>
+          <ul id="historyMenu" class="role-menu company-menu" aria-label="Recent films and people" hidden></ul>
+        </div>
+        <!-- (narrow screens only, as Filters: the roles and layout controls take the details panel's place while open) -->
+        <div class="box rand rand-person controls-toggle">
+          <button id="controlsBtn" type="button" aria-expanded="false" aria-controls="controls">Filters</button>
+        </div>
+      </div>
+      <aside class="sidebar">
+        <section id="panel" class="box panel" aria-live="polite">
+          <!-- (phones only: folds the card down to its name, and back) -->
+          <button id="cardToggle" class="card-toggle" type="button" aria-expanded="true" aria-label="Fold the card">&#9662;</button>
+          <div id="panelBody"></div>
+        </section>
+        <section class="roles-free" id="controls" aria-label="Roles">
+          <div class="company-pick">
+            <button id="companyBtn" type="button" class="role-btn tag" style="--line-c:var(--text);--tag:var(--surface)" aria-haspopup="true" aria-expanded="false"><span class="label" id="companyLabel">Studio</span><span class="caret"></span><span class="num" id="companyCount"></span></button>
+            <ul id="companyMenu" class="role-menu company-menu" hidden></ul>
+          </div>
+          <div class="company-pick">
+            <button id="franchiseBtn" type="button" class="role-btn tag" style="--line-c:var(--text);--tag:var(--surface)" aria-haspopup="true" aria-expanded="false"><span class="label" id="franchiseLabel">Franchise</span><span class="caret"></span><span class="num" id="franchiseCount"></span></button>
+            <ul id="franchiseMenu" class="role-menu company-menu" hidden></ul>
+          </div>
+          <div id="roleRows" class="role-stack"></div>
+        </section>
+        <section class="roles-free layout" aria-label="Layout">
+          <button id="fit" type="button" class="role-btn tag" style="--line-c:var(--muted);--tag:var(--text)"><span class="label">Fit</span></button>
+          <button id="reset" type="button" class="role-btn tag" style="--line-c:var(--muted);--tag:var(--text)"><span class="label">Reset</span></button>
+        </section>
+      </aside>
+    </div>
+    <!-- (phones held upright: the graph runs along the time axis, so it wants the screen sideways) -->
+    <div id="rotate" class="rotate" role="status"><p>Turn your phone sideways for a wider view of the timeline.</p><button type="button" id="rotateClose" aria-label="Dismiss">×</button></div>
+  </body>
+</html>
