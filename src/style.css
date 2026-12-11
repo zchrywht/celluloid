@@ -2,7 +2,14 @@
    authorship (director, writer, producer): vermilion · cast (actor): prussian blue ·
    picture (cinematographer, editor, VFX): teal · craft (composer, production design, costume, casting): ochre.
    Roles within a family are told apart by lightness, and are always named in tooltips, the panel and the role table. */
-:root { color-scheme: light; }
+:root {
+  color-scheme: light;
+  /* (a phone's notch, rounded corners and home bar: the graph runs under them, the controls keep clear) */
+  --safe-t: env(safe-area-inset-top, 0px);
+  --safe-r: env(safe-area-inset-right, 0px);
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  --safe-l: env(safe-area-inset-left, 0px);
+}
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --bg: #1c1c1c;
@@ -96,7 +103,7 @@ canvas:active { cursor: grabbing; }
 .hud {
   position: fixed;
   inset: 0;
-  padding: 14px;
+  padding: max(14px, var(--safe-t)) max(14px, var(--safe-r)) max(14px, var(--safe-b)) max(14px, var(--safe-l));
   display: flex;
   gap: 14px;
   pointer-events: none;
@@ -1078,14 +1085,14 @@ a.photo-frame { cursor: pointer; }
   body.card-collapsed .sidebar > .panel { flex: none; } /* (its own height: just the name) */
 }
 @media (max-width: 700px) and (min-height: 501px) {
-  .hud { flex-direction: column; padding: 8px; gap: 8px; }
+  .hud { flex-direction: column; padding: max(8px, var(--safe-t)) max(8px, var(--safe-r)) max(8px, var(--safe-b)) max(8px, var(--safe-l)); gap: 8px; }
   .top { flex: none; gap: 6px; }
   .wordmark { height: 30px; font-size: 24px; margin: 0 4px 0 2px; }
   .box.search { flex: 1 1 150px; }
   .box.search input { width: 100%; font-size: 16px; } /* (16px: phones don't zoom in on focus) */
   /* (search results across the screen, over everything below the search) */
   .box.search { backdrop-filter: none; -webkit-backdrop-filter: none; } /* (a backdrop filter would hold the results inside it) */
-  .results { position: fixed; top: 46px; left: 8px; right: 8px; width: auto; max-height: 60vh; overflow-y: auto; opacity: 1; background: var(--panel-solid); }
+  .results { position: fixed; top: calc(46px + var(--safe-t)); left: max(8px, var(--safe-l)); right: max(8px, var(--safe-r)); width: auto; max-height: 60vh; overflow-y: auto; opacity: 1; background: var(--panel-solid); }
   .box.rand { padding: 0 10px 0 12px; }
   .history .role-pick { max-width: 22vw; }
   /* first row: the wordmark, search and Controls; second: Random and History */
@@ -1109,7 +1116,7 @@ a.photo-frame { cursor: pointer; }
    line across it; the card along the right, as far from the edge as the top bar is from the top, over the top bar
    when unfolded (fold it to see what's under it: folded, it sits in the bottom corner) */
 @media (max-height: 500px) {
-  .hud { padding: 8px; gap: 8px; }
+  .hud { padding: max(8px, var(--safe-t)) max(8px, var(--safe-r)) max(8px, var(--safe-b)) max(8px, var(--safe-l)); gap: 8px; }
   .top { flex-wrap: nowrap; gap: 6px; }
   .wordmark { height: 30px; font-size: 24px; margin: 0 4px 0 2px; flex: none; }
   .box.search { flex: 1 1 120px; min-width: 80px; }
@@ -1118,7 +1125,7 @@ a.photo-frame { cursor: pointer; }
   .controls-toggle { display: flex; }
   .controls-toggle button[aria-expanded="true"] { text-decoration: underline; text-underline-offset: 3px; }
   .role-menu, .company-menu { max-height: 70vh; overflow-y: auto; }
-  .sidebar { position: absolute; top: 8px; right: 8px; bottom: 8px; width: 280px; gap: 8px; z-index: 5; }
+  .sidebar { position: absolute; top: max(8px, var(--safe-t)); right: max(8px, var(--safe-r)); bottom: max(8px, var(--safe-b)); width: 280px; gap: 8px; z-index: 5; }
   body.card-collapsed:not(.controls) .sidebar { top: auto; }
   .sidebar > .roles-free { display: none; }
   body.controls .sidebar { overflow-y: auto; pointer-events: auto; }
@@ -1140,8 +1147,8 @@ input, textarea { user-select: text; -webkit-user-select: text; }
    updateHint) */
 .hint {
   position: fixed;
-  left: 16px;
-  bottom: 14px;
+  left: max(16px, var(--safe-l));
+  bottom: max(14px, var(--safe-b));
   z-index: 2;
   right: var(--hint-right, 370px); /* (the room left of the sidebar: see placeHints) */
   margin: 0;
