@@ -126,6 +126,11 @@ export function releaseTime(m: Movie): number {
   return Date.UTC(m.year ?? 1900, 6, 1);
 }
 
+/** Actors who count on every film they're in, however low they're billed (a cameo, a small part): those billed in
+ *  the top STAR_BILLING on at least STAR_FILMS films in the library. */
+export const STAR_BILLING = 5;
+export const STAR_FILMS = 3;
+
 const ZERO = Object.fromEntries(ROLES.map((k) => [k, 0])) as Record<Kind, number>;
 const KIND_OF_TYPE = new Map(ROLES.map((k) => [ROLE_TYPE[k], k]));
 type Credit = Movie["people"][number];
@@ -159,6 +164,18 @@ export function buildGraph(movies: Movie[], p: GraphParams): Graph {
   const deep = new Map<string, Map<string, { m: Movie; pos: number }>>();
   const zero = () => ({ ...ZERO });
 
+  // the stars (see STAR_BILLING): their acting credits count past the billing cutoff
+  const top = new Map<string, number>();
+  for (const m of dated) if (!m.external) for (const x of creditsByRole(m).actor?.slice(0, STAR_BILLING) ?? []) top.set(x.id, (top.get(x.id) ?? 0) + 1);
+  const star = (id: string) => (top.get(id) ?? 0) >= STAR_FILMS;
+  /** A film's acting credits that count (within the cutoff, or a star's), with their billing; and the rest. */
+  const billed = (credited: Credit[]) => {
+    if (p.billing <= 0) return { counted: credited.map((x, pos) => ({ x, pos })), rest: [] as { x: Credit; pos: number }[] };
+    const counted: { x: Credit; pos: number }[] = [], rest: { x: Credit; pos: number }[] = [];
+    credited.forEach((x, pos) => (pos < p.billing || star(x.id) ? counted : rest).push({ x, pos }));
+    return { counted, rest };
+  };
+
   // library credits per person per role, for every role (so a switched-off role can still show its head count)
   const allCredits = new Map<string, Record<Kind, number>>();
   for (const m of dated) {
@@ -166,7 +183,7 @@ export function buildGraph(movies: Movie[], p: GraphParams): Graph {
     for (const kind of ROLES) {
       let credited = byRole[kind];
       if (!credited) continue;
-      if (kind === "actor" && p.billing > 0) credited = credited.slice(0, p.billing);
+      if (kind === "actor") credited = billed(credited).counted.map((c) => c.x);
       for (const x of credited) {
         let r = allCredits.get(x.id);
         if (!r) allCredits.set(x.id, (r = zero()));
@@ -185,19 +202,21 @@ export function buildGraph(movies: Movie[], p: GraphParams): Graph {
 
   for (const m of dated)
     for (const kind of tallied) {
-      let credited = creditsByRole(m)[kind];
-      if (!credited) continue;
+      const all = creditsByRole(m)[kind];
+      if (!all) continue;
       const counts = p.roles[kind].on ? (id: string) => candidate.has(id) : (id: string) => keep!.has(id);
-      if (kind === "actor" && p.billing > 0) {
-        credited.slice(p.billing).forEach((person, i) => {
-          if (!counts(person.id)) return;
+      let credited = all.map((x, pos) => ({ x, pos }));
+      if (kind === "actor") {
+        const b = billed(all);
+        for (const { x: person, pos } of b.rest) {
+          if (!counts(person.id)) continue;
           let d = deep.get(person.id);
           if (!d) deep.set(person.id, (d = new Map()));
-          if (!d.has(m.id)) d.set(m.id, { m, pos: p.billing + i });
-        });
-        credited = credited.slice(0, p.billing);
+          if (!d.has(m.id)) d.set(m.id, { m, pos });
+        }
+        credited = b.counted;
       }
-      credited.forEach((person, pos) => {
+      credited.forEach(({ x: person, pos }) => {
         if (!counts(person.id)) return;
         let c = people.get(person.id);
         if (!c) people.set(person.id, (c = { id: person.id, name: person.name, credits: zero(), all: zero(), films: new Map() }));
@@ -245,7 +264,7 @@ export function buildGraph(movies: Movie[], p: GraphParams): Graph {
         id,
         Math.max(
           ...f.roles.map((r) =>
-            r === "actor" && p.billingWeight ? billingWeight(f.billing ?? 0, p.billing) : ROLE_WEIGHT[r],
+            r === "actor" && p.billingWeight ? billingWeight(Math.min(f.billing ?? 0, p.billing > 0 ? p.billing - 1 : Infinity), p.billing) : ROLE_WEIGHT[r],
           ),
         ),
       ]),

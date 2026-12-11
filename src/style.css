@@ -1207,9 +1207,11 @@ body.side-hinting .hint:not(.side-hint) { visibility: hidden; }
 @media (hover: none), (max-width: 700px) { .hint { display: none; } }
 
 /* a role's row: its name (click: none of them, or back), then − its count +, and ★ (fragment-joiners first) */
-.role-row .label { cursor: pointer; }
+.role-row .label { cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.roles-free .role-btn.tag.role-row { align-self: stretch; gap: 6px; }
 .roles-free .role-btn.tag.role-row { padding: 3px 7px 3px 12px !important; min-height: 28px; }
-.role-row .stepper .end { width: 40px; }
+.role-row .stepper .end { width: 28px; }
+.role-row .stepper button[data-act="less"], .role-row .stepper button[data-act="more"] { width: 36px; }
 .role-row .stepper .star { margin-left: 4px; color: var(--muted); }
 .role-row .stepper .star[aria-pressed="true"] { background: var(--text); color: var(--surface); }
 .role-row .stepper .star.can:not([aria-pressed="true"]) { color: var(--text); }
@@ -1217,3 +1219,5 @@ body.side-hinting .hint:not(.side-hint) { visibility: hidden; }
 .role-row .stepper .end.num::before, .role-row .stepper .end.num::after { content: none; }
 .role-row .stepper .star:disabled { opacity: 0.3; }
 .role-row .stepper .star.star:hover:not(:disabled) { background: var(--text); color: var(--surface); }
+/* (a count of unlabeled films, once nobody's left on the graph's own: grayed) */
+.role-row .stepper button.ext:not(:disabled):not(:hover) { color: var(--muted); }
