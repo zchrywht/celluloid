@@ -198,16 +198,18 @@ const slim = (m) => ({
 });
 
 const today = new Date().toISOString().slice(0, 10);
+// (franchise films with a release date up to six months ahead count; studios' only once released)
+const horizon = new Date(Date.now() + 182 * 864e5).toISOString().slice(0, 10);
 const info = new Map(); // tmdb id -> slim film
 const out = [];
 for (const fr of FR) {
   const f = fr;
   const ids = new Set();
-  // (released films only, but for one listed by title: forthcoming ones are listed on purpose)
+  // (released films, or dated within six months; and one listed by title, whenever: listed on purpose)
   const add = (m, listed = false) => {
     if (!m?.id) return;
     const s = slim(m);
-    if (!s.date || (s.date > today && !listed)) return;
+    if (!s.date || (s.date > horizon && !listed)) return;
     info.set(s.tmdb, s);
     ids.add(s.tmdb);
   };

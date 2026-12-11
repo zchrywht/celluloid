@@ -4887,14 +4887,18 @@ const notableExternal = new Set<string>();
 function loadExternals(ext: ExternalFile) {
   const have = new Set(lib.movies.map((m) => m.tmdb).filter(Boolean));
   const today = new Date().toISOString().slice(0, 10);
+  // (forthcoming films count, with a release date up to six months ahead: notable, though few have voted yet)
+  const horizon = new Date(Date.now() + 182 * 864e5).toISOString().slice(0, 10);
   const byId = new Map<string, Movie>();
   for (const id of ext.pinnedPeople ?? []) pinnedPeople.add(id);
   for (const [personId, d] of Object.entries(ext.directors)) {
     if (d.pinned) pinnedPeople.add(personId);
     const top = Math.max(0, ...d.films.map((f) => f.votes ?? 0));
-    for (const f of d.films) if ((f.votes ?? 0) >= Math.max(50, Math.min(settings.external, top * 0.2))) notableExternal.add(f.tmdb);
+    for (const f of d.films)
+      if ((f.votes ?? 0) >= Math.max(50, Math.min(settings.external, top * 0.2)) || (f.date && f.date > today && f.date <= horizon))
+        notableExternal.add(f.tmdb);
     for (const f of d.films) {
-      if (have.has(f.tmdb) || !f.date || f.date > today) continue;
+      if (have.has(f.tmdb) || !f.date || f.date > horizon) continue;
       let m = byId.get(f.tmdb);
       if (!m)
         byId.set(

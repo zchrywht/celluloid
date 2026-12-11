@@ -88,12 +88,13 @@ async function main() {
   );
   console.log();
 
-  // full credits for every released film of theirs that isn't in the library
+  // full credits for every film of theirs that isn't in the library, released or with a release date in the next
+  // six months
   const have = new Set(lib.movies.map((m) => m.tmdb).filter(Boolean));
-  const today = new Date().toISOString().slice(0, 10);
+  const horizon = new Date(Date.now() + 182 * 864e5).toISOString().slice(0, 10);
   const missing = new Map();
   for (const d of Object.values(directors))
-    for (const f of d.films) if (!have.has(f.tmdb) && f.date && f.date <= today) missing.set(f.tmdb, f);
+    for (const f of d.films) if (!have.has(f.tmdb) && f.date && f.date <= horizon) missing.set(f.tmdb, f);
 
   // reuse Jellyfin person ids where the name matches, so these films join the same lines as library films
   const pid = personIds(lib.movies);
