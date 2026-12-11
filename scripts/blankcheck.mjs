@@ -254,6 +254,9 @@ for (const row of tableRows(mm, "===Statistics===", 11)) {
   if (!/☑️|2️⃣|8️⃣|4️⃣|🥈/.test(years)) continue; // never in a bracket
   losers.push(name);
 }
+// and directors who've been guests on the show, chosen by hand (their filmographies are worth having too)
+const GUESTS = ["Ari Aster", "Jane Schoenbrun", "Jennifer Kent", "Kevin Smith", "Matt Johnson", "David Lowery", "Nia DaCosta"];
+losers.push(...GUESTS);
 // bracket entries are sometimes eras or teams: "Alfred Hitchcock (1929-1941)", "The Archers (Powell & Pressburger)"
 const FIX = { "Abbas Kiarastomi": ["Abbas Kiarostami"], "The Archers": ["Michael Powell", "Emeric Pressburger"] };
 const names = [...new Set(losers.flatMap((n) => {
@@ -269,4 +272,4 @@ await pool(names, 6, async (name) => {
   else console.log(`  no TMDB person for ${name}`);
 });
 writeFileSync(join(DB_DIR, "pinned-directors.json"), JSON.stringify(pinned.sort((a, b) => a.name.localeCompare(b.name)), null, 1));
-console.log(`pinned-directors.json: ${pinned.length} March Madness directors who haven't won`);
+console.log(`pinned-directors.json: ${pinned.length} March Madness directors who haven't won, and guests`);

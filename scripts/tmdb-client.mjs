@@ -89,6 +89,12 @@ export async function credits(id) {
   return slim;
 }
 
+/** The US certification (PG, R...) from TMDB's release dates: the theatrical release's, else any; null if none. */
+function usCert(results = []) {
+  const us = (results.find((r) => r.iso_3166_1 === "US")?.release_dates ?? []).filter((r) => r.certification?.trim() && r.certification.trim() !== "NR");
+  return (us.find((r) => r.type === 3) ?? us.find((r) => r.type === 2) ?? us[0])?.certification.trim() ?? null;
+}
+
 /** A film's details (runtime, genres, companies, poster...), cached in data/tmdb-movie/ (refetched if cached
  *  before posters were kept). */
 export async function details(id) {
@@ -97,9 +103,9 @@ export async function details(id) {
   let cached = null;
   if (existsSync(file)) {
     cached = JSON.parse(readFileSync(file, "utf8"));
-    if (cached && "poster" in cached) return cached;
+    if (cached && "cert" in cached) return cached;
   }
-  const d = await tmdb(`/movie/${id}`);
+  const d = await tmdb(`/movie/${id}`, { append_to_response: "release_dates" });
   if (!d) return null;
   const slim = {
     ...(cached ?? {}),
@@ -108,6 +114,7 @@ export async function details(id) {
     companies: (d.production_companies ?? []).map((c) => c.name), countries: (d.production_countries ?? []).map((c) => c.name),
     vote_count: d.vote_count, vote_average: d.vote_average,
     poster: d.poster_path || null,
+    cert: usCert(d.release_dates?.results),
   };
   mkdirSync(dir, { recursive: true });
   writeFileSync(file, JSON.stringify(slim));

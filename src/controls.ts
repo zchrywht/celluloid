@@ -9,7 +9,7 @@ import { fitAll, resetFitMargins } from "./view";
 import { select, showDetails, strip } from "./panel";
 import { bindHistory, dropdown, emptyGraph, goCompany, isoCenter, isoExists, isolateCenter, isolateIso, parseHash, RECENT, showLevel, toIso } from "./nav";
 import { companyFilms, companyNames, filmNode, franchiseList, isFranchise, library, personLine, studioLabel } from "./library";
-import { isoGraph, isoKey, isShown, isWire, linkCount, MAIN_ROLES, MAX_PEOPLE, nextPick, picks, pool, ranking, roomFor, setShownRoles, sortPicks, starTarget } from "./model";
+import { isoGraph, isoKey, isShown, isWire, linkCount, MAIN_ROLES, MAX_PEOPLE, nextPick, picks, picksChanged, picksFor, pool, ranking, roomFor, setShownRoles, sortPicks, starTarget } from "./model";
 // ---------- controls ----------
 /** Debug: ?set=repulsion:100,straightness:20 overrides numeric settings for this page load. */
 export function restore() {
@@ -34,6 +34,9 @@ function roleNoun(k: Kind, n: number): string {
 
 
 export function updateRoleCounts() {
+  // Reset: grayed while there's nothing to undo (the automatic picks; on a phone, every role on)
+  const rc = isoCenter();
+  ($("reset") as HTMLButtonElement).disabled = !rc || (MOBILE ? ROWS.every(isShown) : !picksChanged(rc));
   // the studio box: the studio whose view this is (with its film count), else how many are in its menu
   const co = document.getElementById("companyCount"), coLabel = document.getElementById("companyLabel");
   if (co && coLabel && library) {
@@ -506,6 +509,7 @@ function updateSideHint() {
         ? fillHint(s.franchiseActive, { franchise: hintStudio(co), role: hintRole("Franchise") })
         : fillHint(s.franchise, { role: hintRole("Franchise"), count: String(franchiseList().length) });
     else if (id === "fit") html = fillHint(s.fit, {});
+    else if (id === "reset") html = fillHint(s.reset, {});
   }
   placeHints();
   if (el.innerHTML !== html) el.innerHTML = html;
@@ -522,7 +526,7 @@ export function bindControls() {
     const el = e.target as HTMLElement;
     const t = el.closest("#panel")
       ? null
-      : (el.closest<HTMLElement>(".role-row [data-act]:not(.label), .roles-free [data-role], #companyBtn, #franchiseBtn, .stepper button, [data-hint], #fit") ?? sideHover);
+      : (el.closest<HTMLElement>(".role-row [data-act]:not(.label), .roles-free [data-role], #companyBtn, #franchiseBtn, .stepper button, [data-hint], #fit, #reset") ?? sideHover);
     if (t === sideHover) return;
     sideHover = t;
     updateSideHint();
@@ -534,6 +538,14 @@ export function bindControls() {
   }
 
   $("fit").addEventListener("click", () => fitAll(500));
+  // Reset: the graph's people as it started (its automatic picks); on a phone, every role switched back on
+  $("reset").addEventListener("click", () => {
+    const c = isoCenter();
+    if (!c) return;
+    if (MOBILE) setShownRoles(new Set(LITE_ROLES));
+    else picksFor.delete(isoKey(c));
+    repick();
+  });
   // (a phone starts with the card folded down to its name: the graph is what there's room for)
   if (MOBILE) {
     document.body.classList.add("card-collapsed");
@@ -560,10 +572,6 @@ export function bindControls() {
   // picks a role and immediately someone with it
   const roleBtn = $<HTMLButtonElement>("randomRole");
   const roleMenu = $("roleMenu");
-  // (in title case: "Random: Production Designer")
-  const roleName = (k: string) =>
-    (k === "company" ? "Studio" : k === "franchise" ? "Franchise" : k === "film" ? "Film" : k ? ROLE_LABEL[k as Kind] : "Person").replace(/\b[a-z]/g, (c) => c.toUpperCase());
-  const showRole = () => (roleBtn.textContent = roleName(settings.randomRole));
   showRole();
   // film first, then anyone, each role, and last a company (one with 5+ films on the chart); each with how many
   // there are to pick from (as the studio menu has its films), counted when it opens
@@ -615,13 +623,11 @@ export function bindControls() {
     },
   });
   $("randomPerson").addEventListener("click", pick);
-  // the wordmark starts over: the default roles, and a director at random with no history behind them
+  // the wordmark starts over: a graph at random, as a visit starts, with no history behind it
   $("home").addEventListener("click", () => {
-    settings.randomRole = "director"; // (Random goes on as it started: another director)
-    showRole();
-    const t = randomStart();
-    if (!t) return;
-    S.trail = [toIso(t)];
+    const c = randomStart();
+    if (!c) return;
+    S.trail = [c];
     showLevel(true);
   });
   bindHistory();
@@ -677,21 +683,67 @@ function randomPerson(role?: Kind): Target | null {
   return randomViable(people.map((line) => ({ type: "line", line })));
 }
 
-/** Where a visit starts when the link names nowhere: someone who's mainly a director, with 3+ films here
- *  (anyone, if there are none). */
-function randomStart(): Target | null {
-  const ds = library.lines.filter((l) => l.kind === "director" && l.credits.director >= 3);
-  return ds.length ? randomViable(ds.map((line) => ({ type: "line", line }))) : randomPerson();
+/** A category's name, in title case ("Random: Production Designer"). */
+const roleName = (k: string) =>
+  (k === "company" ? "Studio" : k === "franchise" ? "Franchise" : k === "film" ? "Film" : k ? ROLE_LABEL[k as Kind] : "Person").replace(/\b[a-z]/g, (c) => c.toUpperCase());
+/** The Random button's category, shown on it. */
+const showRole = () => ($("randomRole").textContent = roleName(settings.randomRole));
+
+/** How big a graph a visit may start on: enough films to be worth looking at, not so many it's a tangle (fewer on
+ *  a phone's screen), and a few people. */
+const START_FILMS = MOBILE ? [10, 35] : [12, 50];
+const START_PEOPLE_MIN = 6;
+/**
+ * Where a visit (or Home) starts: a graph at random from any of Random's categories (a film, a person in any role,
+ * a studio or a franchise), of a size to start on (see START_FILMS); Random is left on that category. Never one of
+ * the recent views. Falls back on any director with 3+ films if a few dozen tries find nothing.
+ */
+function randomStart(): IsoCenter | null {
+  const recent = new Set(S.trail.map(isoKey));
+  const cats = ["film", "", ...ROWS, "company", "franchise"];
+  const any = <T,>(xs: T[]) => (xs.length ? xs[Math.floor(Math.random() * xs.length)] : null);
+  const candidate = (cat: string): IsoCenter | null => {
+    if (cat === "film") {
+      const n = any(library.nodes.filter(pickableFilm));
+      return n && { type: "film", id: n.m.id };
+    }
+    if (cat === "company" || cat === "franchise") {
+      const names = cat === "company" ? companyNames().filter((c) => c.listed).map((c) => c.name) : franchiseList().map((f) => f.name);
+      const name = any(names);
+      return name ? { type: "company", name } : null;
+    }
+    const role = (cat || undefined) as Kind | undefined;
+    const l = any(library.lines.filter((l) => (role ? l.credits[role] >= 3 : MAIN_ROLES.has(l.kind) && l.total >= 3)));
+    return l && { type: "line", key: l.key };
+  };
+  const fits = (c: IsoCenter) => {
+    if (recent.has(isoKey(c))) return false;
+    const g = isoGraph(c);
+    if (!g) return false;
+    const people = g.lines.filter((l) => !isWire(l)).length;
+    return g.nodes.length >= START_FILMS[0] && g.nodes.length <= START_FILMS[1] && people >= START_PEOPLE_MIN;
+  };
+  for (let i = 0; i < 40; i++) {
+    const cat = any(cats)!;
+    const c = candidate(cat);
+    if (c && fits(c)) {
+      settings.randomRole = cat;
+      showRole();
+      return c;
+    }
+  }
+  const t = randomViable(library.lines.filter((l) => l.kind === "director" && l.credits.director >= 3).map((line) => ({ type: "line", line })));
+  return t && toIso(t);
 }
 
 const initialHash = location.hash; // (captured before showing a graph rewrites it)
 export function restoreSelection() {
   const h = parseHash(initialHash);
   S.trail = h.trail.filter(isoExists).slice(-RECENT);
-  // nothing in the link: start on a director at random
+  // nothing in the link: start somewhere at random
   if (!S.trail.length) {
-    const t = randomStart();
-    if (t) S.trail = [toIso(t)];
+    const c = randomStart();
+    if (c) S.trail = [c];
   }
   showLevel(false); // (with nothing to show, if there's nobody to start on at all)
 }

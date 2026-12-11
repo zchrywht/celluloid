@@ -43,7 +43,7 @@ export const settings = {
   glow: true, // cel-style glow on lines and drop shadows on films
   studios: !MOBILE, // production-company blobs behind the graph (not on a phone: no room, and no distributors)
   dim: false,
-  randomRole: "director", // the role "Random person" picks from ("" = anyone); every visit starts on director, as its first view is
+  randomRole: "director", // the category Random picks from ("" = anyone; "film", "company", "franchise"): set to the one a visit starts on
 };
 
 export type Target = { type: "film"; n: FilmNode } | { type: "line"; line: Line };

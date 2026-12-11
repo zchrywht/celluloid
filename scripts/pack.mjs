@@ -33,7 +33,7 @@ for (const db of readdirSync(DATA)) {
   if (!statSync(dir).isDirectory() || !existsSync(join(dir, "movies.json"))) continue;
   mkdirSync(join(SITE, db), { recursive: true });
   // (the files the index replaced, left over from before it)
-  for (const old of ["movies", "external", "franchises", "companies", "runtimes", "distributors"]) rmSync(join(SITE, db, `${old}.json`), { force: true });
+  for (const old of ["movies", "external", "franchises", "companies", "runtimes", "ratings", "distributors"]) rmSync(join(SITE, db, `${old}.json`), { force: true });
   const index = JSON.stringify(buildIndex(dir));
   writeFileSync(join(SITE, db, "index.json"), index);
   const lite = JSON.stringify(buildIndex(dir, { kinds: LITE_ROLES, zones: false }));

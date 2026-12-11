@@ -40,8 +40,9 @@ function personLink(_kind: Kind, id: string, name: string) {
 /** A film's panel header (title, date and runtime, watched; the poster beside it): the panel, and the hover card. */
 function filmHead(n: FilmNode, posterSize = "w342", roles = false, credits = "", links = "") {
   const m = n.m;
-  // watched or not: just the film-strip icon, at the start of the date line (its title says which)
-  const statusIcon = `<span class="status-icon" title="${esc(m.user.played && !m.external ? tips.status.watched : tips.status.unwatched)}">${strip(m.external ? "missing" : m.user.played ? "seen" : "unseen")}</span>`;
+  // watched or not: the film-strip icon and the word; then the date, length and rating, each on a line of its own
+  const status = `<span class="status-icon">${strip(m.external ? "missing" : m.user.played ? "seen" : "unseen")}</span>${esc(m.user.played && !m.external ? tips.status.watched : tips.status.unwatched)}${m.user.favorite ? " ★" : ""}`;
+  const meta = [status, ...[fmtDate(n.t), m.runtimeMin && `${m.runtimeMin} min`, m.rating].filter(Boolean).map((x) => esc(String(x)))];
   const poster = m.tmdb ? posters[m.tmdb] : undefined;
   // (the hover card also lists who's on it, by role, like the person card's role list)
   const who = roles
@@ -54,12 +55,12 @@ function filmHead(n: FilmNode, posterSize = "w342", roles = false, credits = "",
     <div class="head">
       <div>
         <h2>${esc(m.title)}</h2>
-        <p class="meta">${statusIcon}${[fmtDate(n.t), m.runtimeMin && `${m.runtimeMin} min`, m.rating].filter(Boolean).map((x) => `<span class="nw">${esc(String(x))}</span>`).join(" · ")}${m.user.favorite ? " · ★" : ""}</p>
+        ${meta.map((x, i) => `<p class="meta${i ? "" : " status"}">${x}</p>`).join("")}
         ${who}
         ${credits}
       </div>
       <div class="poster-col">
-        ${poster ? `<a class="photo-frame" href="https://www.themoviedb.org/movie/${m.tmdb}" target="_blank" rel="noopener" title="TMDB" style="--src:url(https://image.tmdb.org/t/p/${posterSize}${poster})"><img class="photo" alt="" src="https://image.tmdb.org/t/p/${posterSize}${poster}" /></a>` : ""}
+        ${poster ? `<div class="photo-frame" style="--src:url(https://image.tmdb.org/t/p/${posterSize}${poster})"><img class="photo" alt="" src="https://image.tmdb.org/t/p/${posterSize}${poster}" /></div>` : ""}
         ${links ? `<p class="links under">${links}</p>` : ""}
       </div>
     </div>`;
@@ -94,8 +95,7 @@ function filmHtml(n: FilmNode) {
     (byRole.get(kind) ?? []).slice(0, limit).map((p) => personLink(kind, p.id, p.name)).join(", ");
   // (no role-color swatches: they took width the names need)
   const row = (_kind: Kind | null, k: string, v: string) => (v ? `<dt>${k}</dt><dd>${v}</dd>` : "");
-  // under the title, beside the poster: who directed it and the companies behind it (each once, whether it
-  // produced or distributed it), with no labels
+  // the companies behind it (each once, whether it produced or distributed it), listed with the credits
   const zone = studioOf.get(m.id);
   const link = (c: string) => (isListed(c) ? `<a href="#" class="person" data-company="${esc(companyFamily(c))}">${esc(c)}</a>` : esc(c));
   const dist = distributorOf.get(m.id);
@@ -104,7 +104,7 @@ function filmHtml(n: FilmNode) {
   // too few films here to have a view)
   for (const c of [...productionOf(m), ...(dist ? [dist] : []), ...(zone ? [zone] : [])])
     if (isListed(c) && !companyOwner(c) && !companies.some((x) => companyFamily(x).toLowerCase() === companyFamily(c).toLowerCase())) companies.push(c);
-  // the same links for every film, under the companies: TMDB, and IMDb when known
+  // the same links for every film, under the title: TMDB, and IMDb when known
   const imdbId = m.imdb ?? (m.tmdb ? imdbByTmdb[m.tmdb] : undefined);
   const links = [
     m.tmdb && `<a href="https://www.themoviedb.org/movie/${m.tmdb}" target="_blank" rel="noopener">TMDB</a>`,
@@ -112,14 +112,14 @@ function filmHtml(n: FilmNode) {
   ].filter(Boolean).join("");
   // the franchises it's part of (each a link to its view)
   const partOf = m.tmdb ? [...franchises].filter(([, ids]) => ids.has(m.tmdb!)).map(([name]) => name) : [];
-  const top = `
-    ${credits("director", 4) ? `<p class="who-line">${credits("director", 4)}</p>` : ""}
-    ${companies.map((c) => `<p class="who-line co">${link(c)}</p>`).join("")}
-    ${links ? `<p class="links under">${links}</p>` : ""}`;
-  // everything else below, labeled (scrolls if it doesn't fit, without a scrollbar)
+  const top = links ? `<p class="links under">${links}</p>` : "";
+  // the credits below, labeled (scrolls if it doesn't fit, without a scrollbar)
+  const directors = byRole.get("director")?.length ?? 0;
   return `${filmHead(n, "w342", false, top)}
     <div class="scroll scrolls">
     <dl>
+      ${row("director", directors > 1 ? "Directors" : "Director", credits("director", 4))}
+      ${row(null, companies.length > 1 ? "Studios" : "Studio", companies.map(link).join(", "))}
       ${row("writer", "Writers", credits("writer", 6))}
       ${row("cinematographer", "Camera", credits("cinematographer", 3))}
       ${row("editor", "Editing", credits("editor", 3))}
@@ -131,7 +131,6 @@ function filmHtml(n: FilmNode) {
       ${row("vfx", "VFX", credits("vfx", 3))}
       ${row("actor", "Cast", credits("actor", 12))}
       ${row(null, "Part of", partOf.map((f) => `<a href="#" class="person" data-company="${esc(f)}">${esc(f)}</a>`).join(", "))}
-      ${row(null, "Critics", m.critic != null ? `${m.critic}%` : "")}
     </dl>
     </div>`;
 }
@@ -230,7 +229,7 @@ function personHead(l: Line, photoSize = "w342", links = "") {
         <p class="who-line roles-line">${roles.map(([k, n]) => `<span class="nw">${swatch(k)}${ROLE_LABEL[k]} (${n})</span>`).join("<br>")}</p>
         ${links ? `<p class="links under">${links}</p>` : ""}
       </div>
-      ${info?.photo ? `<a class="photo-frame" ${info.tmdb ? `href="https://www.themoviedb.org/person/${info.tmdb}" target="_blank" rel="noopener" title="TMDB"` : ""} style="--src:url(https://image.tmdb.org/t/p/${photoSize}${info.photo})"><img class="photo" alt="" src="https://image.tmdb.org/t/p/${photoSize}${info.photo}" /></a>` : ""}
+      ${info?.photo ? `<div class="photo-frame" style="--src:url(https://image.tmdb.org/t/p/${photoSize}${info.photo})"><img class="photo" alt="" src="https://image.tmdb.org/t/p/${photoSize}${info.photo}" /></div>` : ""}
     </div>`;
 }
 
@@ -249,7 +248,8 @@ function lineHtml(l: Line) {
       ${films
         .map((n) => {
           const roles = (l.roles.get(n.m.id) ?? [l.kind]).map((k) => ROLE_LABEL[k]).join(", ");
-          return `<dt>${n.year}</dt><dd>${strip(n.m.user.played && !n.m.external ? "seen" : "unseen")}${library.byFilm.has(n.m.id) ? `<a href="#" class="person" data-film="${n.m.id}">${esc(n.m.title)}</a>` : esc(n.m.title)}${multi ? ` <span class="role">${esc(roles)}</span>` : ""}</dd>`;
+          // (the title and role in a column of their own: a long title wraps under its own start, not the strip)
+          return `<dt>${n.year}</dt><dd>${strip(n.m.user.played && !n.m.external ? "seen" : "unseen")}<span class="ft">${library.byFilm.has(n.m.id) ? `<a href="#" class="person" data-film="${n.m.id}">${esc(n.m.title)}</a>` : esc(n.m.title)}${multi ? ` <span class="role">${esc(roles)}</span>` : ""}</span></dd>`;
         })
         .join("")}
     </dl>

@@ -49,20 +49,22 @@ function chartFilms(dir) {
   const frs = read(dir, "franchises");
   const companiesByTmdb = read(dir, "companies") ?? {};
   const runtimes = read(dir, "runtimes") ?? {};
+  const ratings = read(dir, "ratings") ?? {};
   const imdbByTmdb = {};
   const posters = {};
 
   // directors' films not in the corpus (see loadExternals, formerly in src/main.ts)
   const have = new Set(lib.movies.map((m) => m.tmdb).filter(Boolean));
-  const today = new Date().toISOString().slice(0, 10);
   const horizon = new Date(Date.now() + HORIZON_DAYS * 864e5).toISOString().slice(0, 10);
+  // (and films out within as long before today: few have voted on them yet either)
+  const recent = new Date(Date.now() - HORIZON_DAYS * 864e5).toISOString().slice(0, 10);
   const notable = new Set();
   const byId = new Map();
   for (const [personId, d] of Object.entries(ext?.directors ?? {})) {
     // a director's films that are major for them whatever their votes: a fifth of their best known film's (50 at least)
     const top = Math.max(0, ...d.films.map((f) => f.votes ?? 0));
     for (const f of d.films)
-      if ((f.votes ?? 0) >= Math.max(50, Math.min(EXTERNAL_VOTES, top * 0.2)) || (f.date && f.date > today && f.date <= horizon)) notable.add(f.tmdb);
+      if ((f.votes ?? 0) >= Math.max(50, Math.min(EXTERNAL_VOTES, top * 0.2)) || (f.date && f.date > recent && f.date <= horizon)) notable.add(f.tmdb);
     for (const f of d.films) {
       if (have.has(f.tmdb) || !f.date || f.date > horizon) continue;
       let m = byId.get(f.tmdb);
@@ -106,6 +108,8 @@ function chartFilms(dir) {
     m.studios = m.studios?.length ? m.studios : m.tmdb ? (companiesByTmdb[m.tmdb] ?? []) : [];
     m.imdb ??= m.tmdb ? (imdbByTmdb[m.tmdb] ?? null) : null;
     m.poster = m.tmdb ? posters[m.tmdb] : undefined;
+    m.rating ||= m.tmdb ? (ratings[m.tmdb] ?? null) : null;
+    m.runtimeMin ||= m.tmdb ? (runtimes[m.tmdb] ?? null) : null;
   }
   return { lib, films, franchises, dist: read(dir, "distributors") };
 }

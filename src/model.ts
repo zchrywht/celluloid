@@ -138,15 +138,30 @@ export function picks(c: IsoCenter): Picks {
   const key = isoKey(c);
   let p = picksFor.get(key);
   if (!p) {
-    const r = ranking(c);
-    p = { by: new Map(ROLES.map((k) => [k, []])), prev: new Map() };
-    for (const k of r.initial) {
-      const x = r.cands.get(k);
-      if (x) p.by.get(x.role)!.push(k);
-    }
+    p = { by: autoPicks(c), prev: new Map() };
     picksFor.set(key, p);
   }
   return p;
+}
+/** A graph's automatic picks, by role: whom it starts with. */
+function autoPicks(c: IsoCenter): Map<Kind, string[]> {
+  const r = ranking(c);
+  const by = new Map<Kind, string[]>(ROLES.map((k) => [k, []]));
+  for (const k of r.initial) {
+    const x = r.cands.get(k);
+    if (x) by.get(x.role)!.push(k);
+  }
+  return by;
+}
+/** Whether a graph's picks are other than its automatic ones (what Reset would undo). */
+export function picksChanged(c: IsoCenter): boolean {
+  const p = picksFor.get(isoKey(c));
+  if (!p) return false;
+  const auto = autoPicks(c);
+  return ROLES.some((k) => {
+    const a = p.by.get(k)!, b = new Set(auto.get(k)!);
+    return a.length !== b.size || a.some((x) => !b.has(x));
+  });
 }
 
 /** For a graph: how many of its unlabeled films (not its own, see ranking) each person is on (`out`), and each of

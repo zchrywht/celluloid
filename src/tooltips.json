@@ -73,7 +73,8 @@
     "roleStar": "Add {add} more (to {count} {roles}), joining two of the graph's {from} separate fragments.",
     "roleStarNone": "No more {role}s would join separate fragments of the graph's own films.",
     "roleStarFull": "Joining two of the graph's fragments takes {add} more {roles} (to {count}), past its limit of {max} people.",
-    "fit": "Fit graph to screen.\nShortcut: F."
+    "fit": "Fit graph to screen.\nShortcut: F.",
+    "reset": "Back to the people this graph starts with."
   },
   "_touch": "On a touch screen, in place of the messages with the same names above. Touching and holding something is hovering it: it shows its message and changes nothing. A tap isolates (or removes from the isolation); tapping again what was just tapped loads its graph (againPerson, againFilm: the line under the isolation then).",
   "touch": {
@@ -103,7 +104,8 @@
       "unlinkedActions": "Double-tap to load graph for {film}."
     },
     "sidebar": {
-      "fit": "Fit graph to screen."
+      "fit": "Fit graph to screen.",
+      "reset": "Back to the people this graph starts with."
     }
   }
 }
